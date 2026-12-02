@@ -608,7 +608,15 @@ object RollResolver {
                 val spell = knownSpell?.spell
                 val title = spell?.name ?: matchedAction?.name ?: request.targetId
                 val baseLevel = spell?.level ?: matchedAction?.spellLevel ?: 0
-                val castSlotLevel = if (baseLevel > 0) (request.slotLevel ?: baseLevel).coerceAtLeast(baseLevel) else 0
+                val matchingGrantSlot = sheet.spellGrantSlots.find {
+                    it.selectedSpellId == spell?.id && it.grantsFreeCastPerLongRest && !it.freeCastUsed
+                }
+                val usedFreeCast = request.useFreeCast && matchingGrantSlot != null
+                val castSlotLevel = when {
+                    baseLevel <= 0 -> 0
+                    usedFreeCast -> baseLevel
+                    else -> (request.slotLevel ?: baseLevel).coerceAtLeast(baseLevel)
+                }
                 val upcastLevels = if (baseLevel > 0) (castSlotLevel - baseLevel).coerceAtLeast(0) else 0
                 val primaryCastStat = spell?.let { sp ->
                     sheet.spellcastingStats.find { stat ->
@@ -809,11 +817,7 @@ object RollResolver {
                     totalHealing = max(1, rolled.sum() + flat)
                 }
 
-                // Check if this spell was cast using a 1/Long Rest Free Cast from a Feat/Species grant
-                val matchingGrantSlot = sheet.spellGrantSlots.find {
-                    it.selectedSpellId == spell?.id && it.grantsFreeCastPerLongRest && !it.freeCastUsed
-                }
-                val usedFreeCast = (request.useFreeCast || (matchingGrantSlot != null && castSlotLevel == baseLevel)) && matchingGrantSlot != null
+                // Consume 1/Long Rest Free Cast ONLY when explicitly requested via request.useFreeCast
                 val consumedFreeSlotId = if (usedFreeCast) {
                     triggeredEffects.add("${matchingGrantSlot!!.sourceName}: Used 1/Long Rest Free Cast (0 Spell Slots expended)!")
                     matchingGrantSlot.slotId

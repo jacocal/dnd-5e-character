@@ -14,9 +14,12 @@ import {
     BookOpen,
     Loader2,
     Wrench,
-    Compass
+    Compass,
+    X,
+    Trash2
 } from "lucide-react";
 import { A2UiRenderer, A2UiSurfacePayload } from "@/components/a2ui/A2UiRenderer";
+import { CoPilotMarkdown, CoPilotEntityHints } from "./CoPilotMarkdown";
 import {
     LlmSettingsModal,
     LlmConnectionConfig,
@@ -30,11 +33,13 @@ interface ChatTurn {
     content: string;
     toolCalls?: string[];
     surfaces?: A2UiSurfacePayload[];
+    usedSurfaceIds?: string[];
 }
 
 interface CoPilotSidebarProps {
     characterId: number;
     characterName: string;
+    knownEntities?: CoPilotEntityHints;
     onOpenRollComposer: (rollRequest: any) => void;
     onQuickSimulatedRoll: (rollRequest: any) => void;
     onLearnAndPrepareSpell?: (spellId: string) => void;
@@ -46,6 +51,7 @@ interface CoPilotSidebarProps {
 export function CoPilotSidebar({
     characterId,
     characterName,
+    knownEntities,
     onOpenRollComposer,
     onQuickSimulatedRoll,
     onLearnAndPrepareSpell,
@@ -55,7 +61,11 @@ export function CoPilotSidebar({
 }: CoPilotSidebarProps) {
     const [open, setOpen] = useState(false);
     const [llmConfig, setLlmConfig] = useState<LlmConnectionConfig>(DEFAULT_LLM_CONFIG);
-    const [targetAc, setTargetAc] = useState<number>(15);
+    const [targetAcInput, setTargetAcInput] = useState<string>("15");
+    const targetAc = (() => {
+        const n = parseInt(targetAcInput, 10);
+        return Number.isFinite(n) ? Math.max(5, Math.min(30, n)) : 15;
+    })();
     const [input, setInput] = useState("");
     const [isStreaming, setIsStreaming] = useState(false);
     const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -71,15 +81,39 @@ export function CoPilotSidebar({
         }
     }, [turns, isStreaming]);
 
-    // Auto-run initial tactical analysis the first time the user opens the Co-Pilot
-    useEffect(() => {
-        if (open && turns.length === 0 && !isStreaming) {
-            sendQuery("What is my best tactical action on this turn?", "tactical_advisor");
-        }
-    }, [open]);
+    const markSurfaceUsed = (turnId: string, surfaceId: string) => {
+        setTurns((prev) =>
+            prev.map((t) => {
+                if (t.id !== turnId) return t;
+                const existing = t.usedSurfaceIds || [];
+                if (existing.includes(surfaceId)) return t;
+                return { ...t, usedSurfaceIds: [...existing, surfaceId] };
+            })
+        );
+    };
+
+    const dismissSurface = (turnId: string, surfaceId: string) => {
+        setTurns((prev) =>
+            prev.map((t) =>
+                t.id === turnId
+                    ? { ...t, surfaces: (t.surfaces || []).filter((s) => s.surfaceId !== surfaceId) }
+                    : t
+            )
+        );
+    };
 
     const sendQuery = async (promptText: string, requestedHelper?: string) => {
         if (!promptText.trim() || isStreaming) return;
+
+        // Clean up any unused A2UI action boxes from previous turns so they disappear once the conversation moves on
+        const prunedHistory = turns.map((t) => {
+            if (t.role !== "assistant" || !t.surfaces || t.surfaces.length === 0) return t;
+            const used = new Set(t.usedSurfaceIds || []);
+            return {
+                ...t,
+                surfaces: t.surfaces.filter((s) => used.has(s.surfaceId))
+            };
+        });
 
         const userTurn: ChatTurn = {
             id: `user-${Date.now()}`,
@@ -92,10 +126,11 @@ export function CoPilotSidebar({
             role: "assistant",
             content: "",
             toolCalls: [],
-            surfaces: []
+            surfaces: [],
+            usedSurfaceIds: []
         };
 
-        const updatedHistory = [...turns, userTurn];
+        const updatedHistory = [...prunedHistory, userTurn];
         setTurns([...updatedHistory, initialAssistantTurn]);
         setInput("");
         setIsStreaming(true);
@@ -217,7 +252,21 @@ export function CoPilotSidebar({
                             </div>
                         </div>
 
-                        <LlmSettingsModal config={llmConfig} onChange={setLlmConfig} />
+                        <div className="flex items-center gap-1">
+                            {turns.length > 0 && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 px-2 text-[11px] text-slate-400 hover:text-white"
+                                    onClick={() => setTurns([])}
+                                    title="Clear conversation"
+                                >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                            )}
+                            <LlmSettingsModal config={llmConfig} onChange={setLlmConfig} />
+                        </div>
                     </div>
 
                     {/* Quick Helper Triggers & Target AC */}
@@ -269,9 +318,11 @@ export function CoPilotSidebar({
                                 type="number"
                                 min={5}
                                 max={30}
-                                value={targetAc}
-                                onChange={(e) => setTargetAc(Math.max(5, Math.min(30, parseInt(e.target.value) || 15)))}
-                                className="w-11 h-6 px-1 text-center rounded bg-slate-900 border border-slate-700 text-white font-mono font-bold"
+                                value={targetAcInput}
+                                placeholder="15"
+                                onChange={(e) => setTargetAcInput(e.target.value)}
+                                onBlur={() => setTargetAcInput(String(targetAc))}
+                                className="w-12 h-6 px-1 text-center rounded bg-slate-900 border border-slate-700 text-white font-mono font-bold"
                             />
                         </div>
                     </div>
@@ -279,11 +330,80 @@ export function CoPilotSidebar({
 
                 {/* Conversation & A2UI Helper Stream */}
                 <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
+                    {turns.length === 0 && !isStreaming && (
+                        <div className="h-full flex flex-col items-center justify-center text-center px-3 py-6 space-y-5">
+                            <div className="space-y-2 max-w-sm">
+                                <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-indigo-500/20 to-purple-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-300 shadow-inner">
+                                    <Sparkles className="w-6 h-6" />
+                                </div>
+                                <h3 className="text-sm font-bold text-white">
+                                    How can I help {characterName} right now?
+                                </h3>
+                                <p className="text-xs text-slate-400 leading-relaxed">
+                                    Ask any 5e (2024) rules question, check how your spells or gear work, or pick a quick suggestion below.
+                                </p>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-md text-left">
+                                {[
+                                    {
+                                        title: "Best Move This Turn",
+                                        desc: `Rank my attacks & spells vs AC ${targetAc}`,
+                                        icon: Swords,
+                                        accent: "border-indigo-500/30 hover:border-indigo-400/70 bg-indigo-950/25 text-indigo-300",
+                                        prompt: `What is my highest-damage turn action against AC ${targetAc}?`,
+                                        helper: "tactical_advisor"
+                                    },
+                                    {
+                                        title: "Explain My Stats",
+                                        desc: "How are my AC, Initiative & Save DC calculated?",
+                                        icon: Shield,
+                                        accent: "border-emerald-500/30 hover:border-emerald-400/70 bg-emerald-950/25 text-emerald-300",
+                                        prompt: "Break down my Armor Class, Initiative, and Save DC.",
+                                        helper: "stat_breakdown"
+                                    },
+                                    {
+                                        title: "Spell Prep Ideas",
+                                        desc: "Review prepared spells & top picks for today",
+                                        icon: BookOpen,
+                                        accent: "border-purple-500/30 hover:border-purple-400/70 bg-purple-950/25 text-purple-300",
+                                        prompt: "Which spells should I prepare and which are always prepared?",
+                                        helper: "spell_prep"
+                                    },
+                                    {
+                                        title: "Quest Strategy",
+                                        desc: "Match my best skills & utility spells to quests",
+                                        icon: Compass,
+                                        accent: "border-amber-500/30 hover:border-amber-400/70 bg-amber-950/25 text-amber-300",
+                                        prompt: "Analyze my active quests and recommend the best skill checks, spells, and next objectives.",
+                                        helper: "quest_advisor"
+                                    }
+                                ].map((rec) => {
+                                    const Icon = rec.icon;
+                                    return (
+                                        <button
+                                            key={rec.title}
+                                            type="button"
+                                            onClick={() => sendQuery(rec.prompt, rec.helper)}
+                                            className={`p-3 rounded-xl border transition-all text-left space-y-1 group ${rec.accent}`}
+                                        >
+                                            <div className="flex items-center gap-1.5 text-xs font-bold text-white group-hover:text-indigo-200">
+                                                <Icon className="w-3.5 h-3.5 shrink-0" />
+                                                <span>{rec.title}</span>
+                                            </div>
+                                            <p className="text-[11px] text-slate-400 leading-snug">{rec.desc}</p>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
                     {turns.map((turn) => (
                         <div key={turn.id} className="space-y-2.5">
                             {turn.role === "user" ? (
                                 <div className="flex justify-end">
-                                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-3.5 py-2 bg-indigo-600 text-white text-xs">
+                                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-3.5 py-2 bg-indigo-600 text-white text-xs leading-relaxed">
                                         {turn.content}
                                     </div>
                                 </div>
@@ -304,32 +424,71 @@ export function CoPilotSidebar({
                                         </div>
                                     )}
 
-                                    {/* Streamed Assistant Text */}
+                                    {/* Streamed Assistant Rich Markdown with D&D Entity Pills */}
                                     {turn.content && (
-                                        <div className="rounded-2xl rounded-tl-sm p-3 bg-slate-900 border border-slate-800 text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">
-                                            {turn.content}
+                                        <div className="rounded-2xl rounded-tl-sm p-3.5 bg-slate-900/95 border border-slate-800 shadow-sm">
+                                            <CoPilotMarkdown content={turn.content} entities={knownEntities} />
                                         </div>
                                     )}
 
-                                    {/* A2UI Declarative Helper Surfaces */}
+                                    {/* A2UI Declarative Helper Surfaces (Auto-cleared on next message if unused, or dismissible with ×) */}
                                     {turn.surfaces && turn.surfaces.length > 0 && (
                                         <div className="space-y-2.5">
                                             {turn.surfaces.map((surface) => (
-                                                <A2UiRenderer
-                                                    key={surface.surfaceId}
-                                                    surface={surface}
-                                                    onOpenRollComposer={(req) => {
-                                                        setOpen(false);
-                                                        onOpenRollComposer(req);
-                                                    }}
-                                                    onQuickSimulatedRoll={(req) => {
-                                                        onQuickSimulatedRoll(req);
-                                                    }}
-                                                    onLearnAndPrepareSpell={onLearnAndPrepareSpell}
-                                                    onAddQuestObjective={onAddQuestObjective}
-                                                    onAddQuestLog={onAddQuestLog}
-                                                    onCreateExtractedQuest={onCreateExtractedQuest}
-                                                />
+                                                <div key={surface.surfaceId} className="relative group/a2ui">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => dismissSurface(turn.id, surface.surfaceId)}
+                                                        title="Dismiss action card"
+                                                        className="absolute top-2 right-2 z-10 p-1 rounded-md bg-slate-950/80 border border-slate-700/80 text-slate-400 hover:text-white hover:bg-slate-800 opacity-75 hover:opacity-100 transition-opacity"
+                                                    >
+                                                        <X className="w-3 h-3" />
+                                                    </button>
+                                                    <A2UiRenderer
+                                                        surface={surface}
+                                                        onOpenRollComposer={(req) => {
+                                                            markSurfaceUsed(turn.id, surface.surfaceId);
+                                                            setOpen(false);
+                                                            onOpenRollComposer(req);
+                                                        }}
+                                                        onQuickSimulatedRoll={(req) => {
+                                                            markSurfaceUsed(turn.id, surface.surfaceId);
+                                                            onQuickSimulatedRoll(req);
+                                                        }}
+                                                        onLearnAndPrepareSpell={
+                                                            onLearnAndPrepareSpell
+                                                                ? (spellId) => {
+                                                                      markSurfaceUsed(turn.id, surface.surfaceId);
+                                                                      onLearnAndPrepareSpell(spellId);
+                                                                  }
+                                                                : undefined
+                                                        }
+                                                        onAddQuestObjective={
+                                                            onAddQuestObjective
+                                                                ? (qId, desc) => {
+                                                                      markSurfaceUsed(turn.id, surface.surfaceId);
+                                                                      onAddQuestObjective(qId, desc);
+                                                                  }
+                                                                : undefined
+                                                        }
+                                                        onAddQuestLog={
+                                                            onAddQuestLog
+                                                                ? (qId, content) => {
+                                                                      markSurfaceUsed(turn.id, surface.surfaceId);
+                                                                      onAddQuestLog(qId, content);
+                                                                  }
+                                                                : undefined
+                                                        }
+                                                        onCreateExtractedQuest={
+                                                            onCreateExtractedQuest
+                                                                ? (qData) => {
+                                                                      markSurfaceUsed(turn.id, surface.surfaceId);
+                                                                      onCreateExtractedQuest(qData);
+                                                                  }
+                                                                : undefined
+                                                        }
+                                                    />
+                                                </div>
                                             ))}
                                         </div>
                                     )}

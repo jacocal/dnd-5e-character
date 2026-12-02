@@ -1,0 +1,29 @@
+name: dnd-5e-character-dev
+
+services:
+  db-dev:
+    image: postgres:15-alpine
+    container_name: dnd-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: dnd_character_dev_db
+    ports:
+      - "${POSTGRES_DEV_PORT:-5434}:5432"
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+
+  adminer-dev:
+    image: adminer
+    container_name: dnd-adminer-dev
+    restart: unless-stopped
+    ports:
+      - "${ADMINER_DEV_PORT:-8083}:8080"
+    depends_on:
+      - db-dev
+    environment:
+      ADMINER_DEFAULT_SERVER: db-dev
+
+volumes:
+  postgres_dev_data:

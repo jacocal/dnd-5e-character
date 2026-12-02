@@ -75,6 +75,7 @@ function BattleMapPageContent() {
 
             <BattleMapCanvas
                 role="player"
+                allowRoleSwitch={true}
                 characterId={activeCharId}
                 className="flex-1"
             />

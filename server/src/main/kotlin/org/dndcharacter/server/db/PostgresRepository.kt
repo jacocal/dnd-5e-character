@@ -536,7 +536,12 @@ class PostgresRepository(databaseUrl: String) {
                             usesMax = usesMax,
                             description = rs.getString("description"),
                             tags = rs.getStringArray("tags"),
-                            modifiers = parseModifiersJson(rs.getString("modifiers"))
+                            modifiers = parseModifiersJson(rs.getString("modifiers")),
+                            mechanics = runCatching {
+                                rs.getString("mechanics")?.takeIf { it.isNotBlank() && it != "null" }?.let {
+                                    json.decodeFromString<ItemMechanics>(it)
+                                }
+                            }.getOrNull()
                         )
                     )
                 }
@@ -1818,64 +1823,113 @@ class PostgresRepository(databaseUrl: String) {
     }
 
     fun createGlobalItem(item: Item): Item {
-        val baseSlug = (item.trueName?.takeIf { it.isNotBlank() } ?: item.name)
-            .lowercase()
-            .replace(Regex("[^a-z0-9]+"), "-")
-            .trim('-')
-            .ifBlank { "custom-item" }
-        val uniqueId = "$baseSlug-${System.currentTimeMillis() % 10000}"
-        val saved = item.copy(id = item.id.ifBlank { uniqueId })
+        return createGlobalItemsBulk(listOf(item)).first()
+    }
+
+    fun createGlobalItemsBulk(itemsToCreate: List<Item>): List<Item> {
+        if (itemsToCreate.isEmpty()) return emptyList()
+        val created = mutableListOf<Item>()
+        val baseTs = System.currentTimeMillis() % 100000
 
         dataSource.connection.use { conn ->
-            val propsArr = conn.createArrayOf("text", saved.properties)
-            val tagsArr = conn.createArrayOf("text", saved.tags)
-            conn.prepareStatement(
-                """
-                INSERT INTO items (
-                    id, name, type, cost_amount, cost_currency, weight_amount, weight_unit, fixed_weight,
-                    category, slot, armor_class, strength_requirement, stealth_disadvantage,
-                    damage_dice, versatile_dice, damage_type, weapon_mastery, range,
-                    properties, rarity, requires_attunement, is_magical, is_cursed,
-                    true_name, shown_effect, true_effect, uses, uses_max, description, tags, modifiers
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
-                """.trimIndent()
-            ).use { ps ->
-                ps.setString(1, saved.id)
-                ps.setString(2, saved.name)
-                ps.setString(3, saved.type)
-                ps.setInt(4, saved.costAmount)
-                ps.setString(5, saved.costCurrency)
-                ps.setDouble(6, saved.weightAmount)
-                ps.setString(7, saved.weightUnit)
-                ps.setBoolean(8, saved.fixedWeight)
-                ps.setString(9, saved.category)
-                ps.setString(10, saved.slot)
-                if (saved.armorClass != null) ps.setInt(11, saved.armorClass!!) else ps.setNull(11, java.sql.Types.INTEGER)
-                if (saved.strengthRequirement != null) ps.setInt(12, saved.strengthRequirement!!) else ps.setNull(12, java.sql.Types.INTEGER)
-                ps.setBoolean(13, saved.stealthDisadvantage)
-                ps.setString(14, saved.damageDice)
-                ps.setString(15, saved.versatileDice)
-                ps.setString(16, saved.damageType)
-                ps.setString(17, saved.weaponMastery)
-                ps.setString(18, saved.range)
-                ps.setArray(19, propsArr)
-                ps.setString(20, saved.rarity)
-                ps.setBoolean(21, saved.requiresAttunement)
-                ps.setBoolean(22, saved.isMagical)
-                ps.setBoolean(23, saved.isCursed)
-                ps.setString(24, saved.trueName)
-                ps.setString(25, saved.shownEffect)
-                ps.setString(26, saved.trueEffect)
-                if (saved.uses != null) ps.setInt(27, saved.uses!!) else ps.setNull(27, java.sql.Types.INTEGER)
-                if (saved.usesMax != null) ps.setInt(28, saved.usesMax!!) else ps.setNull(28, java.sql.Types.INTEGER)
-                ps.setString(29, saved.description)
-                ps.setArray(30, tagsArr)
-                ps.setString(31, json.encodeToString(saved.modifiers))
-                ps.executeUpdate()
+            conn.autoCommit = false
+            try {
+                conn.prepareStatement(
+                    """
+                    INSERT INTO items (
+                        id, name, type, cost_amount, cost_currency, weight_amount, weight_unit, fixed_weight,
+                        category, slot, armor_class, strength_requirement, stealth_disadvantage,
+                        damage_dice, versatile_dice, damage_type, weapon_mastery, range,
+                        properties, rarity, requires_attunement, is_magical, is_cursed,
+                        true_name, shown_effect, true_effect, uses, uses_max, description, tags, modifiers, mechanics
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb)
+                    ON CONFLICT (id) DO UPDATE SET
+                        name = EXCLUDED.name,
+                        type = EXCLUDED.type,
+                        cost_amount = EXCLUDED.cost_amount,
+                        cost_currency = EXCLUDED.cost_currency,
+                        weight_amount = EXCLUDED.weight_amount,
+                        category = EXCLUDED.category,
+                        slot = EXCLUDED.slot,
+                        armor_class = EXCLUDED.armor_class,
+                        damage_dice = EXCLUDED.damage_dice,
+                        versatile_dice = EXCLUDED.versatile_dice,
+                        damage_type = EXCLUDED.damage_type,
+                        weapon_mastery = EXCLUDED.weapon_mastery,
+                        range = EXCLUDED.range,
+                        properties = EXCLUDED.properties,
+                        rarity = EXCLUDED.rarity,
+                        requires_attunement = EXCLUDED.requires_attunement,
+                        is_magical = EXCLUDED.is_magical,
+                        is_cursed = EXCLUDED.is_cursed,
+                        true_name = EXCLUDED.true_name,
+                        shown_effect = EXCLUDED.shown_effect,
+                        true_effect = EXCLUDED.true_effect,
+                        uses = EXCLUDED.uses,
+                        uses_max = EXCLUDED.uses_max,
+                        description = EXCLUDED.description,
+                        tags = EXCLUDED.tags,
+                        modifiers = EXCLUDED.modifiers,
+                        mechanics = EXCLUDED.mechanics
+                    """.trimIndent()
+                ).use { ps ->
+                    itemsToCreate.forEachIndexed { idx, item ->
+                        val baseSlug = (item.trueName?.takeIf { it.isNotBlank() } ?: item.name)
+                            .lowercase()
+                            .replace(Regex("[^a-z0-9]+"), "-")
+                            .trim('-')
+                            .ifBlank { "custom-item" }
+                        val uniqueId = "$baseSlug-${baseTs + idx}"
+                        val saved = item.copy(id = item.id.ifBlank { uniqueId })
+                        val propsArr = conn.createArrayOf("text", saved.properties)
+                        val tagsArr = conn.createArrayOf("text", saved.tags)
+
+                        ps.setString(1, saved.id)
+                        ps.setString(2, saved.name)
+                        ps.setString(3, saved.type)
+                        ps.setInt(4, saved.costAmount)
+                        ps.setString(5, saved.costCurrency)
+                        ps.setDouble(6, saved.weightAmount)
+                        ps.setString(7, saved.weightUnit)
+                        ps.setBoolean(8, saved.fixedWeight)
+                        ps.setString(9, saved.category)
+                        ps.setString(10, saved.slot)
+                        if (saved.armorClass != null) ps.setInt(11, saved.armorClass!!) else ps.setNull(11, java.sql.Types.INTEGER)
+                        if (saved.strengthRequirement != null) ps.setInt(12, saved.strengthRequirement!!) else ps.setNull(12, java.sql.Types.INTEGER)
+                        ps.setBoolean(13, saved.stealthDisadvantage)
+                        ps.setString(14, saved.damageDice)
+                        ps.setString(15, saved.versatileDice)
+                        ps.setString(16, saved.damageType)
+                        ps.setString(17, saved.weaponMastery)
+                        ps.setString(18, saved.range)
+                        ps.setArray(19, propsArr)
+                        ps.setString(20, saved.rarity)
+                        ps.setBoolean(21, saved.requiresAttunement)
+                        ps.setBoolean(22, saved.isMagical)
+                        ps.setBoolean(23, saved.isCursed)
+                        ps.setString(24, saved.trueName)
+                        ps.setString(25, saved.shownEffect)
+                        ps.setString(26, saved.trueEffect)
+                        if (saved.uses != null) ps.setInt(27, saved.uses!!) else ps.setNull(27, java.sql.Types.INTEGER)
+                        if (saved.usesMax != null) ps.setInt(28, saved.usesMax!!) else ps.setNull(28, java.sql.Types.INTEGER)
+                        ps.setString(29, saved.description)
+                        ps.setArray(30, tagsArr)
+                        ps.setString(31, json.encodeToString(saved.modifiers))
+                        ps.setString(32, saved.mechanics?.let { json.encodeToString(it) })
+                        ps.executeUpdate()
+                        created.add(saved)
+                    }
+                }
+                conn.commit()
+            } catch (e: Exception) {
+                conn.rollback()
+                throw e
+            } finally {
+                conn.autoCommit = true
             }
         }
         invalidateCatalogCache()
-        return saved
+        return created
     }
 
     fun createGlobalSpell(spell: Spell): Spell {
@@ -2238,6 +2292,36 @@ class PostgresRepository(databaseUrl: String) {
                 )
                 saveBattleMapScene(scene)
             }
+            "TOGGLE_TOKEN_CONDITION" -> {
+                val tId = command.tokenId ?: return currentState
+                val cond = command.textValue?.trim()?.takeIf { it.isNotBlank() } ?: return currentState
+                scene = scene.copy(
+                    tokens = scene.tokens.map { tk ->
+                        if (tk.id == tId) {
+                            val existing = tk.conditions.toMutableList()
+                            val idx = existing.indexOfFirst { it.equals(cond, ignoreCase = true) }
+                            if (idx >= 0) existing.removeAt(idx) else existing.add(cond)
+                            tk.copy(conditions = existing.toTypedArray())
+                        } else tk
+                    }.toTypedArray()
+                )
+                saveBattleMapScene(scene)
+            }
+            "SET_TOKEN_CONDITIONS" -> {
+                val tId = command.tokenId ?: return currentState
+                val nextConds = (command.textValue ?: "")
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .toTypedArray()
+                scene = scene.copy(
+                    tokens = scene.tokens.map { tk ->
+                        if (tk.id == tId) tk.copy(conditions = nextConds) else tk
+                    }.toTypedArray()
+                )
+                saveBattleMapScene(scene)
+            }
             "DELETE_TOKEN" -> {
                 val tId = command.tokenId ?: return currentState
                 scene = scene.copy(tokens = scene.tokens.filter { it.id != tId }.toTypedArray())
@@ -2498,6 +2582,100 @@ class PostgresRepository(databaseUrl: String) {
                     backgroundUrl = command.textValue3?.takeIf { it.isNotBlank() }
                 )
                 saveBattleMapScene(newScene)
+                return handleBattleMapCommand(
+                    BattleMapCommand(type = "SYNC_PARTY_TOKENS"),
+                    connectedClients,
+                    latestPing
+                )
+            }
+            "CREATE_PRESET_SCENE" -> {
+                val presetKey = (command.textValue ?: "tavern").lowercase()
+                val slug = "preset-$presetKey-${System.currentTimeMillis() % 100000}"
+                dataSource.connection.use { conn ->
+                    conn.prepareStatement("UPDATE battle_maps SET is_active = false").use { it.executeUpdate() }
+                }
+                val presetScene = when (presetKey) {
+                    "ambush" -> BattleMapScene(
+                        id = slug,
+                        title = "Goblin Road Ambush",
+                        isActive = true,
+                        widthFt = 140,
+                        heightFt = 100,
+                        cellSizeFt = 5,
+                        shapes = arrayOf(
+                            BattleMapShape(id = "road-1", type = "rect", xFt = 0.0, yFt = 35.0, widthFt = 140.0, heightFt = 25.0, color = "#a16207", fillColor = "#78350f33", strokeWidth = 2.0, label = "Dirt Wagon Road"),
+                            BattleMapShape(id = "brush-n", type = "terrain_difficult", xFt = 25.0, yFt = 10.0, widthFt = 90.0, heightFt = 20.0, color = "#d97706", fillColor = "#f59e0b33", strokeWidth = 2.0, label = "Dense Thicket (2× Move)"),
+                            BattleMapShape(id = "stream-s", type = "terrain_water", xFt = 30.0, yFt = 70.0, widthFt = 80.0, heightFt = 20.0, color = "#0ea5e9", fillColor = "#0284c744", strokeWidth = 2.0, label = "Shallow Creek (2× Move)"),
+                            BattleMapShape(id = "tree-1", type = "stamp", xFt = 35.0, yFt = 20.0, color = "#22c55e", label = "tree:Pine Tree"),
+                            BattleMapShape(id = "tree-2", type = "stamp", xFt = 65.0, yFt = 15.0, color = "#22c55e", label = "tree:Oak Tree"),
+                            BattleMapShape(id = "tree-3", type = "stamp", xFt = 95.0, yFt = 22.0, color = "#22c55e", label = "tree:Pine Tree"),
+                            BattleMapShape(id = "boulder-1", type = "stamp", xFt = 75.0, yFt = 47.5, color = "#94a3b8", label = "boulder:Fallen Log / Cover"),
+                            BattleMapShape(id = "camp-1", type = "stamp", xFt = 115.0, yFt = 20.0, color = "#f97316", label = "campfire:Scout Camp")
+                        ),
+                        tokens = arrayOf(
+                            BattleMapToken(id = "gob-1", name = "Goblin Archer A", label = "G1", tokenType = "enemy", sizeCategory = "Small", sizeFt = 5.0, xFt = 65.0, yFt = 17.5, color = "#ea580c", speedFt = 30, ac = 15, initiativeMod = 2),
+                            BattleMapToken(id = "gob-2", name = "Goblin Archer B", label = "G2", tokenType = "enemy", sizeCategory = "Small", sizeFt = 5.0, xFt = 95.0, yFt = 22.5, color = "#ea580c", speedFt = 30, ac = 15, initiativeMod = 2),
+                            BattleMapToken(id = "gob-3", name = "Goblin Skirmisher", label = "G3", tokenType = "enemy", sizeCategory = "Small", sizeFt = 5.0, xFt = 82.5, yFt = 47.5, color = "#dc2626", speedFt = 30, ac = 15, initiativeMod = 2)
+                        ),
+                        fogZones = arrayOf(
+                            BattleMapFogZone(id = "fog-ambush", xFt = 100.0, yFt = 5.0, widthFt = 35.0, heightFt = 30.0, label = "Hidden Goblin Camp")
+                        )
+                    )
+                    "crypt" -> BattleMapScene(
+                        id = slug,
+                        title = "Ancient Crypt Chamber",
+                        isActive = true,
+                        widthFt = 140,
+                        heightFt = 100,
+                        cellSizeFt = 5,
+                        shapes = arrayOf(
+                            BattleMapShape(id = "entry-room", type = "rect", xFt = 10.0, yFt = 30.0, widthFt = 35.0, heightFt = 40.0, color = "#94a3b8", fillColor = "#1e293b55", strokeWidth = 4.0, label = "Entry Antechamber"),
+                            BattleMapShape(id = "hall-1", type = "rect", xFt = 45.0, yFt = 42.5, widthFt = 20.0, heightFt = 15.0, color = "#94a3b8", fillColor = "#1e293b55", strokeWidth = 4.0, label = "Corridor"),
+                            BattleMapShape(id = "sanctum", type = "rect", xFt = 65.0, yFt = 15.0, widthFt = 65.0, heightFt = 70.0, color = "#cbd5e1", fillColor = "#1e293b66", strokeWidth = 4.0, label = "Sarcophagus Hall"),
+                            BattleMapShape(id = "crypt-door", type = "door", xFt = 65.0, yFt = 42.5, endXFt = 65.0, endYFt = 57.5, color = "#f59e0b", strokeWidth = 6.0, isOpen = false),
+                            BattleMapShape(id = "trap-1", type = "terrain_hazard", xFt = 50.0, yFt = 45.0, widthFt = 10.0, heightFt = 10.0, color = "#ef4444", fillColor = "#ef444433", strokeWidth = 2.0, label = "Pressure Plate"),
+                            BattleMapShape(id = "pillar-1", type = "stamp", xFt = 82.5, yFt = 30.0, color = "#94a3b8", label = "pillar:Stone Pillar"),
+                            BattleMapShape(id = "pillar-2", type = "stamp", xFt = 82.5, yFt = 70.0, color = "#94a3b8", label = "pillar:Stone Pillar"),
+                            BattleMapShape(id = "altar-1", type = "stamp", xFt = 112.5, yFt = 50.0, color = "#a855f7", label = "altar:Ancient Altar"),
+                            BattleMapShape(id = "chest-1", type = "stamp", xFt = 122.5, yFt = 25.0, color = "#fbbf24", label = "chest:Relic Chest"),
+                            BattleMapShape(id = "stairs-1", type = "stamp", xFt = 17.5, yFt = 50.0, color = "#cbd5e1", label = "stairs:Entry Stairs")
+                        ),
+                        tokens = arrayOf(
+                            BattleMapToken(id = "skel-1", name = "Skeleton Guard A", label = "S1", tokenType = "enemy", sizeCategory = "Medium", sizeFt = 5.0, xFt = 92.5, yFt = 37.5, color = "#94a3b8", speedFt = 30, ac = 13, initiativeMod = 2),
+                            BattleMapToken(id = "skel-2", name = "Skeleton Guard B", label = "S2", tokenType = "enemy", sizeCategory = "Medium", sizeFt = 5.0, xFt = 92.5, yFt = 62.5, color = "#94a3b8", speedFt = 30, ac = 13, initiativeMod = 2),
+                            BattleMapToken(id = "cult-boss", name = "Crypt Necromancer", label = "NC", tokenType = "enemy", sizeCategory = "Medium", sizeFt = 5.0, xFt = 112.5, yFt = 50.0, color = "#9333ea", speedFt = 30, ac = 14, initiativeMod = 1)
+                        ),
+                        fogZones = arrayOf(
+                            BattleMapFogZone(id = "fog-sanctum", xFt = 65.0, yFt = 15.0, widthFt = 65.0, heightFt = 70.0, label = "Unexplored Crypt Hall")
+                        )
+                    )
+                    else -> BattleMapScene(
+                        id = slug,
+                        title = "The Copper Tankard Tavern",
+                        isActive = true,
+                        widthFt = 120,
+                        heightFt = 90,
+                        cellSizeFt = 5,
+                        shapes = arrayOf(
+                            BattleMapShape(id = "tavern-main", type = "rect", xFt = 10.0, yFt = 10.0, widthFt = 80.0, heightFt = 65.0, color = "#a16207", fillColor = "#451a0333", strokeWidth = 4.0, label = "Common Room"),
+                            BattleMapShape(id = "tavern-back", type = "rect", xFt = 90.0, yFt = 10.0, widthFt = 25.0, heightFt = 40.0, color = "#a16207", fillColor = "#1e293b44", strokeWidth = 4.0, label = "Kitchen & Cellar"),
+                            BattleMapShape(id = "front-door", type = "door", xFt = 10.0, yFt = 37.5, endXFt = 10.0, endYFt = 47.5, color = "#f59e0b", strokeWidth = 6.0, isOpen = false),
+                            BattleMapShape(id = "back-door", type = "door", xFt = 90.0, yFt = 25.0, endXFt = 90.0, endYFt = 35.0, color = "#f59e0b", strokeWidth = 6.0, isOpen = false),
+                            BattleMapShape(id = "bar-counter", type = "wall", xFt = 65.0, yFt = 15.0, endXFt = 65.0, endYFt = 50.0, color = "#d97706", strokeWidth = 6.0),
+                            BattleMapShape(id = "tbl-1", type = "stamp", xFt = 30.0, yFt = 27.5, color = "#d97706", label = "table:Round Table"),
+                            BattleMapShape(id = "tbl-2", type = "stamp", xFt = 30.0, yFt = 57.5, color = "#d97706", label = "table:Round Table"),
+                            BattleMapShape(id = "tbl-3", type = "stamp", xFt = 50.0, yFt = 42.5, color = "#d97706", label = "table:Long Table"),
+                            BattleMapShape(id = "hearth", type = "stamp", xFt = 50.0, yFt = 15.0, color = "#f97316", label = "campfire:Fireplace"),
+                            BattleMapShape(id = "stairs-up", type = "stamp", xFt = 80.0, yFt = 65.0, color = "#cbd5e1", label = "stairs:Upstairs Rooms")
+                        ),
+                        tokens = arrayOf(
+                            BattleMapToken(id = "npc-barkeep", name = "Barkeep Bram", label = "BK", tokenType = "npc", sizeCategory = "Medium", sizeFt = 5.0, xFt = 72.5, yFt = 32.5, color = "#0ea5e9", speedFt = 30, ac = 11, initiativeMod = 0),
+                            BattleMapToken(id = "thug-1", name = "Rowdy Brawler A", label = "B1", tokenType = "enemy", sizeCategory = "Medium", sizeFt = 5.0, xFt = 47.5, yFt = 47.5, color = "#dc2626", speedFt = 30, ac = 12, initiativeMod = 1),
+                            BattleMapToken(id = "thug-2", name = "Rowdy Brawler B", label = "B2", tokenType = "enemy", sizeCategory = "Medium", sizeFt = 5.0, xFt = 35.0, yFt = 57.5, color = "#dc2626", speedFt = 30, ac = 12, initiativeMod = 1)
+                        )
+                    )
+                }
+                saveBattleMapScene(presetScene)
                 return handleBattleMapCommand(
                     BattleMapCommand(type = "SYNC_PARTY_TOKENS"),
                     connectedClients,

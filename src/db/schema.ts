@@ -214,6 +214,7 @@ export const items = pgTable("items", {
     description: text("description"),
     tags: text("tags").array().default([]).notNull(),
     modifiers: jsonb("modifiers"),
+    mechanics: jsonb("mechanics"), // Structured extraDamage, grantedSpells, charges/recharge, onUseEffects, resistances, advantageOn
 }, (table) => [
     index("idx_items_category").on(table.category),
     index("idx_items_rarity").on(table.rarity),

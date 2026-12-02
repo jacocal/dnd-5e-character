@@ -29,6 +29,7 @@ import {
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { BattleMapCanvas } from "@/components/map/BattleMapCanvas";
+import { DmCoPilotSidebar } from "@/components/copilot/DmCoPilotSidebar";
 
 const ALIGNMENTS = [
     "Lawful Good",
@@ -66,6 +67,8 @@ export function KmpDmDashboard() {
     const [awardXp, setAwardXp] = useState("250");
     const [awardGp, setAwardGp] = useState("50");
     const [awardItemId, setAwardItemId] = useState("none");
+    const [catalogSearch, setCatalogSearch] = useState("");
+    const [dropUnidentifiedLoot, setDropUnidentifiedLoot] = useState(false);
 
     // Per-Player Quick HP Delta
     const [hpDeltaByPlayer, setHpDeltaByPlayer] = useState<Record<number, string>>({});
@@ -137,7 +140,8 @@ export function KmpDmDashboard() {
                 getTargetIds(),
                 parseInt(awardXp, 10) || 0,
                 parseInt(awardGp, 10) || 0,
-                awardItemId !== "none" ? awardItemId : undefined
+                awardItemId !== "none" ? awardItemId : undefined,
+                dropUnidentifiedLoot ? false : undefined
             );
             setActiveDmTool("none");
         } finally {
@@ -162,6 +166,16 @@ export function KmpDmDashboard() {
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
+                    <DmCoPilotSidebar
+                        players={players}
+                        onCommitBulkItems={(items, assignIds, isId) =>
+                            viewModel?.commitBulkItems(items, assignIds, isId)
+                        }
+                        onDispatchDmQuest={(targetIds, questData) =>
+                            viewModel?.broadcastQuest(targetIds, questData)
+                        }
+                    />
+
                     <Button
                         size="sm"
                         variant={activeDmTool === "map" ? "default" : "outline"}
@@ -432,21 +446,49 @@ export function KmpDmDashboard() {
                         </div>
                         <div className="space-y-1">
                             <label className="text-[10px] font-bold uppercase text-zinc-400">
-                                Grant Item from Catalog (Optional)
+                                Grant Item from Catalog ({catalogItems.length} total)
                             </label>
+                            <Input
+                                value={catalogSearch}
+                                onChange={(e) => setCatalogSearch(e.target.value)}
+                                placeholder="Filter items by name or category..."
+                                className="h-7 text-[11px] bg-zinc-900 border-zinc-800 mb-1"
+                            />
                             <Select value={awardItemId} onValueChange={setAwardItemId}>
                                 <SelectTrigger className="h-8 text-xs bg-zinc-900 border-zinc-800">
                                     <SelectValue placeholder="No Item" />
                                 </SelectTrigger>
                                 <SelectContent className="bg-zinc-900 border-zinc-700 text-zinc-100 max-h-64">
                                     <SelectItem value="none">No Item</SelectItem>
-                                    {catalogItems.slice(0, 80).map((it: any) => (
-                                        <SelectItem key={it.id} value={it.id}>
-                                            {it.name} ({it.category})
-                                        </SelectItem>
-                                    ))}
+                                    {catalogItems
+                                        .filter((it: any) => {
+                                            if (!catalogSearch.trim()) return true;
+                                            const q = catalogSearch.toLowerCase();
+                                            return (
+                                                (it.name || "").toLowerCase().includes(q) ||
+                                                (it.trueName || "").toLowerCase().includes(q) ||
+                                                (it.category || "").toLowerCase().includes(q)
+                                            );
+                                        })
+                                        .slice(0, 120)
+                                        .map((it: any) => (
+                                            <SelectItem key={it.id} value={it.id}>
+                                                {it.name} ({it.category})
+                                            </SelectItem>
+                                        ))}
                                 </SelectContent>
                             </Select>
+                            {awardItemId !== "none" && (
+                                <label className="flex items-center gap-1.5 text-[10px] text-amber-300 pt-1 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={dropUnidentifiedLoot}
+                                        onChange={(e) => setDropUnidentifiedLoot(e.target.checked)}
+                                        className="accent-amber-500"
+                                    />
+                                    <span>Give Unidentified (mystery magic item)</span>
+                                </label>
+                            )}
                         </div>
                     </div>
 

@@ -21,6 +21,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.util.concurrent.atomic.AtomicInteger
 import org.dndcharacter.server.ai.AgUiChatRequest
+import org.dndcharacter.server.ai.DmAgUiChatRequest
 import org.dndcharacter.server.ai.KoogCoPilotService
 import org.dndcharacter.server.db.PostgresRepository
 import org.dndcharacter.shared.engine.GameEngine
@@ -50,6 +51,19 @@ data class CreateCharacterRequest(
 data class UpdateAlignmentRequest(
     val characterId: Int,
     val alignment: String
+)
+
+@Serializable
+data class BulkCreateItemsRequest(
+    val items: List<Item>,
+    val assignToCharacterIds: List<Int> = emptyList(),
+    val isIdentified: Boolean? = null
+)
+
+@Serializable
+data class BulkCreateItemsResponse(
+    val created: List<Item>,
+    val assignedCharactersCount: Int = 0
 )
 
 fun main() {
@@ -382,6 +396,44 @@ fun main() {
                 call.respond(HttpStatusCode.Created, created)
             }
 
+            post("/api/engine/dm/items/bulk") {
+                val req = call.receive<BulkCreateItemsRequest>()
+                val createdItems = repo.createGlobalItemsBulk(req.items)
+                var assignedCount = 0
+                if (req.assignToCharacterIds.isNotEmpty() && createdItems.isNotEmpty()) {
+                    val catalog = repo.getRulesCatalog()
+                    for (charId in req.assignToCharacterIds.distinct()) {
+                        var current = repo.getCharacter(charId) ?: continue
+                        var lastResult: EngineResult? = null
+                        for (createdItem in createdItems) {
+                            val res = GameEngine.dispatch(
+                                current,
+                                catalog,
+                                GameCommandPayload(
+                                    type = "ADD_ITEM",
+                                    targetId = createdItem.id,
+                                    intValue = 1,
+                                    boolValue = req.isIdentified
+                                )
+                            )
+                            current = res.character
+                            lastResult = res
+                        }
+                        if (lastResult != null) {
+                            repo.saveEngineResult(lastResult)
+                            assignedCount++
+                        }
+                    }
+                }
+                call.respond(
+                    HttpStatusCode.Created,
+                    BulkCreateItemsResponse(
+                        created = createdItems,
+                        assignedCharactersCount = assignedCount
+                    )
+                )
+            }
+
             post("/api/engine/dm/spells") {
                 val spell = call.receive<Spell>()
                 val created = repo.createGlobalSpell(spell)
@@ -466,6 +518,29 @@ fun main() {
                 val apiKey = call.request.headers["X-LLM-Api-Key"] ?: call.request.queryParameters["apiKey"]
                 val discovered = coPilotService.discoverModels(provider, baseUrl, apiKey)
                 call.respond(discovered)
+            }
+
+            post("/api/ag-ui/dm/chat") {
+                val req = call.receive<DmAgUiChatRequest>()
+                val headerApiKey = call.request.headers["X-LLM-Api-Key"]
+                val headerProvider = call.request.headers["X-LLM-Provider"]
+                val headerBaseUrl = call.request.headers["X-LLM-Base-Url"]
+                val headerModel = call.request.headers["X-LLM-Model"]
+
+                val effectiveConfig = req.llmConfig.copy(
+                    provider = headerProvider ?: req.llmConfig.provider,
+                    baseUrl = headerBaseUrl ?: req.llmConfig.baseUrl,
+                    model = headerModel ?: req.llmConfig.model,
+                    apiKey = headerApiKey ?: req.llmConfig.apiKey
+                )
+
+                call.response.cacheControl(CacheControl.NoCache(null))
+                call.respondTextWriter(contentType = ContentType.Text.EventStream) {
+                    coPilotService.streamDmCoPilotTurn(req.copy(llmConfig = effectiveConfig)) { _, payloadJson ->
+                        write("data: $payloadJson\n\n")
+                        flush()
+                    }
+                }
             }
 
             post("/api/ag-ui/chat") {

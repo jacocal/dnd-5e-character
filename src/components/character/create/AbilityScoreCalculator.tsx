@@ -57,11 +57,12 @@ export default function AbilityScoreCalculator({ abilityOptions }: Props) {
         if (method === "pointbuy") {
             base = scores[ability];
         } else if (method === "standard") {
-            base = standardAssignments[ability] ?? 10;
+            const assigned = standardAssignments[ability];
+            base = assigned !== null && Number.isFinite(assigned) ? assigned : 10;
         } else if (method === "roll") {
             // rollAssignments now stores INDEX, not value
             const idx = rollAssignments[ability];
-            base = idx !== null ? rolledValues[idx] : 10;
+            base = idx !== null && rolledValues[idx] !== undefined ? rolledValues[idx] : 10;
         }
 
         let bonus = 0;
@@ -92,15 +93,18 @@ export default function AbilityScoreCalculator({ abilityOptions }: Props) {
     };
 
     // Standard Array logic
-    const handleStandardSelect = (ability: Ability, value: number) => {
+    const handleStandardSelect = (ability: Ability, value: number | null) => {
+        const cleanVal = value !== null && Number.isFinite(value) ? value : null;
         // Remove value from any other ability first
         const newAssignments = { ...standardAssignments };
-        for (const key of ABILITIES) {
-            if (newAssignments[key] === value) {
-                newAssignments[key] = null;
+        if (cleanVal !== null) {
+            for (const key of ABILITIES) {
+                if (newAssignments[key] === cleanVal) {
+                    newAssignments[key] = null;
+                }
             }
         }
-        newAssignments[ability] = value;
+        newAssignments[ability] = cleanVal;
         setStandardAssignments(newAssignments);
     };
 
@@ -293,35 +297,45 @@ export default function AbilityScoreCalculator({ abilityOptions }: Props) {
                             {/* Standard Array Dropdown */}
                             {method === "standard" && (
                                 <select
-                                    value={standardAssignments[ability] ?? ""}
-                                    onChange={(e) => handleStandardSelect(ability, parseInt(e.target.value))}
+                                    value={standardAssignments[ability] !== null && Number.isFinite(standardAssignments[ability]) ? String(standardAssignments[ability]) : ""}
+                                    onChange={(e) => {
+                                        const raw = e.target.value;
+                                        if (raw === "") {
+                                            handleStandardSelect(ability, null);
+                                        } else {
+                                            const parsed = parseInt(raw, 10);
+                                            handleStandardSelect(ability, Number.isNaN(parsed) ? null : parsed);
+                                        }
+                                    }}
                                     className="w-full px-3 py-2 text-center text-lg font-bold border rounded-md bg-white dark:bg-slate-800"
                                 >
                                     <option value="">--</option>
                                     {getAvailableStandardValues(ability).map(v => (
-                                        <option key={v} value={v}>{v}</option>
+                                        <option key={v} value={String(v)}>{v}</option>
                                     ))}
-                                    {standardAssignments[ability] !== null && (
-                                        <option value={standardAssignments[ability]!}>{standardAssignments[ability]}</option>
-                                    )}
                                 </select>
                             )}
 
                             {/* Roll Dropdown - uses INDEX for value to handle duplicates */}
                             {method === "roll" && (
                                 <select
-                                    value={rollAssignments[ability] ?? ""}
-                                    onChange={(e) => handleRollSelect(ability, e.target.value === "" ? null : parseInt(e.target.value))}
+                                    value={rollAssignments[ability] !== null && Number.isFinite(rollAssignments[ability]) ? String(rollAssignments[ability]) : ""}
+                                    onChange={(e) => {
+                                        const raw = e.target.value;
+                                        if (raw === "") {
+                                            handleRollSelect(ability, null);
+                                        } else {
+                                            const parsed = parseInt(raw, 10);
+                                            handleRollSelect(ability, Number.isNaN(parsed) ? null : parsed);
+                                        }
+                                    }}
                                     disabled={rolledValues.length === 0}
                                     className="w-full px-3 py-2 text-center text-lg font-bold border rounded-md bg-white dark:bg-slate-800 disabled:opacity-50"
                                 >
                                     <option value="">--</option>
                                     {getAvailableRollIndices(ability).map(idx => (
-                                        <option key={idx} value={idx}>{rolledValues[idx]}</option>
+                                        <option key={idx} value={String(idx)}>{rolledValues[idx]}</option>
                                     ))}
-                                    {rollAssignments[ability] !== null && (
-                                        <option value={rollAssignments[ability]!}>{rolledValues[rollAssignments[ability]!]}</option>
-                                    )}
                                 </select>
                             )}
 

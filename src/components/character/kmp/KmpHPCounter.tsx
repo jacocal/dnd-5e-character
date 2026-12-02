@@ -72,11 +72,16 @@ interface KmpHPCounterProps {
 
 export function KmpHPCounter({ className }: KmpHPCounterProps) {
     const { viewModel, state, openRollComposer, executeInstantRoll } = useKmpCharacter();
-    const [amount, setAmount] = useState<number>(1);
+    const [amountInput, setAmountInput] = useState<string>("1");
     const [damageType, setDamageType] = useState<string>("physical");
     const [selectedHitDieClassId, setSelectedHitDieClassId] = useState<string>("");
 
     if (!state || !state.character) return null;
+
+    const parsedAmount = (() => {
+        const n = parseInt(amountInput, 10);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+    })();
 
     const char = state.character;
     const charClasses: any[] = char.classes || [];
@@ -102,18 +107,21 @@ export function KmpHPCounter({ className }: KmpHPCounterProps) {
 
     // Actions
     const handleDamage = () => {
-        viewModel.takeDamage(amount, damageType);
-        setAmount(1);
+        if (parsedAmount <= 0) return;
+        viewModel.takeDamage(parsedAmount, damageType);
+        setAmountInput("1");
     };
 
     const handleHeal = () => {
-        viewModel.heal(amount);
-        setAmount(1);
+        if (parsedAmount <= 0) return;
+        viewModel.heal(parsedAmount);
+        setAmountInput("1");
     };
 
     const handleTempHp = () => {
-        viewModel.setTempHp(tempHp + amount);
-        setAmount(1);
+        if (parsedAmount <= 0) return;
+        viewModel.setTempHp(tempHp + parsedAmount);
+        setAmountInput("1");
     };
 
     // Calculate effective max (Tough feat logic is in VM via getEffectiveMaxHp)
@@ -163,9 +171,17 @@ export function KmpHPCounter({ className }: KmpHPCounterProps) {
                 <div className="flex flex-wrap gap-1.5 items-center">
                     <input
                         type="number"
-                        min="1"
-                        value={amount}
-                        onChange={(e) => setAmount(Math.max(1, parseInt(e.target.value) || 0))}
+                        min={1}
+                        value={amountInput}
+                        placeholder="1"
+                        onChange={(e) => setAmountInput(e.target.value)}
+                        onBlur={() => {
+                            if (amountInput.trim() === "" || parsedAmount <= 0) {
+                                setAmountInput("1");
+                            } else {
+                                setAmountInput(String(parsedAmount));
+                            }
+                        }}
                         className="w-14 h-9 px-2 text-center bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md font-bold text-sm"
                     />
                     <select
