@@ -120,7 +120,7 @@ export function ActionRollComposer({
         setSlotLevel(initialRequest.slotLevel ?? matchedAction?.spellLevel ?? null);
         setUsePactSlot(initialRequest.usePactSlot || false);
         setIsRitualCast(initialRequest.isRitualCast || false);
-        setUseFreeCast(initialRequest.useFreeCast ?? (!!matchingGrantSlot));
+        setUseFreeCast(!!matchingGrantSlot && (initialRequest.useFreeCast ?? true));
         setAddSpellModToDmg(initialRequest.addSpellcastingModToDamage || false);
         if (initialRequest.rollType === "custom_dice" && initialRequest.targetId) {
             setCustomDiceFormula(initialRequest.targetId);
@@ -358,7 +358,7 @@ export function ActionRollComposer({
                         (effectiveRollType === "spell" && matchedAction?.baseDamageDice)) && (
                         <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800 space-y-3">
                             {effectiveRollType === "spell" && matchedAction?.baseDamageDice && (
-                                <div className="flex items-center justify-between p-2 rounded bg-indigo-950/40 border border-indigo-500/30">
+                                <label className="flex items-center justify-between p-2 rounded bg-indigo-950/40 border border-indigo-500/30 cursor-pointer select-none hover:border-indigo-400/60 transition-colors">
                                     <div className="flex items-center gap-2">
                                         <Flame className="w-4 h-4 text-indigo-400 shrink-0" />
                                         <div>
@@ -381,13 +381,13 @@ export function ActionRollComposer({
                                     <Checkbox
                                         checked={addSpellModToDmg}
                                         onCheckedChange={(v) => setAddSpellModToDmg(!!v)}
-                                        className="border-indigo-500 data-[state=checked]:bg-indigo-600"
+                                        className="border-indigo-500 data-[state=checked]:bg-indigo-600 shrink-0"
                                     />
-                                </div>
+                                </label>
                             )}
 
                             {matchedAction?.versatileDamageDice && (
-                                <div className="flex items-center justify-between">
+                                <label className="flex items-center justify-between p-1.5 rounded cursor-pointer select-none hover:bg-slate-800/50 transition-colors">
                                     <div className="flex items-center gap-2">
                                         <Hand className="w-4 h-4 text-amber-400" />
                                         <div>
@@ -400,21 +400,23 @@ export function ActionRollComposer({
                                     <Checkbox
                                         checked={useVersatile}
                                         onCheckedChange={(v) => setUseVersatile(!!v)}
-                                        className="border-slate-600 data-[state=checked]:bg-amber-600"
+                                        className="border-slate-600 data-[state=checked]:bg-amber-600 shrink-0"
                                     />
-                                </div>
+                                </label>
                             )}
 
                             {matchingGrantSlot && (
-                                <div className="flex items-center justify-between p-2 rounded bg-emerald-950/40 border border-emerald-500/40">
+                                <label className="flex items-center justify-between p-2 rounded bg-emerald-950/40 border border-emerald-500/40 cursor-pointer select-none hover:border-emerald-400/70 transition-colors">
                                     <div className="flex items-center gap-2">
-                                        <Sparkles className="w-4 h-4 text-emerald-400" />
+                                        <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
                                         <div>
                                             <div className="font-semibold text-emerald-200">
                                                 Use 1/Long Rest Free Cast ({matchingGrantSlot.sourceName})
                                             </div>
                                             <div className="text-[10px] text-emerald-300/80">
-                                                Casts at Level {baseSpellLvl} without expending any spell slot!
+                                                {useFreeCast
+                                                    ? `Casts at Level ${baseSpellLvl} without expending any spell slot.`
+                                                    : `Unchecked — will expend a Level ${slotLevel ?? baseSpellLvl} spell slot and save your 1/LR Free Cast.`}
                                             </div>
                                         </div>
                                     </div>
@@ -423,10 +425,13 @@ export function ActionRollComposer({
                                         onCheckedChange={(v) => {
                                             setUseFreeCast(!!v);
                                             if (v) setSlotLevel(baseSpellLvl);
+                                            else if (slotLevel == null || slotLevel < baseSpellLvl) {
+                                                setSlotLevel(availableSlotLevels[0] ?? baseSpellLvl);
+                                            }
                                         }}
-                                        className="border-emerald-500 data-[state=checked]:bg-emerald-600"
+                                        className="border-emerald-500 data-[state=checked]:bg-emerald-600 shrink-0"
                                     />
-                                </div>
+                                </label>
                             )}
 
                             {availableSlotLevels.length > 0 && !useFreeCast && (
@@ -472,11 +477,10 @@ export function ActionRollComposer({
                                 {eligibleRiders.map((rider: any) => {
                                     const isChecked = selectedRiderIds.includes(rider.id);
                                     return (
-                                        <div
+                                        <label
                                             key={rider.id}
-                                            onClick={() => toggleRider(rider.id)}
                                             className={cn(
-                                                "p-2.5 rounded-lg border cursor-pointer transition-all flex items-center justify-between gap-2",
+                                                "p-2.5 rounded-lg border cursor-pointer select-none transition-all flex items-center justify-between gap-2",
                                                 isChecked
                                                     ? "bg-amber-950/40 border-amber-500/60 text-amber-100"
                                                     : "bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700"
@@ -486,7 +490,7 @@ export function ActionRollComposer({
                                                 <Checkbox
                                                     checked={isChecked}
                                                     onCheckedChange={() => toggleRider(rider.id)}
-                                                    className="border-slate-600 data-[state=checked]:bg-amber-500"
+                                                    className="border-slate-600 data-[state=checked]:bg-amber-500 shrink-0"
                                                 />
                                                 <div className="min-w-0">
                                                     <div className="font-semibold text-xs flex items-center gap-1.5 flex-wrap">
@@ -511,7 +515,7 @@ export function ActionRollComposer({
                                                 {rider.formula ? ` +${rider.formula.replace("_", " ")}` : ""}
                                                 {rider.damageType ? ` ${rider.damageType}` : ""}
                                             </div>
-                                        </div>
+                                        </label>
                                     );
                                 })}
                             </div>

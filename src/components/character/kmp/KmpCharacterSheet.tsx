@@ -7,6 +7,7 @@ import { KmpCombatStats } from "@/components/character/kmp/KmpCombatStats";
 import { KmpHPCounter } from "@/components/character/kmp/KmpHPCounter";
 import { KmpConditionsPanel } from "@/components/character/kmp/KmpConditionsPanel";
 import { KmpSpellList } from "@/components/character/kmp/KmpSpellList";
+import { KmpSpellSlotsTracker } from "@/components/character/kmp/KmpSpellSlotsTracker";
 import { KmpInventoryList } from "@/components/character/kmp/KmpInventoryList";
 import { KmpAttacksList } from "@/components/character/kmp/KmpAttacksList";
 import { KmpFeaturesTab } from "@/components/character/kmp/KmpFeaturesTab";
@@ -226,6 +227,10 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                         <CoPilotSidebar
                             characterId={character.id}
                             characterName={character.name}
+                            knownEntities={{
+                                spells: (state?.resolvedSpells || []).map((s: any) => s.spell?.name || s.name).filter(Boolean),
+                                items: (state?.resolvedItems || []).map((inv: any) => inv.item?.trueName || inv.item?.name).filter(Boolean)
+                            }}
                             onOpenRollComposer={openRollComposer}
                             onQuickSimulatedRoll={executeQuickRoll}
                             onLearnAndPrepareSpell={(spellId) => vm?.prepareSpell(spellId, true)}
@@ -482,6 +487,7 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                                             </p>
                                         </div>
                                     </div>
+                                    <KmpSpellSlotsTracker />
                                     <KmpAttacksList />
                                 </div>
 

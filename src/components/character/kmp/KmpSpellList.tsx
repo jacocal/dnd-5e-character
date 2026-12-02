@@ -114,6 +114,22 @@ export function KmpSpellList() {
         return parts.length > 0 ? parts.join(" • ") : null;
     };
 
+    const formatSpellComponents = (components: any): string | null => {
+        if (!components) return null;
+        if (typeof components === "string") return components;
+        const parts: string[] = [];
+        if (components.v) parts.push("V");
+        if (components.s) parts.push("S");
+        if (components.m) {
+            parts.push(
+                components.material_description
+                    ? `M (${components.material_description})`
+                    : "M"
+            );
+        }
+        return parts.length > 0 ? parts.join(", ") : null;
+    };
+
     // Group class/spellbook spells by level
     const qLower = searchQuery.trim().toLowerCase();
     const filteredClassSpells = classOrSpellbookSpells.filter((entry: any) => {
@@ -330,8 +346,16 @@ export function KmpSpellList() {
                             <div className="grid grid-cols-1 gap-2">
                                 {grantSlots.map((slot: any) => {
                                     const boundEntry = spells.find((s: any) => s.source === `choice:${slot.slotId}`);
-                                    const boundSpell = boundEntry?.spell;
+                                    const boundSpell =
+                                        boundEntry?.spell ||
+                                        (slot.selectedSpellId
+                                            ? allCatalogSpells.find((sp: any) => sp.id === slot.selectedSpellId)
+                                            : null);
                                     const isEditing = editingGrantSlotId === slot.slotId;
+                                    const expandKey = `grant:${slot.slotId}`;
+                                    const isExpanded = !!boundSpell && expandedSpells.has(expandKey);
+                                    const boundSchoolAbbr = (boundSpell?.school || "UNK").substring(0, 3).toUpperCase();
+                                    const boundComponents = formatSpellComponents(boundSpell?.components);
 
                                     // Filter eligible spells from catalog for this choice slot
                                     const eligibleChoices = allCatalogSpells.filter((sp: any) => {
@@ -347,32 +371,72 @@ export function KmpSpellList() {
                                     return (
                                         <div
                                             key={slot.slotId}
-                                            className="p-3 rounded-xl border border-amber-300/60 dark:border-amber-800/60 bg-amber-50/30 dark:bg-amber-950/15 space-y-2"
+                                            className={cn(
+                                                "rounded-xl border border-amber-300/60 dark:border-amber-800/60 transition overflow-hidden",
+                                                isExpanded
+                                                    ? "bg-amber-50/70 dark:bg-amber-950/30 border-amber-400/80 dark:border-amber-700"
+                                                    : "bg-amber-50/30 dark:bg-amber-950/15"
+                                            )}
                                         >
-                                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                                                <div className="min-w-0">
+                                            <div
+                                                className={cn(
+                                                    "p-3 flex items-center justify-between gap-2 flex-wrap",
+                                                    boundSpell && "cursor-pointer select-none"
+                                                )}
+                                                onClick={() => {
+                                                    if (boundSpell) toggleExpand(expandKey);
+                                                }}
+                                            >
+                                                <div className="min-w-0 flex-1">
                                                     <div className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">
                                                         {slot.sourceName}
                                                     </div>
                                                     {boundSpell ? (
-                                                        <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 mt-0.5 flex-wrap">
-                                                            <span>{boundSpell.name}</span>
-                                                            <Badge variant="outline" className="text-[9px] h-4 px-1.5 border-amber-500/40 text-amber-700 dark:text-amber-300">
-                                                                {slot.spellLevel === 0 ? "Cantrip" : `Level ${slot.spellLevel}`} • Always Prepared
-                                                            </Badge>
-                                                            {slot.grantsFreeCastPerLongRest && (
-                                                                <Badge
-                                                                    className={cn(
-                                                                        "text-[9px] h-4 px-1.5",
-                                                                        slot.freeCastUsed
-                                                                            ? "bg-slate-700 text-slate-300"
-                                                                            : "bg-emerald-600 text-white"
-                                                                    )}
-                                                                >
-                                                                    {slot.freeCastUsed ? "1/LR Free Cast Used" : "1/LR Free Cast Ready"}
+                                                        <>
+                                                            <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 mt-0.5 flex-wrap">
+                                                                <span>{boundSpell.name}</span>
+                                                                <Badge variant="outline" className="text-[9px] h-4 px-1.5 border-amber-500/40 text-amber-700 dark:text-amber-300">
+                                                                    {slot.spellLevel === 0 ? "Cantrip" : `Level ${slot.spellLevel}`} • Always Prepared
                                                                 </Badge>
-                                                            )}
-                                                        </div>
+                                                                {getSpellMechanicsBadge(boundSpell) && (
+                                                                    <Badge
+                                                                        variant="secondary"
+                                                                        className="text-[9px] h-4 px-1.5 font-mono bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25"
+                                                                    >
+                                                                        {getSpellMechanicsBadge(boundSpell)}
+                                                                    </Badge>
+                                                                )}
+                                                                {(boundEntry?.isRitual || boundSpell.isRitual) && (
+                                                                    <Badge variant="outline" className="text-[9px] h-4 px-1 border-amber-500/40 text-amber-600 dark:text-amber-400">
+                                                                        Ritual
+                                                                    </Badge>
+                                                                )}
+                                                                {boundSpell.isConcentration && (
+                                                                    <Badge variant="outline" className="text-[9px] h-4 px-1 border-purple-500/40 text-purple-600 dark:text-purple-400">
+                                                                        Conc.
+                                                                    </Badge>
+                                                                )}
+                                                                {slot.grantsFreeCastPerLongRest && (
+                                                                    <Badge
+                                                                        className={cn(
+                                                                            "text-[9px] h-4 px-1.5",
+                                                                            slot.freeCastUsed
+                                                                                ? "bg-slate-700 text-slate-300"
+                                                                                : "bg-emerald-600 text-white"
+                                                                        )}
+                                                                    >
+                                                                        {slot.freeCastUsed ? "1/LR Free Cast Used" : "1/LR Free Cast Ready"}
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
+                                                            <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-1">
+                                                                <span>{getSchoolName(boundSchoolAbbr)}</span>
+                                                                <span>•</span>
+                                                                <span>{boundSpell.castingTime}</span>
+                                                                <span>•</span>
+                                                                <span>{boundSpell.range}</span>
+                                                            </div>
+                                                        </>
                                                     ) : (
                                                         <div className="text-xs italic text-amber-700 dark:text-amber-300 mt-0.5">
                                                             No spell chosen yet — select a {slot.spellClassFilter} {slot.spellLevel === 0 ? "cantrip" : `level ${slot.spellLevel} spell`}
@@ -380,7 +444,10 @@ export function KmpSpellList() {
                                                     )}
                                                 </div>
 
-                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                <div
+                                                    className="flex items-center gap-1.5 shrink-0"
+                                                    onClick={(e) => e.stopPropagation()}
+                                                >
                                                     {boundSpell && (
                                                         <Button
                                                             size="sm"
@@ -411,11 +478,43 @@ export function KmpSpellList() {
                                                         <RefreshCw className="w-3 h-3" />
                                                         {boundSpell ? "Change Choice" : "Choose Spell"}
                                                     </Button>
+                                                    {boundSpell && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => toggleExpand(expandKey)}
+                                                            aria-label={isExpanded ? "Hide spell description" : "Show spell description"}
+                                                            className="p-1 rounded hover:bg-amber-200/50 dark:hover:bg-amber-900/40 text-slate-500 dark:text-slate-400"
+                                                        >
+                                                            {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                                        </button>
+                                                    )}
                                                 </div>
                                             </div>
 
+                                            {isExpanded && boundSpell && (
+                                                <div className="px-3 pb-3 pt-2 border-t border-amber-200/60 dark:border-amber-800/50 text-xs">
+                                                    {(boundSpell.duration || boundComponents) && (
+                                                        <div className="flex flex-wrap gap-2 mb-2">
+                                                            {boundSpell.duration && (
+                                                                <Badge variant="outline" className="text-[10px] font-normal">
+                                                                    Duration: {formatDuration(boundSpell.duration)}
+                                                                </Badge>
+                                                            )}
+                                                            {boundComponents && (
+                                                                <Badge variant="outline" className="text-[10px] font-normal">
+                                                                    Components: {boundComponents}
+                                                                </Badge>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                    <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                                                        {boundSpell.description || "No description available."}
+                                                    </div>
+                                                </div>
+                                            )}
+
                                             {isEditing && (
-                                                <div className="pt-2 border-t border-amber-200/60 dark:border-amber-800/50 flex items-center gap-2">
+                                                <div className="px-3 pb-3 pt-2 border-t border-amber-200/60 dark:border-amber-800/50 flex items-center gap-2">
                                                     <Select
                                                         value={boundSpell?.id || ""}
                                                         onValueChange={(newSpellId) => {
@@ -463,17 +562,25 @@ export function KmpSpellList() {
                             <div className="grid grid-cols-1 gap-1.5">
                                 {fixedGrantedSpells.map((entry: any) => {
                                     const spell = entry.spell;
-                                    const isExpanded = expandedSpells.has(spell.id);
+                                    const expandKey = `fixed:${spell.id}`;
+                                    const isExpanded = expandedSpells.has(expandKey);
                                     const srcLabel = entry.source === "subclass_fixed" ? "Subclass Grant" : "Species Grant";
+                                    const fixedSchoolAbbr = (spell.school || "UNK").substring(0, 3).toUpperCase();
+                                    const fixedComponents = formatSpellComponents(spell.components);
 
                                     return (
                                         <div
                                             key={spell.id}
-                                            className="rounded-lg border border-purple-200 dark:border-purple-900/60 bg-purple-50/20 dark:bg-purple-950/10"
+                                            className={cn(
+                                                "rounded-lg border border-purple-200 dark:border-purple-900/60 transition",
+                                                isExpanded
+                                                    ? "bg-purple-50/60 dark:bg-purple-950/30 border-purple-300 dark:border-purple-700"
+                                                    : "bg-purple-50/20 dark:bg-purple-950/10"
+                                            )}
                                         >
                                             <div
-                                                className="flex items-center justify-between p-2.5 cursor-pointer"
-                                                onClick={() => toggleExpand(spell.id)}
+                                                className="flex items-center justify-between p-2.5 cursor-pointer select-none"
+                                                onClick={() => toggleExpand(expandKey)}
                                             >
                                                 <div className="flex items-center gap-2.5 min-w-0">
                                                     <Scroll className="w-4 h-4 text-purple-500 shrink-0" />
@@ -483,9 +590,27 @@ export function KmpSpellList() {
                                                             <Badge variant="outline" className="text-[9px] h-4 px-1.5 border-purple-400/50 text-purple-600 dark:text-purple-300">
                                                                 {spell.level === 0 ? "Cantrip" : `Lvl ${spell.level}`} • {srcLabel}
                                                             </Badge>
+                                                            {getSpellMechanicsBadge(spell) && (
+                                                                <Badge
+                                                                    variant="secondary"
+                                                                    className="text-[9px] h-4 px-1.5 font-mono bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25"
+                                                                >
+                                                                    {getSpellMechanicsBadge(spell)}
+                                                                </Badge>
+                                                            )}
+                                                            {(entry.isRitual || spell.isRitual) && (
+                                                                <Badge variant="outline" className="text-[9px] h-4 px-1 border-amber-500/40 text-amber-600 dark:text-amber-400">
+                                                                    Ritual
+                                                                </Badge>
+                                                            )}
+                                                            {spell.isConcentration && (
+                                                                <Badge variant="outline" className="text-[9px] h-4 px-1 border-purple-500/40 text-purple-600 dark:text-purple-400">
+                                                                    Conc.
+                                                                </Badge>
+                                                            )}
                                                         </div>
                                                         <div className="text-[10px] text-slate-400">
-                                                            {spell.school} • {spell.castingTime} • {spell.range}
+                                                            {getSchoolName(fixedSchoolAbbr)} • {spell.castingTime} • {spell.range}
                                                         </div>
                                                     </div>
                                                 </div>
@@ -507,12 +632,35 @@ export function KmpSpellList() {
                                                         <Dices className="w-3 h-3" />
                                                         Cast
                                                     </Button>
-                                                    {isExpanded ? <ChevronUp size={14} className="text-slate-400" /> : <ChevronDown size={14} className="text-slate-400" />}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => toggleExpand(expandKey)}
+                                                        aria-label={isExpanded ? "Hide spell description" : "Show spell description"}
+                                                        className="p-1 rounded hover:bg-purple-200/50 dark:hover:bg-purple-900/40 text-slate-400"
+                                                    >
+                                                        {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                                    </button>
                                                 </div>
                                             </div>
                                             {isExpanded && (
-                                                <div className="px-3 pb-3 pt-2 border-t border-purple-200/50 dark:border-purple-900/50 text-xs text-slate-600 dark:text-slate-300 whitespace-pre-line">
-                                                    {spell.description}
+                                                <div className="px-3 pb-3 pt-2 border-t border-purple-200/50 dark:border-purple-900/50 text-xs">
+                                                    {(spell.duration || fixedComponents) && (
+                                                        <div className="flex flex-wrap gap-2 mb-2">
+                                                            {spell.duration && (
+                                                                <Badge variant="outline" className="text-[10px] font-normal">
+                                                                    Duration: {formatDuration(spell.duration)}
+                                                                </Badge>
+                                                            )}
+                                                            {fixedComponents && (
+                                                                <Badge variant="outline" className="text-[10px] font-normal">
+                                                                    Components: {fixedComponents}
+                                                                </Badge>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                    <div className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                                                        {spell.description || "No description available."}
+                                                    </div>
                                                 </div>
                                             )}
                                         </div>
@@ -747,21 +895,31 @@ export function KmpSpellList() {
                                                                 <Trash2 size={13} />
                                                             </Button>
 
-                                                            {isExpanded ? (
-                                                                <ChevronUp size={14} className="text-slate-400" />
-                                                            ) : (
-                                                                <ChevronDown size={14} className="text-slate-400" />
-                                                            )}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => toggleExpand(actualId)}
+                                                                aria-label={isExpanded ? "Hide spell description" : "Show spell description"}
+                                                                className="p-1 rounded hover:bg-slate-200/60 dark:hover:bg-slate-700/60 text-slate-400"
+                                                            >
+                                                                {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                                            </button>
                                                         </div>
                                                     </div>
 
                                                     {isExpanded && (
                                                         <div className="px-3 pb-3 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
-                                                            {spell.duration && (
-                                                                <div className="flex gap-2 mb-2">
-                                                                    <Badge variant="outline" className="text-[10px] font-normal">
-                                                                        Duration: {formatDuration(spell.duration)}
-                                                                    </Badge>
+                                                            {(spell.duration || formatSpellComponents(spell.components)) && (
+                                                                <div className="flex flex-wrap gap-2 mb-2">
+                                                                    {spell.duration && (
+                                                                        <Badge variant="outline" className="text-[10px] font-normal">
+                                                                            Duration: {formatDuration(spell.duration)}
+                                                                        </Badge>
+                                                                    )}
+                                                                    {formatSpellComponents(spell.components) && (
+                                                                        <Badge variant="outline" className="text-[10px] font-normal">
+                                                                            Components: {formatSpellComponents(spell.components)}
+                                                                        </Badge>
+                                                                    )}
                                                                 </div>
                                                             )}
                                                             <div className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">

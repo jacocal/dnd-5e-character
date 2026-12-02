@@ -18,15 +18,15 @@ export function KmpDmDashboardProvider({ children }: { children: React.ReactNode
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
-    const loadPlayers = useCallback(async () => {
+    const loadPlayers = useCallback(async (forceRefreshCatalog: boolean = false) => {
         try {
             setIsLoading(true);
             setError(null);
             const [resp, rulesResp] = await Promise.all([
                 fetch("/api/engine/dm/players", { cache: "no-store" }),
-                catalogItems.length > 0
+                !forceRefreshCatalog && catalogItems.length > 0
                     ? Promise.resolve(null)
-                    : fetch("/api/engine/rules", { cache: "force-cache" })
+                    : fetch("/api/engine/rules", { cache: "no-store" })
             ]);
             if (!resp.ok) {
                 throw new Error(`HTTP ${resp.status}`);
@@ -112,7 +112,13 @@ export function KmpDmDashboardProvider({ children }: { children: React.ReactNode
                 });
                 await loadPlayers();
             },
-            awardPartyRewards: async (targetIds: number[], xpEach: number, gpEach: number, itemId?: string) => {
+            awardPartyRewards: async (
+                targetIds: number[],
+                xpEach: number,
+                gpEach: number,
+                itemId?: string,
+                isIdentified?: boolean
+            ) => {
                 await Promise.all(
                     targetIds.map(async (id) => {
                         const p = players.find((pl) => pl.id === id);
@@ -129,12 +135,37 @@ export function KmpDmDashboardProvider({ children }: { children: React.ReactNode
                             await dispatchToCharacter(id, {
                                 type: "ADD_ITEM",
                                 targetId: itemId,
-                                intValue: 1
+                                intValue: 1,
+                                ...(isIdentified !== undefined ? { boolValue: isIdentified } : {})
                             });
                         }
                     })
                 );
                 await loadPlayers();
+            },
+            commitBulkItems: async (
+                items: any[],
+                assignToCharacterIds: number[] = [],
+                isIdentified?: boolean
+            ) => {
+                const resp = await fetch("/api/engine/dm/items/bulk", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        items,
+                        assignToCharacterIds,
+                        isIdentified
+                    })
+                });
+                if (!resp.ok) {
+                    throw new Error(`Bulk forge failed (HTTP ${resp.status})`);
+                }
+                const data = await resp.json();
+                await loadPlayers(true);
+                return {
+                    createdCount: (data.created || []).length,
+                    assignedCount: data.assignedCharactersCount || 0
+                };
             },
             broadcastQuest: async (
                 targetIds: number[],
@@ -188,7 +219,7 @@ export function KmpDmDashboardProvider({ children }: { children: React.ReactNode
                 state,
                 isLoading,
                 error,
-                refresh: loadPlayers
+                refresh: () => loadPlayers(true)
             }}
         >
             {children}

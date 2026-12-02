@@ -310,6 +310,11 @@ export function KmpInventoryList() {
                                                         Attuned
                                                     </span>
                                                 )}
+                                                {!isUnidentified && item.usesMax != null && item.usesMax > 0 && (
+                                                    <span className="text-indigo-600 dark:text-indigo-300 font-mono font-bold bg-indigo-100/80 dark:bg-indigo-950/80 px-1.5 py-0.5 rounded">
+                                                        ⚡ {entry.currentUses ?? item.uses ?? item.usesMax}/{item.usesMax} charges
+                                                    </span>
+                                                )}
                                             </div>
                                         </div>
 
@@ -352,6 +357,21 @@ export function KmpInventoryList() {
                                                         title={isAttuned ? "Break attunement" : attunedCount >= 3 ? "Max attunements reached" : "Attune to this item"}
                                                     >
                                                         {isAttuned ? <Link2 className="w-3.5 h-3.5" /> : <Link2Off className="w-3.5 h-3.5" />}
+                                                    </button>
+                                                )}
+
+                                                {/* Charged or On-Use Magic Gear Trigger (Wands, Staves, Potions, Activated Relics) */}
+                                                {!isUnidentified && !isConsumableType && ((item.usesMax != null && item.usesMax > 0) || (item.mechanics?.onUseEffects && item.mechanics.onUseEffects.length > 0)) && (
+                                                    <button
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            viewModel?.useConsumableItem(entry.instanceId);
+                                                        }}
+                                                        disabled={item.usesMax != null && item.usesMax > 0 && (entry.currentUses ?? item.uses ?? item.usesMax) <= 0}
+                                                        className="text-[10px] px-2 py-1 rounded-md uppercase tracking-wide font-bold transition-colors border bg-indigo-100 text-indigo-700 border-indigo-200 dark:bg-indigo-900 dark:text-indigo-200 dark:border-indigo-700 hover:bg-indigo-200 dark:hover:bg-indigo-800 disabled:opacity-40"
+                                                        title="Activate item / spend 1 charge"
+                                                    >
+                                                        ⚡ Activate
                                                     </button>
                                                 )}
 
@@ -446,6 +466,52 @@ export function KmpInventoryList() {
                                                                     {formatModifier(mod)}
                                                                 </span>
                                                             </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            )}
+
+                                            {/* Structured Item Mechanics (Extra Damage, Spells, Charges, On-Use, Resistances, Advantage) */}
+                                            {!isUnidentified && item.mechanics && (
+                                                <div className="pt-2 border-t border-slate-100 dark:border-slate-800/50 space-y-1.5">
+                                                    <span className="text-[10px] uppercase tracking-wider font-bold text-indigo-500 dark:text-indigo-400 block">
+                                                        Active Engine Mechanics
+                                                    </span>
+                                                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                                                        {(item.mechanics.extraDamage || []).map((ed: any, idx: number) => (
+                                                            <span key={`ed-${idx}`} className="px-2 py-0.5 rounded bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/30 font-semibold">
+                                                                🔥 +{ed.dice} {ed.damageType}{ed.condition ? ` (${ed.condition})` : ""}
+                                                            </span>
+                                                        ))}
+                                                        {(item.mechanics.grantedSpells || []).map((gs: any, idx: number) => (
+                                                            <span key={`gs-${idx}`} className="px-2 py-0.5 rounded bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30 font-semibold">
+                                                                ✨ Casts {gs.spellName || gs.spellId} ({gs.chargeCost || 1} chg)
+                                                            </span>
+                                                        ))}
+                                                        {(item.mechanics.resistances || []).map((res: string, idx: number) => (
+                                                            <span key={`res-${idx}`} className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 font-semibold">
+                                                                🛡️ Resistant: {res}
+                                                            </span>
+                                                        ))}
+                                                        {(item.mechanics.immunities || []).map((imm: string, idx: number) => (
+                                                            <span key={`imm-${idx}`} className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-semibold">
+                                                                💎 Immune: {imm}
+                                                            </span>
+                                                        ))}
+                                                        {(item.mechanics.advantageOn || []).map((adv: string, idx: number) => (
+                                                            <span key={`adv-${idx}`} className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-semibold">
+                                                                🎲 Advantage: {adv}
+                                                            </span>
+                                                        ))}
+                                                        {item.mechanics.rechargeRule && item.mechanics.rechargeRule !== "none" && (
+                                                            <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 font-semibold">
+                                                                🔄 Recharges {item.mechanics.rechargeDice || "all"} on {item.mechanics.rechargeRule.replace("_", " ")}
+                                                            </span>
+                                                        )}
+                                                        {(item.mechanics.onUseEffects || []).map((eff: any, idx: number) => (
+                                                            <span key={`eff-${idx}`} className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-semibold">
+                                                                🧪 On Use: {eff.summary || `${eff.kind}${eff.dice ? ` ${eff.dice}` : eff.flatAmount ? ` ${eff.flatAmount}` : ""}`}
+                                                            </span>
                                                         ))}
                                                     </div>
                                                 </div>

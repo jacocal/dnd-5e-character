@@ -1,7 +1,7 @@
 
 import React from 'react';
 import { notFound } from 'next/navigation';
-import { getCharacterById } from '@/db/queries';
+import { characterExists } from '@/db/queries';
 import { KmpCharacterSheet } from '@/components/character/kmp/KmpCharacterSheet';
 
 interface PageProps {
@@ -16,11 +16,10 @@ export default async function CharacterSheetPage({ params }: PageProps) {
         notFound();
     }
 
-    // Verify existence server-side standardizing behavior with legacy page
-    // The KMP provider will re-fetch data, but this prevents loading the app for invalid IDs
-    const characterData = await getCharacterById(characterId);
+    // Lightweight existence check (KMP provider loads the full sheet via Ktor engine)
+    const exists = await characterExists(characterId);
 
-    if (!characterData) {
+    if (!exists) {
         notFound();
     }
 

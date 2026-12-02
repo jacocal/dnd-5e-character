@@ -13,7 +13,9 @@ YELLOW := \033[0;33m
 RED := \033[0;31m
 NC := \033[0m
 
-.PHONY: all check check-docker check-node check-env setup install db-start db-stop db-reset db-push db-seed dev build start clean help shared-build
+.PHONY: all check check-docker check-node check-env setup install db-start db-stop db-reset db-push db-seed db-dev-start db-dev-stop db-dev-push db-dev-seed db-dev-reset dev dev-isolated build start clean help shared-build
+
+DEV_DATABASE_URL := postgres://postgres:postgres@localhost:5434/dnd_character_dev_db
 
 # Default target
 all: check setup db-start db-push db-seed
@@ -136,6 +138,51 @@ db-seed:
 db-studio:
 	@echo "Opening Drizzle Studio..."
 	@npx drizzle-kit studio
+
+## db-dev-start: Start the isolated second PostgreSQL dev database (port 5434, leaves productive DB untouched)
+db-dev-start:
+	@echo "Starting isolated dev database containers..."
+	@(docker compose -f docker-compose.dev.yml up -d 2>/dev/null || docker-compose -f docker-compose.dev.yml up -d)
+	@echo "$(GREEN)✓ Isolated dev database started$(NC)"
+	@echo "  PostgreSQL (DEV): localhost:5434 (dnd_character_dev_db)"
+	@echo "  Adminer (DEV):    http://localhost:8083"
+
+## db-dev-stop: Stop the isolated dev database containers
+db-dev-stop:
+	@echo "Stopping isolated dev database containers..."
+	@(docker compose -f docker-compose.dev.yml down 2>/dev/null || docker-compose -f docker-compose.dev.yml down)
+	@echo "$(GREEN)✓ Isolated dev database stopped$(NC)"
+
+## db-dev-push: Push Drizzle schema to the isolated dev database
+db-dev-push:
+	@echo "Pushing schema to isolated dev database (port 5434)..."
+	@DATABASE_URL=$(DEV_DATABASE_URL) npx drizzle-kit push --force
+	@echo "$(GREEN)✓ Schema pushed to isolated dev database$(NC)"
+
+## db-dev-seed: Seed the isolated dev database with SRD data
+db-dev-seed:
+	@echo "Seeding isolated dev database (port 5434)..."
+	@DATABASE_URL=$(DEV_DATABASE_URL) npx tsx scripts/seed.ts
+	@echo "$(GREEN)✓ Isolated dev database seeded$(NC)"
+
+## db-dev-reset: Reset ONLY the isolated dev database (never touches productive DB)
+db-dev-reset:
+	@echo "Resetting isolated dev database..."
+	@(docker compose -f docker-compose.dev.yml down -v 2>/dev/null || docker-compose -f docker-compose.dev.yml down -v)
+	@(docker compose -f docker-compose.dev.yml up -d 2>/dev/null || docker-compose -f docker-compose.dev.yml up -d)
+	@echo "$(GREEN)✓ Isolated dev database reset$(NC)"
+
+## dev-isolated: Start Ktor (:8081) + Next.js (:3000) pointed at the isolated dev database (port 5434)
+dev-isolated: db-dev-start
+	@echo "Ensuring Kotlin/Ktor backend distribution is built..."
+	@if [ ! -f server/build/install/server/bin/server ]; then \
+		JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./gradlew :server:installDist --no-daemon; \
+	fi
+	@echo "Starting Kotlin/Ktor backend against isolated dev DB (5434)..."
+	@pkill -f "server/build/install/server" 2>/dev/null || true
+	@DATABASE_URL=$(DEV_DATABASE_URL) JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./server/build/install/server/bin/server > /tmp/dnd-ktor-dev-server.log 2>&1 &
+	@echo "Starting Next.js dev server against isolated dev DB (5434)..."
+	@DATABASE_URL=$(DEV_DATABASE_URL) npm run dev
 
 # ============================================================================
 # KOTLIN SHARED MODULE

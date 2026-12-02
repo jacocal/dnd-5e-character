@@ -27,7 +27,7 @@ const MOD_TYPES = [
 ];
 
 const TARGET_OPTIONS: Record<string, string[]> = {
-    bonus: ["str", "dex", "con", "int", "wis", "cha", "ac", "initiative", "speed", "hp", "spell_save_dc", "spell_attack"],
+    bonus: ["str", "dex", "con", "int", "wis", "cha", "ac", "attack", "damage", "saving_throws", "initiative", "speed", "hp_max", "spell_save_dc", "spell_attack", "darkvision"],
     set: ["str", "dex", "con", "int", "wis", "cha", "ac"],
     skill_proficiency: [
         "acrobatics", "animal_handling", "arcana", "athletics", "deception", "history",

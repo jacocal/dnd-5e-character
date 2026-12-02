@@ -26,8 +26,12 @@ export function KmpSpellSlotsTracker() {
         .sort((a, b) => a - b);
     const hasSpellSlots = slotLevels.length > 0;
     const hasPactSlots = pactSlotsCount > 0;
+    const freeCastSlots = (state?.spellGrantSlots || []).filter(
+        (g: any) => g.grantsFreeCastPerLongRest && g.selectedSpellId
+    );
+    const hasFreeCasts = freeCastSlots.length > 0;
 
-    if (!hasSpellSlots && !hasPactSlots) return null;
+    if (!hasSpellSlots && !hasPactSlots && !hasFreeCasts) return null;
 
     const handleConsumeResult = (lvl: number) => {
         viewModel?.consumeSpellSlot(lvl);
@@ -96,8 +100,11 @@ export function KmpSpellSlotsTracker() {
                                             );
                                         })}
                                     </div>
-                                    <div className="text-[10px] font-mono text-slate-400">
-                                        Lvl {lvl}
+                                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                                        Lvl {lvl}{" "}
+                                        <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                                            {Math.max(0, total - used)}/{total}
+                                        </span>
                                     </div>
                                 </div>
                             );
@@ -147,6 +154,43 @@ export function KmpSpellSlotsTracker() {
                         <span className="text-xs text-slate-400">
                             {pactSlotsCount - usedPactSlots} / {pactSlotsCount}
                         </span>
+                    </div>
+                </>
+            )}
+
+            {/* 1/Long Rest Free Cast Grants (e.g., Magic Initiate, Fey Touched, Mystic Arcanum) */}
+            {hasFreeCasts && (
+                <>
+                    {(hasSpellSlots || hasPactSlots) && (
+                        <div className="border-t border-slate-200 dark:border-slate-700 my-3" />
+                    )}
+                    <div className="flex items-center flex-wrap gap-2">
+                        <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
+                            Free Casts (1/LR):
+                        </span>
+                        {freeCastSlots.map((slot: any) => (
+                            <span
+                                key={slot.slotId}
+                                className={cn(
+                                    "inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full border font-medium",
+                                    slot.freeCastUsed
+                                        ? "bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-400 line-through"
+                                        : "bg-emerald-50 dark:bg-emerald-950/50 border-emerald-400/60 dark:border-emerald-600/60 text-emerald-700 dark:text-emerald-300"
+                                )}
+                                title={slot.sourceName}
+                            >
+                                <span
+                                    className={cn(
+                                        "w-2 h-2 rounded-full",
+                                        slot.freeCastUsed ? "bg-slate-400" : "bg-emerald-500"
+                                    )}
+                                />
+                                {slot.selectedSpellName || slot.selectedSpellId}
+                                <span className="text-[9px] opacity-80">
+                                    ({slot.freeCastUsed ? "Used" : "Ready"})
+                                </span>
+                            </span>
+                        ))}
                     </div>
                 </>
             )}

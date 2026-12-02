@@ -2,7 +2,9 @@ package org.dndcharacter.shared.engine
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.dndcharacter.shared.model.*
 
@@ -412,5 +414,196 @@ class GameEngineTest {
         assertEquals(2, spent.character.hitDiceCurrent)
         assertEquals(0, spent.character.classes?.find { it.classId == "fighter" }?.hitDiceUsed)
         assertEquals(1, spent.character.classes?.find { it.classId == "wizard" }?.hitDiceUsed)
+    }
+
+    @Test
+    fun testOverhauledItemMechanicsAndCharges() {
+        val emberSword = Item(
+            id = "ember-sword",
+            name = "Runed Sword",
+            trueName = "Emberbrand Longsword",
+            type = "Martial Melee Weapon",
+            category = "weapon",
+            damageDice = "1d8",
+            damageType = "slashing",
+            isMagical = true,
+            requiresAttunement = true,
+            modifiers = arrayOf(
+                Modifier(type = "bonus", target = "attack", value = 1),
+                Modifier(type = "bonus", target = "damage", value = 1)
+            ),
+            mechanics = ItemMechanics(
+                extraDamage = arrayOf(ItemExtraDamage(dice = "2d6", damageType = "fire", condition = "while lit")),
+                resistances = arrayOf("fire"),
+                advantageOn = arrayOf("Intimidation")
+            )
+        )
+        val wand = Item(
+            id = "wand-bolts",
+            name = "Wand of Bolts",
+            type = "Wand",
+            category = "magic_item",
+            isMagical = true,
+            uses = 3,
+            usesMax = 3,
+            mechanics = ItemMechanics(
+                grantedSpells = arrayOf(ItemGrantedSpell(spellId = "magic-missile", spellName = "Magic Missile", chargeCost = 1)),
+                rechargeRule = "dawn",
+                rechargeDice = "all",
+                onUseEffects = arrayOf(
+                    ItemOnUseEffect(kind = "temp_hp", flatAmount = 8, summary = "+8 Temp HP")
+                )
+            )
+        )
+        val catalog = RulesCatalog(
+            classes = arrayOf(RuleClass(id = "fighter", name = "Fighter", hitDie = 10, savingThrows = arrayOf("STR", "CON"))),
+            items = arrayOf(emberSword, wand),
+            spells = arrayOf(
+                Spell(id = "magic-missile", name = "Magic Missile", level = 1, school = "Evocation", castingTime = "1 Action", range = "120 ft.", description = "Darts of force.")
+            )
+        )
+        val hero = Character(
+            id = 22, name = "Lyra", raceId = "human", level = 3,
+            str = 16, hpCurrent = 20, hpMax = 30,
+            classes = arrayOf(CharacterClass(characterId = 22, classId = "fighter", level = 3, hitDie = 10)),
+            inventory = arrayOf(
+                CharacterInventoryItem(id = 1, characterId = 22, itemId = "ember-sword", quantity = 1, equipped = true, isIdentified = true, isAttuned = true, item = emberSword),
+                CharacterInventoryItem(id = 2, characterId = 22, itemId = "wand-bolts", quantity = 1, equipped = true, isIdentified = true, isAttuned = false, currentUses = 3, item = wand)
+            )
+        )
+
+        val resolved = GameEngine.resolve(hero, catalog)
+        // 1. Extra weapon damage rider attached to Emberbrand Longsword
+        val swordAction = resolved.actions.find { it.id == "ember-sword" }
+        assertNotNull(swordAction)
+        assertTrue(swordAction!!.eligibleRiders.any { it.dice == "2d6" && it.damageType == "fire" })
+
+        // 2. Item-granted spell exposed as Combat Action
+        assertTrue(resolved.actions.any { it.id == "item-spell-wand-bolts-magic-missile" })
+
+        // 3. Magic item advantage & resistance surfaced in Causal Trigger Matrix
+        assertTrue(resolved.activeTriggerMatrix.any { it.id == "item-adv-ember-sword-intimidation" })
+        assertTrue(resolved.activeTriggerMatrix.any { it.id == "item-res-ember-sword" })
+
+        // 4. Fire resistance from equipped & attuned item halves 10 fire damage to 5
+        val burned = GameEngine.dispatch(hero, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 10, damageType = "fire"))
+        assertEquals(15, burned.character.hpCurrent)
+
+        // 5. Using charged wand applies structured onUseEffects (+8 temp HP) & decrements currentUses without deleting item
+        val usedWand = GameEngine.dispatch(burned.character, catalog, GameCommandPayload(type = "USE_CONSUMABLE_ITEM", intValue = 2))
+        assertEquals(8, usedWand.character.tempHp)
+        val wandAfter = usedWand.character.inventory?.find { it.id == 2 }
+        assertNotNull(wandAfter)
+        assertEquals(2, wandAfter!!.currentUses)
+
+        // 6. Long Rest recharges dawn/long_rest charged item back to 3/3
+        val rested = GameEngine.dispatch(usedWand.character, catalog, GameCommandPayload(type = "LONG_REST"))
+        assertEquals(3, rested.character.inventory?.find { it.id == 2 }?.currentUses)
+    }
+
+    @Test
+    fun testFreeCastOptOutHonoredByRollResolver() {
+        val witchBolt = Spell(
+            id = "witch-bolt",
+            name = "Witch Bolt",
+            level = 1,
+            school = "Evocation",
+            castingTime = "1 Action",
+            range = "60 ft.",
+            isConcentration = true,
+            description = "A beam of crackling blue energy.",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(
+                actionType = "attack",
+                attackType = "ranged_spell",
+                damage = arrayOf(SpellDamagePart(dice = "2d12", type = "lightning"))
+            )
+        )
+        val catalog = RulesCatalog(
+            classes = arrayOf(
+                RuleClass(
+                    id = "wizard",
+                    name = "Wizard",
+                    hitDie = 6,
+                    savingThrows = arrayOf("INT", "WIS"),
+                    spellcastingAbility = "INT",
+                    spellcastingType = "full",
+                    spellPrepMode = "spellbook"
+                )
+            ),
+            backgrounds = arrayOf(
+                Background(id = "sage", name = "Sage", originFeatId = "magic-initiate", originFeatClass = "wizard")
+            ),
+            spells = arrayOf(witchBolt)
+        )
+        val wizard = Character(
+            id = 33,
+            name = "Gandalf",
+            raceId = "human",
+            backgroundId = "sage",
+            level = 1,
+            int = 16,
+            hpCurrent = 8,
+            hpMax = 8,
+            classes = arrayOf(CharacterClass(characterId = 33, classId = "wizard", level = 1, hitDie = 6)),
+            spells = arrayOf(
+                CharacterSpell(
+                    characterId = 33,
+                    spellId = "witch-bolt",
+                    prepared = true,
+                    alwaysPrepared = true,
+                    source = "choice:feat:magic-initiate:wizard:lvl1:1",
+                    spell = witchBolt
+                )
+            )
+        )
+
+        // 1. Casting with useFreeCast = false MUST spend a Level 1 Spell Slot and preserve the 1/LR Free Cast
+        val slotCast = GameEngine.dispatch(
+            wizard,
+            catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "spell",
+                    targetId = "witch-bolt",
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(16),
+                    physicalDamageRolls = arrayOf(8, 7),
+                    slotLevel = 1,
+                    useFreeCast = false
+                )
+            )
+        )
+        assertEquals(1, slotCast.lastRollOutcome?.consumedSlotLevel)
+        assertNull(slotCast.lastRollOutcome?.consumedFreeCastSlotId)
+        assertEquals(1, slotCast.character.usedSpellSlots?.get(1) ?: 0)
+        val grantAfterSlotCast = slotCast.sheet.spellGrantSlots.find { it.selectedSpellId == "witch-bolt" }
+        assertNotNull(grantAfterSlotCast)
+        assertFalse(grantAfterSlotCast!!.freeCastUsed)
+
+        // 2. Casting with useFreeCast = true MUST consume the 1/LR Free Cast and spend 0 additional Spell Slots
+        val freeCast = GameEngine.dispatch(
+            slotCast.character,
+            catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "spell",
+                    targetId = "witch-bolt",
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(15),
+                    physicalDamageRolls = arrayOf(6, 5),
+                    slotLevel = 1,
+                    useFreeCast = true
+                )
+            )
+        )
+        assertNull(freeCast.lastRollOutcome?.consumedSlotLevel)
+        assertEquals("feat:magic-initiate:wizard:lvl1:1", freeCast.lastRollOutcome?.consumedFreeCastSlotId)
+        assertEquals(1, freeCast.character.usedSpellSlots?.get(1) ?: 0) // still only 1 slot spent from step 1
+        val grantAfterFreeCast = freeCast.sheet.spellGrantSlots.find { it.selectedSpellId == "witch-bolt" }
+        assertNotNull(grantAfterFreeCast)
+        assertTrue(grantAfterFreeCast!!.freeCastUsed)
     }
 }

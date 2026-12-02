@@ -52,52 +52,73 @@ export async function getAllCharacters() {
 
 import { unstable_noStore as noStore } from "next/cache";
 
+export async function characterExists(id: number): Promise<boolean> {
+    noStore();
+    const row = await db
+        .select({ id: characters.id })
+        .from(characters)
+        .where(eq(characters.id, id))
+        .limit(1);
+    return row.length > 0;
+}
+
 export async function getCharacterById(id: number) {
     noStore();
-    const character = await db.query.characters.findFirst({
-        where: eq(characters.id, id),
-        with: {
-            classes: {
-                with: {
-                    class: true,
-                    subclass: true,
-                }
-            },
-            spells: {
-                with: {
-                    spell: true
-                }
-            },
-            inventory: {
-                with: {
-                    item: true
-                }
-            },
-            languages: {
-                with: {
-                    language: true
-                }
-            },
-            conditions: {
-                with: {
-                    condition: true
-                }
-            },
-            raceEntry: true,
-            background: true,
-            quests: {
-                with: {
-                    objectives: true,
-                    logs: true
-                }
-            },
-            resources: {
-                with: {
-                    resource: true
+    const runQuery = async (includeItemMechanics: boolean) =>
+        db.query.characters.findFirst({
+            where: eq(characters.id, id),
+            with: {
+                classes: {
+                    with: {
+                        class: true,
+                        subclass: true,
+                    }
+                },
+                spells: {
+                    with: {
+                        spell: true
+                    }
+                },
+                inventory: {
+                    with: {
+                        item: includeItemMechanics
+                            ? true
+                            : { columns: { mechanics: false } }
+                    }
+                },
+                languages: {
+                    with: {
+                        language: true
+                    }
+                },
+                conditions: {
+                    with: {
+                        condition: true
+                    }
+                },
+                raceEntry: true,
+                background: true,
+                quests: {
+                    with: {
+                        objectives: true,
+                        logs: true
+                    }
+                },
+                resources: {
+                    with: {
+                        resource: true
+                    }
                 }
             }
-        }
-    });
+        });
 
-    return character;
+    try {
+        return await runQuery(true);
+    } catch (err: any) {
+        const msg = `${err?.message || ""} ${err?.cause?.message || ""}`;
+        if (err?.cause?.code === "42703" || msg.includes("mechanics")) {
+            return await runQuery(false);
+        }
+        throw err;
+    }
 }

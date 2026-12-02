@@ -153,7 +153,7 @@ export function LlmSettingsModal({
                     <span className="truncate max-w-[110px]">{config.provider}: {config.model}</span>
                 </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-md bg-slate-950 border-slate-800 text-slate-100">
+            <DialogContent usePortal={false} className="sm:max-w-md bg-slate-950 border-slate-800 text-slate-100">
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2 text-base">
                         <Settings2 className="w-4 h-4 text-indigo-400" />
@@ -171,7 +171,7 @@ export function LlmSettingsModal({
                             <SelectTrigger className="bg-slate-900 border-slate-700 text-slate-100">
                                 <SelectValue />
                             </SelectTrigger>
-                            <SelectContent className="bg-slate-900 border-slate-700 text-slate-100">
+                            <SelectContent className="z-[70] bg-slate-900 border-slate-700 text-slate-100">
                                 <SelectItem value="ollama">Local Network — Ollama (LAN / Localhost)</SelectItem>
                                 <SelectItem value="openai-compatible">Local Network — LM Studio / vLLM / llama.cpp</SelectItem>
                                 <SelectItem value="gemini">Cloud BYOK — Google Gemini</SelectItem>
@@ -249,7 +249,7 @@ export function LlmSettingsModal({
                                 <SelectTrigger className="bg-slate-900 border-slate-700 text-slate-100">
                                     <SelectValue />
                                 </SelectTrigger>
-                                <SelectContent className="bg-slate-900 border-slate-700 text-slate-100">
+                                <SelectContent className="z-[70] bg-slate-900 border-slate-700 text-slate-100">
                                     {discoveredModels.map((m) => (
                                         <SelectItem key={m} value={m}>
                                             {m}

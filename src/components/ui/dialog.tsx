@@ -45,7 +45,15 @@ const DialogTrigger = ({ asChild, children }: { asChild?: boolean, children: Rea
     return <button onClick={() => onOpenChange?.(true)}>{children}</button>;
 }
 
-const DialogContent = ({ children, className }: { children: React.ReactNode, className?: string }) => {
+const DialogContent = ({
+    children,
+    className,
+    usePortal = true
+}: {
+    children: React.ReactNode;
+    className?: string;
+    usePortal?: boolean;
+}) => {
     const { open, onOpenChange } = React.useContext(DialogContext);
     const [mounted, setMounted] = React.useState(false);
 
@@ -56,17 +64,25 @@ const DialogContent = ({ children, className }: { children: React.ReactNode, cla
     if (!open) return null;
 
     const content = (
-        <div className="fixed inset-0 z-50 flex items-start justify-center sm:items-center">
+        <div
+            data-custom-dialog="true"
+            className={cn(
+                usePortal ? "fixed" : "absolute",
+                "inset-0 z-[60] flex items-start justify-center sm:items-center p-4 overflow-y-auto pointer-events-auto"
+            )}
+            onPointerDown={(e) => e.stopPropagation()}
+        >
             <div
-                className="fixed inset-0 bg-black/50 backdrop-blur-sm animate-in fade-in"
+                className={cn(usePortal ? "fixed" : "absolute", "inset-0 bg-black/60 backdrop-blur-sm animate-in fade-in")}
                 onClick={() => onOpenChange?.(false)}
             />
             <div className={cn(
-                "fixed z-50 grid w-full max-w-lg gap-4 border bg-white p-6 shadow-lg duration-200 animate-in fade-in-0 zoom-in-95 sm:rounded-lg dark:bg-slate-950 dark:border-slate-800",
+                "relative z-[61] grid w-full max-w-lg gap-4 border bg-white p-6 shadow-lg duration-200 animate-in fade-in-0 zoom-in-95 rounded-lg dark:bg-slate-950 dark:border-slate-800",
                 className
             )}>
                 {children}
                 <button
+                    type="button"
                     className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground"
                     onClick={() => onOpenChange?.(false)}
                 >
@@ -77,7 +93,7 @@ const DialogContent = ({ children, className }: { children: React.ReactNode, cla
         </div>
     );
 
-    if (mounted && typeof document !== 'undefined') {
+    if (usePortal && mounted && typeof document !== 'undefined') {
         return createPortal(content, document.body);
     }
 

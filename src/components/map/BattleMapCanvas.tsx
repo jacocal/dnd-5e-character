@@ -47,9 +47,24 @@ import {
     Layers,
     Sparkles,
     Shield,
-    Swords
+    Swords,
+    Undo2,
+    Redo2,
+    Copy,
+    Magnet,
+    Tv,
+    Stamp,
+    Check
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+    DRAW_COLOR_SWATCHES,
+    MAP_STAMP_PRESETS,
+    TOKEN_CONDITIONS,
+    SCENE_PRESETS,
+    parseStampLabel,
+    isTokenInsideAoe
+} from "./battleMapGeometry";
 
 export type MapTool =
     | "select"
@@ -65,9 +80,40 @@ export type MapTool =
     | "terrain_difficult"
     | "terrain_water"
     | "terrain_hazard"
+    | "stamp"
     | "text"
     | "fog"
     | "eraser";
+
+type SelectedElement = { kind: "shape" | "fog" | "aoe"; id: string } | null;
+
+type ElementDragMode =
+    | "move"
+    | "nw"
+    | "ne"
+    | "sw"
+    | "se"
+    | "p1"
+    | "p2"
+    | "radius"
+    | "aoe_origin"
+    | "aoe_target";
+
+interface DraggingElementState {
+    kind: "shape" | "fog" | "aoe";
+    id: string;
+    mode: ElementDragMode;
+    startPointerXFt: number;
+    startPointerYFt: number;
+    currentPointerXFt: number;
+    currentPointerYFt: number;
+    original: any;
+}
+
+interface UndoEntry {
+    undoCmd: any;
+    redoCmd: any;
+}
 
 const MONSTER_PRESETS = [
     { name: "Goblin Ambush", label: "GB", sizeCategory: "Small", sizeFt: 5, ac: 15, speedFt: 30, color: "#ea580c" },
@@ -190,18 +236,46 @@ export function BattleMapCanvas({
     const [isConnected, setIsConnected] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
 
-    // Viewport & Tool State
+    // Viewport & Tool State (Atomic viewport prevents StrictMode double-drift during cursor-anchored zoom)
     const [activeTool, setActiveTool] = useState<MapTool>("select");
-    const [pxPerFoot, setPxPerFoot] = useState<number>(6); // 6px per foot => 30px per 5ft square, 160ft = 960px
-    const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 20, y: 20 });
+    const [viewport, setViewport] = useState<{ pxPerFoot: number; x: number; y: number }>({
+        pxPerFoot: 6, // 6px per foot => 30px per 5ft square, 160ft = 960px
+        x: 20,
+        y: 20
+    });
+    const pxPerFoot = viewport.pxPerFoot;
+    const panOffset = useMemo(() => ({ x: viewport.x, y: viewport.y }), [viewport.x, viewport.y]);
+    const setPanOffset = useCallback(
+        (next: { x: number; y: number } | ((prev: { x: number; y: number }) => { x: number; y: number })) => {
+            setViewport((v) => {
+                const resolved = typeof next === "function" ? next({ x: v.x, y: v.y }) : next;
+                return { ...v, x: resolved.x, y: resolved.y };
+            });
+        },
+        []
+    );
     const [snapToGrid, setSnapToGrid] = useState<boolean>(true);
     const [drawColor, setDrawColor] = useState<string>("#cbd5e1");
     const [textLabelInput, setTextLabelInput] = useState<string>("Objective / Room");
+    const [selectedStampId, setSelectedStampId] = useState<string>("table");
     const [selectedAoePresetId, setSelectedAoePresetId] = useState<string>("sphere-20");
     const [rangeRingFt, setRangeRingFt] = useState<number>(0);
+    const [tvDisplayMode, setTvDisplayMode] = useState<boolean>(false);
+
+    // Undo / Redo History & Turn Tabletop Reminder Checklist
+    const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+    const [redoStack, setRedoStack] = useState<UndoEntry[]>([]);
+    const [turnChecklist, setTurnChecklist] = useState<{
+        move: boolean;
+        action: boolean;
+        bonus: boolean;
+        reaction: boolean;
+    }>({ move: false, action: false, bonus: false, reaction: false });
 
     // Selection & Interactive Drag State
     const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
+    const [selectedElement, setSelectedElement] = useState<SelectedElement>(null);
+    const [draggingElement, setDraggingElement] = useState<DraggingElementState | null>(null);
     const [draggingToken, setDraggingToken] = useState<{
         tokenId: string;
         startXFt: number;
@@ -293,6 +367,35 @@ export function BattleMapCanvas({
         }
     }, []);
 
+    const commitWithUndo = useCallback(
+        (redoCmd: any, undoCmd: any) => {
+            setUndoStack((prev) => [...prev.slice(-39), { undoCmd, redoCmd }]);
+            setRedoStack([]);
+            sendMapCommand(redoCmd);
+        },
+        [sendMapCommand]
+    );
+
+    const handleUndo = useCallback(() => {
+        setUndoStack((prev) => {
+            if (prev.length === 0) return prev;
+            const entry = prev[prev.length - 1];
+            setRedoStack((r) => [...r.slice(-39), entry]);
+            sendMapCommand(entry.undoCmd);
+            return prev.slice(0, -1);
+        });
+    }, [sendMapCommand]);
+
+    const handleRedo = useCallback(() => {
+        setRedoStack((prev) => {
+            if (prev.length === 0) return prev;
+            const entry = prev[prev.length - 1];
+            setUndoStack((u) => [...u.slice(-39), entry]);
+            sendMapCommand(entry.redoCmd);
+            return prev.slice(0, -1);
+        });
+    }, [sendMapCommand]);
+
     const scene = mapState?.activeScene;
     const allScenes: any[] = mapState?.scenes || [];
     const tokens: any[] = scene?.tokens || [];
@@ -303,6 +406,291 @@ export function BattleMapCanvas({
     const cellSizeFt: number = scene?.cellSizeFt || 5;
     const widthFt: number = scene?.widthFt || 160;
     const heightFt: number = scene?.heightFt || 120;
+
+    // Reset local tabletop turn reminder checklist whenever active turn or round changes
+    useEffect(() => {
+        setTurnChecklist({ move: false, action: false, bonus: false, reaction: false });
+    }, [scene?.activeTurnTokenId, scene?.roundNumber]);
+
+    const computeTransformedElement = useCallback(
+        (drag: DraggingElementState): any => {
+            const dx = drag.currentPointerXFt - drag.startPointerXFt;
+            const dy = drag.currentPointerYFt - drag.startPointerYFt;
+            const orig = drag.original;
+            const clampX = (v: number) => Math.max(0, Math.min(widthFt, v));
+            const clampY = (v: number) => Math.max(0, Math.min(heightFt, v));
+
+            if (drag.kind === "aoe") {
+                if (drag.mode === "move" || drag.mode === "aoe_origin") {
+                    return {
+                        ...orig,
+                        originXFt: clampX(orig.originXFt + dx),
+                        originYFt: clampY(orig.originYFt + dy),
+                        targetXFt: clampX(orig.targetXFt + dx),
+                        targetYFt: clampY(orig.targetYFt + dy)
+                    };
+                }
+                if (drag.mode === "aoe_target") {
+                    return {
+                        ...orig,
+                        targetXFt: clampX(drag.currentPointerXFt),
+                        targetYFt: clampY(drag.currentPointerYFt)
+                    };
+                }
+                return orig;
+            }
+
+            // Fog zones & rectangular shapes
+            const isBox =
+                drag.kind === "fog" ||
+                ["rect", "terrain_difficult", "terrain_water", "terrain_hazard"].includes(orig.type);
+
+            if (isBox) {
+                const origW = orig.widthFt || 10;
+                const origH = orig.heightFt || 10;
+                if (drag.mode === "move") {
+                    return {
+                        ...orig,
+                        xFt: Math.max(0, Math.min(widthFt - origW, orig.xFt + dx)),
+                        yFt: Math.max(0, Math.min(heightFt - origH, orig.yFt + dy))
+                    };
+                }
+                let x1 = orig.xFt;
+                let y1 = orig.yFt;
+                let x2 = orig.xFt + origW;
+                let y2 = orig.yFt + origH;
+                if (drag.mode === "nw" || drag.mode === "sw") x1 = clampX(drag.currentPointerXFt);
+                if (drag.mode === "ne" || drag.mode === "se") x2 = clampX(drag.currentPointerXFt);
+                if (drag.mode === "nw" || drag.mode === "ne") y1 = clampY(drag.currentPointerYFt);
+                if (drag.mode === "sw" || drag.mode === "se") y2 = clampY(drag.currentPointerYFt);
+                const minX = Math.min(x1, x2);
+                const minY = Math.min(y1, y2);
+                return {
+                    ...orig,
+                    xFt: minX,
+                    yFt: minY,
+                    widthFt: Math.max(5, Math.abs(x2 - x1)),
+                    heightFt: Math.max(5, Math.abs(y2 - y1))
+                };
+            }
+
+            if (orig.type === "circle") {
+                if (drag.mode === "move") {
+                    return { ...orig, xFt: clampX(orig.xFt + dx), yFt: clampY(orig.yFt + dy) };
+                }
+                if (drag.mode === "radius") {
+                    const nextR = Math.max(
+                        2.5,
+                        Math.round(Math.hypot(drag.currentPointerXFt - orig.xFt, drag.currentPointerYFt - orig.yFt) * 2) / 2
+                    );
+                    return { ...orig, radiusFt: nextR };
+                }
+                return orig;
+            }
+
+            if (orig.type === "wall" || orig.type === "door") {
+                if (drag.mode === "move") {
+                    return {
+                        ...orig,
+                        xFt: clampX(orig.xFt + dx),
+                        yFt: clampY(orig.yFt + dy),
+                        endXFt: clampX((orig.endXFt ?? orig.xFt) + dx),
+                        endYFt: clampY((orig.endYFt ?? orig.yFt) + dy)
+                    };
+                }
+                if (drag.mode === "p1") {
+                    return { ...orig, xFt: clampX(drag.currentPointerXFt), yFt: clampY(drag.currentPointerYFt) };
+                }
+                if (drag.mode === "p2") {
+                    return { ...orig, endXFt: clampX(drag.currentPointerXFt), endYFt: clampY(drag.currentPointerYFt) };
+                }
+                return orig;
+            }
+
+            if (orig.type === "freehand") {
+                return {
+                    ...orig,
+                    xFt: clampX(orig.xFt + dx),
+                    yFt: clampY(orig.yFt + dy),
+                    points: (orig.points || []).map((p: any) => ({
+                        xFt: clampX(p.xFt + dx),
+                        yFt: clampY(p.yFt + dy)
+                    }))
+                };
+            }
+
+            // Text labels & Prop Stamps
+            return {
+                ...orig,
+                xFt: clampX(orig.xFt + dx),
+                yFt: clampY(orig.yFt + dy)
+            };
+        },
+        [widthFt, heightFt]
+    );
+
+    const selectedElementObj = useMemo(() => {
+        if (!selectedElement) return null;
+        if (selectedElement.kind === "shape") {
+            return shapes.find((s) => s.id === selectedElement.id) || null;
+        }
+        if (selectedElement.kind === "fog") {
+            return fogZones.find((f) => f.id === selectedElement.id) || null;
+        }
+        if (selectedElement.kind === "aoe") {
+            return aoeTemplates.find((a) => a.id === selectedElement.id) || null;
+        }
+        return null;
+    }, [selectedElement, shapes, fogZones, aoeTemplates]);
+
+    const handleDeleteSelectedElement = useCallback(() => {
+        if (!selectedElement || !selectedElementObj) return;
+        if (selectedElement.kind === "shape" && role === "dm") {
+            commitWithUndo(
+                { type: "DELETE_SHAPE", textValue: selectedElement.id },
+                { type: "ADD_SHAPE", shape: selectedElementObj }
+            );
+            setSelectedElement(null);
+        } else if (selectedElement.kind === "fog" && role === "dm") {
+            commitWithUndo(
+                { type: "DELETE_FOG", textValue: selectedElement.id },
+                { type: "ADD_FOG", fogZone: selectedElementObj }
+            );
+            setSelectedElement(null);
+        } else if (selectedElement.kind === "aoe") {
+            commitWithUndo(
+                { type: "DELETE_AOE", textValue: selectedElement.id },
+                { type: "UPSERT_AOE", aoeTemplate: selectedElementObj }
+            );
+            setSelectedElement(null);
+        }
+    }, [selectedElement, selectedElementObj, role, commitWithUndo]);
+
+    const handleDuplicateSelectedElement = useCallback(() => {
+        if (!selectedElement || !selectedElementObj) return;
+        const offset = 5;
+        if (selectedElement.kind === "shape" && role === "dm") {
+            const cloneId = `${selectedElementObj.type}-${Date.now()}`;
+            const clone = {
+                ...selectedElementObj,
+                id: cloneId,
+                xFt: Math.min(widthFt - 5, selectedElementObj.xFt + offset),
+                yFt: Math.min(heightFt - 5, selectedElementObj.yFt + offset),
+                endXFt:
+                    selectedElementObj.endXFt != null
+                        ? Math.min(widthFt, selectedElementObj.endXFt + offset)
+                        : undefined,
+                endYFt:
+                    selectedElementObj.endYFt != null
+                        ? Math.min(heightFt, selectedElementObj.endYFt + offset)
+                        : undefined,
+                points: selectedElementObj.points
+                    ? selectedElementObj.points.map((p: any) => ({ xFt: p.xFt + offset, yFt: p.yFt + offset }))
+                    : undefined
+            };
+            commitWithUndo({ type: "ADD_SHAPE", shape: clone }, { type: "DELETE_SHAPE", textValue: cloneId });
+            setSelectedElement({ kind: "shape", id: cloneId });
+        } else if (selectedElement.kind === "fog" && role === "dm") {
+            const cloneId = `fog-${Date.now()}`;
+            const clone = {
+                ...selectedElementObj,
+                id: cloneId,
+                xFt: Math.min(widthFt - 5, selectedElementObj.xFt + offset),
+                yFt: Math.min(heightFt - 5, selectedElementObj.yFt + offset)
+            };
+            commitWithUndo({ type: "ADD_FOG", fogZone: clone }, { type: "DELETE_FOG", textValue: cloneId });
+            setSelectedElement({ kind: "fog", id: cloneId });
+        } else if (selectedElement.kind === "aoe") {
+            const cloneId = `aoe-${Date.now() % 100000}`;
+            const clone = {
+                ...selectedElementObj,
+                id: cloneId,
+                originXFt: Math.min(widthFt, selectedElementObj.originXFt + offset),
+                originYFt: Math.min(heightFt, selectedElementObj.originYFt + offset),
+                targetXFt: Math.min(widthFt, selectedElementObj.targetXFt + offset),
+                targetYFt: Math.min(heightFt, selectedElementObj.targetYFt + offset)
+            };
+            commitWithUndo({ type: "UPSERT_AOE", aoeTemplate: clone }, { type: "DELETE_AOE", textValue: cloneId });
+            setSelectedElement({ kind: "aoe", id: cloneId });
+        }
+    }, [selectedElement, selectedElementObj, role, widthFt, heightFt, commitWithUndo]);
+
+    // Keyboard shortcuts: Ctrl/Cmd+Z Undo, Ctrl/Cmd+Shift+Z Redo, Delete/Backspace selected element, Escape cancel
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
+            if (tag === "input" || tag === "textarea" || tag === "select") return;
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+                e.preventDefault();
+                if (e.shiftKey) handleRedo();
+                else handleUndo();
+                return;
+            }
+            if (e.key === "Escape") {
+                setSelectedElement(null);
+                setActiveDragTool(null);
+                setDraggingElement(null);
+                setDraggingToken(null);
+                return;
+            }
+            if ((e.key === "Delete" || e.key === "Backspace") && selectedElement) {
+                e.preventDefault();
+                handleDeleteSelectedElement();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [handleUndo, handleRedo, selectedElement, handleDeleteSelectedElement]);
+
+    const zoomAtPoint = useCallback((factor: number, pivotX: number, pivotY: number) => {
+        setViewport((v) => {
+            const rawNext = v.pxPerFoot * factor;
+            const nextPx = Math.max(2, Math.min(18, Math.round(rawNext * 100) / 100));
+            if (nextPx === v.pxPerFoot) return v;
+            const ratio = nextPx / v.pxPerFoot;
+            return {
+                pxPerFoot: nextPx,
+                x: pivotX - (pivotX - v.x) * ratio,
+                y: pivotY - (pivotY - v.y) * ratio
+            };
+        });
+    }, []);
+
+    const zoomAtViewportCenter = useCallback(
+        (factor: number) => {
+            const cont = containerRef.current;
+            if (!cont) return;
+            const rect = cont.getBoundingClientRect();
+            zoomAtPoint(factor, rect.width / 2, rect.height / 2);
+        },
+        [zoomAtPoint]
+    );
+
+    // Non-passive wheel listener so zooming never simultaneously scrolls the page and scales smoothly on mouse & trackpad
+    const hasSceneLoaded = Boolean(scene);
+    useEffect(() => {
+        const cont = containerRef.current;
+        if (!cont || !hasSceneLoaded) return;
+
+        const onWheel = (e: WheelEvent) => {
+            e.preventDefault();
+            const rect = cont.getBoundingClientRect();
+            const pivotX = e.clientX - rect.left;
+            const pivotY = e.clientY - rect.top;
+
+            // Normalize deltaY across line-mode mouse wheels, pixel-mode trackpads, and ctrl+wheel pinch gestures
+            let dy = e.deltaY;
+            if (e.deltaMode === 1) dy *= 24;
+            else if (e.deltaMode === 2) dy *= 200;
+            const clamped = Math.max(-120, Math.min(120, dy));
+            const sensitivity = e.ctrlKey ? 0.008 : 0.0022;
+            const factor = Math.exp(-clamped * sensitivity);
+            zoomAtPoint(factor, pivotX, pivotY);
+        };
+
+        cont.addEventListener("wheel", onWheel, { passive: false });
+        return () => cont.removeEventListener("wheel", onWheel);
+    }, [hasSceneLoaded, zoomAtPoint]);
 
     // List of player characters on the map for controller assignment
     const partyCharacters = useMemo(() => {
@@ -432,14 +820,18 @@ export function BattleMapCanvas({
         [partyCharacters]
     );
 
-    // Fit map into container viewport
+    // Fit & center map cleanly inside the container viewport
     const handleFitToScreen = useCallback(() => {
         const cont = containerRef.current;
         if (!cont) return;
         const rect = cont.getBoundingClientRect();
-        const fitPx = Math.min((rect.width - 40) / widthFt, (rect.height - 40) / heightFt);
-        setPxPerFoot(Math.max(2.5, Math.min(14, Math.round(fitPx * 10) / 10)));
-        setPanOffset({ x: 20, y: 20 });
+        const rawFit = Math.min((rect.width - 40) / widthFt, (rect.height - 40) / heightFt);
+        const fitPx = Math.max(2, Math.min(14, Math.round(rawFit * 100) / 100));
+        setViewport({
+            pxPerFoot: fitPx,
+            x: Math.round((rect.width - widthFt * fitPx) / 2),
+            y: Math.round((rect.height - heightFt * fitPx) / 2)
+        });
     }, [widthFt, heightFt]);
 
     const handleCenterOnMyToken = useCallback(() => {
@@ -484,18 +876,33 @@ export function BattleMapCanvas({
 
         if (activeTool === "text" && role === "dm") {
             if (!textLabelInput.trim()) return;
-            sendMapCommand({
-                type: "ADD_SHAPE",
-                shape: {
-                    id: `text-${Date.now()}`,
-                    type: "text",
-                    xFt: pt.xFt,
-                    yFt: pt.yFt,
-                    color: drawColor,
-                    strokeWidth: 2,
-                    label: textLabelInput.trim()
-                }
-            });
+            const newShape = {
+                id: `text-${Date.now()}`,
+                type: "text",
+                xFt: pt.xFt,
+                yFt: pt.yFt,
+                color: drawColor,
+                strokeWidth: 2,
+                label: textLabelInput.trim()
+            };
+            commitWithUndo({ type: "ADD_SHAPE", shape: newShape }, { type: "DELETE_SHAPE", textValue: newShape.id });
+            setSelectedElement({ kind: "shape", id: newShape.id });
+            return;
+        }
+
+        if (activeTool === "stamp" && role === "dm") {
+            const preset = MAP_STAMP_PRESETS.find((s) => s.id === selectedStampId) || MAP_STAMP_PRESETS[0];
+            const newStamp = {
+                id: `stamp-${Date.now()}`,
+                type: "stamp",
+                xFt: pt.xFt,
+                yFt: pt.yFt,
+                color: preset.defaultColor,
+                strokeWidth: 2,
+                label: `${preset.id}:${preset.label}`
+            };
+            commitWithUndo({ type: "ADD_SHAPE", shape: newStamp }, { type: "DELETE_SHAPE", textValue: newStamp.id });
+            setSelectedElement({ kind: "shape", id: newStamp.id });
             return;
         }
 
@@ -515,6 +922,7 @@ export function BattleMapCanvas({
                     "fog"
                 ].includes(activeTool))
         ) {
+            setSelectedElement(null);
             setActiveDragTool({
                 tool: activeTool,
                 startXFt: pt.xFt,
@@ -526,8 +934,9 @@ export function BattleMapCanvas({
             return;
         }
 
-        // Default in "select" mode when clicking empty canvas: pan the map!
+        // Default in "select" mode when clicking empty canvas: deselect element & pan the map!
         if (activeTool === "select") {
+            setSelectedElement(null);
             setIsPanning({
                 startClientX: e.clientX,
                 startClientY: e.clientY,
@@ -550,6 +959,14 @@ export function BattleMapCanvas({
             const pt = clientToMapFt(e.clientX, e.clientY, snapToGrid);
             setDraggingToken((prev) =>
                 prev ? { ...prev, currentXFt: pt.xFt, currentYFt: pt.yFt } : null
+            );
+            return;
+        }
+
+        if (draggingElement) {
+            const pt = clientToMapFt(e.clientX, e.clientY, snapToGrid);
+            setDraggingElement((prev) =>
+                prev ? { ...prev, currentPointerXFt: pt.xFt, currentPointerYFt: pt.yFt } : null
             );
             return;
         }
@@ -580,6 +997,34 @@ export function BattleMapCanvas({
             return;
         }
 
+        if (draggingElement) {
+            const drag = draggingElement;
+            setDraggingElement(null);
+            if (
+                drag.startPointerXFt !== drag.currentPointerXFt ||
+                drag.startPointerYFt !== drag.currentPointerYFt
+            ) {
+                const updatedObj = computeTransformedElement(drag);
+                if (drag.kind === "shape") {
+                    commitWithUndo(
+                        { type: "UPDATE_SHAPE", shape: updatedObj },
+                        { type: "UPDATE_SHAPE", shape: drag.original }
+                    );
+                } else if (drag.kind === "fog") {
+                    commitWithUndo(
+                        { type: "ADD_FOG", fogZone: updatedObj },
+                        { type: "ADD_FOG", fogZone: drag.original }
+                    );
+                } else if (drag.kind === "aoe") {
+                    commitWithUndo(
+                        { type: "UPSERT_AOE", aoeTemplate: updatedObj },
+                        { type: "UPSERT_AOE", aoeTemplate: drag.original }
+                    );
+                }
+            }
+            return;
+        }
+
         if (draggingToken) {
             const { tokenId, startXFt, startYFt, currentXFt, currentYFt } = draggingToken;
             setDraggingToken(null);
@@ -597,12 +1042,10 @@ export function BattleMapCanvas({
                         }
                     };
                 });
-                sendMapCommand({
-                    type: "MOVE_TOKEN",
-                    tokenId,
-                    xFt: currentXFt,
-                    yFt: currentYFt
-                });
+                commitWithUndo(
+                    { type: "MOVE_TOKEN", tokenId, xFt: currentXFt, yFt: currentYFt },
+                    { type: "MOVE_TOKEN", tokenId, xFt: startXFt, yFt: startYFt }
+                );
             }
             return;
         }
@@ -617,22 +1060,24 @@ export function BattleMapCanvas({
 
             if (dt.tool === "aoe") {
                 const preset = AOE_PRESETS.find((p) => p.id === selectedAoePresetId) || AOE_PRESETS[0];
-                sendMapCommand({
-                    type: "UPSERT_AOE",
-                    aoeTemplate: {
-                        id: `aoe-${characterId || role}-${Date.now() % 10000}`,
-                        shape: preset.shape,
-                        originXFt: dt.startXFt,
-                        originYFt: dt.startYFt,
-                        targetXFt: dt.currentXFt === dt.startXFt ? dt.startXFt + preset.sizeFt : dt.currentXFt,
-                        targetYFt: dt.currentYFt,
-                        sizeFt: preset.sizeFt,
-                        widthFt: preset.widthFt,
-                        color: preset.color,
-                        label: preset.label,
-                        ownerName: characterName || (role === "dm" ? "DM" : "Player")
-                    }
-                });
+                const newAoe = {
+                    id: `aoe-${characterId || role}-${Date.now() % 10000}`,
+                    shape: preset.shape,
+                    originXFt: dt.startXFt,
+                    originYFt: dt.startYFt,
+                    targetXFt: dt.currentXFt === dt.startXFt ? dt.startXFt + preset.sizeFt : dt.currentXFt,
+                    targetYFt: dt.currentYFt,
+                    sizeFt: preset.sizeFt,
+                    widthFt: preset.widthFt,
+                    color: preset.color,
+                    label: preset.label,
+                    ownerName: characterName || (role === "dm" ? "DM" : "Player")
+                };
+                commitWithUndo(
+                    { type: "UPSERT_AOE", aoeTemplate: newAoe },
+                    { type: "DELETE_AOE", textValue: newAoe.id }
+                );
+                setSelectedElement({ kind: "aoe", id: newAoe.id });
                 return;
             }
 
@@ -644,72 +1089,68 @@ export function BattleMapCanvas({
             const hFt = Math.max(5, Math.abs(dt.currentYFt - dt.startYFt));
 
             if (dt.tool === "fog") {
-                sendMapCommand({
-                    type: "ADD_FOG",
-                    fogZone: {
-                        id: `fog-${Date.now()}`,
-                        xFt: minX,
-                        yFt: minY,
-                        widthFt: wFt,
-                        heightFt: hFt,
-                        label: "Fog of War"
-                    }
-                });
+                const newFog = {
+                    id: `fog-${Date.now()}`,
+                    xFt: minX,
+                    yFt: minY,
+                    widthFt: wFt,
+                    heightFt: hFt,
+                    label: "Fog of War"
+                };
+                commitWithUndo({ type: "ADD_FOG", fogZone: newFog }, { type: "DELETE_FOG", textValue: newFog.id });
+                setSelectedElement({ kind: "fog", id: newFog.id });
                 return;
             }
 
             if (dt.tool === "freehand" && dt.points.length > 1) {
-                sendMapCommand({
-                    type: "ADD_SHAPE",
-                    shape: {
-                        id: `free-${Date.now()}`,
-                        type: "freehand",
-                        xFt: dt.startXFt,
-                        yFt: dt.startYFt,
-                        points: dt.points,
-                        color: drawColor,
-                        strokeWidth: 3.5
-                    }
-                });
+                const newFree = {
+                    id: `free-${Date.now()}`,
+                    type: "freehand",
+                    xFt: dt.startXFt,
+                    yFt: dt.startYFt,
+                    points: dt.points,
+                    color: drawColor,
+                    strokeWidth: 3.5
+                };
+                commitWithUndo({ type: "ADD_SHAPE", shape: newFree }, { type: "DELETE_SHAPE", textValue: newFree.id });
                 return;
             }
 
             if (dt.tool === "wall" || dt.tool === "door") {
-                sendMapCommand({
-                    type: "ADD_SHAPE",
-                    shape: {
-                        id: `${dt.tool}-${Date.now()}`,
-                        type: dt.tool,
-                        xFt: dt.startXFt,
-                        yFt: dt.startYFt,
-                        endXFt: dt.currentXFt,
-                        endYFt: dt.currentYFt,
-                        color: dt.tool === "door" ? "#f59e0b" : drawColor,
-                        strokeWidth: dt.tool === "door" ? 6 : 5,
-                        isOpen: false
-                    }
-                });
+                const newLine = {
+                    id: `${dt.tool}-${Date.now()}`,
+                    type: dt.tool,
+                    xFt: dt.startXFt,
+                    yFt: dt.startYFt,
+                    endXFt: dt.currentXFt === dt.startXFt && dt.currentYFt === dt.startYFt ? dt.startXFt + 10 : dt.currentXFt,
+                    endYFt: dt.currentYFt,
+                    color: dt.tool === "door" ? "#f59e0b" : drawColor,
+                    strokeWidth: dt.tool === "door" ? 6 : 5,
+                    isOpen: false
+                };
+                commitWithUndo({ type: "ADD_SHAPE", shape: newLine }, { type: "DELETE_SHAPE", textValue: newLine.id });
+                setSelectedElement({ kind: "shape", id: newLine.id });
                 return;
             }
 
             if (dt.tool === "circle") {
                 const rFt = Math.max(
                     5,
-                    Math.round(Math.hypot(dt.currentXFt - dt.startXFt, dt.currentYFt - dt.startYFt))
+                    Math.round(Math.hypot(dt.currentXFt - dt.startXFt, dt.currentYFt - dt.startYFt) * 2) / 2
                 );
-                sendMapCommand({
-                    type: "ADD_SHAPE",
-                    shape: {
-                        id: `circle-${Date.now()}`,
-                        type: "circle",
-                        xFt: dt.startXFt,
-                        yFt: dt.startYFt,
-                        radiusFt: rFt,
-                        color: drawColor,
-                        fillColor: `${drawColor}22`,
-                        strokeWidth: 3
-                    }
-                });
+                const newCircle = {
+                    id: `circle-${Date.now()}`,
+                    type: "circle",
+                    xFt: dt.startXFt,
+                    yFt: dt.startYFt,
+                    radiusFt: rFt,
+                    color: drawColor,
+                    fillColor: `${drawColor}22`,
+                    strokeWidth: 3,
+                    label: "Circle"
+                };
+                commitWithUndo({ type: "ADD_SHAPE", shape: newCircle }, { type: "DELETE_SHAPE", textValue: newCircle.id });
+                setSelectedElement({ kind: "shape", id: newCircle.id });
                 return;
             }
 
@@ -717,7 +1158,7 @@ export function BattleMapCanvas({
                 ["rect", "terrain_difficult", "terrain_water", "terrain_hazard"].includes(dt.tool)
             ) {
                 const toolMeta: Record<string, { color: string; fill: string; label: string }> = {
-                    rect: { color: drawColor, fill: "#1e293b33", label: "Room" },
+                    rect: { color: drawColor, fill: `${drawColor}22`, label: "Room" },
                     terrain_difficult: {
                         color: "#d97706",
                         fill: "#f59e0b33",
@@ -735,21 +1176,20 @@ export function BattleMapCanvas({
                     }
                 };
                 const meta = toolMeta[dt.tool] || toolMeta.rect;
-                sendMapCommand({
-                    type: "ADD_SHAPE",
-                    shape: {
-                        id: `${dt.tool}-${Date.now()}`,
-                        type: dt.tool,
-                        xFt: minX,
-                        yFt: minY,
-                        widthFt: wFt,
-                        heightFt: hFt,
-                        color: meta.color,
-                        fillColor: meta.fill,
-                        strokeWidth: 3,
-                        label: meta.label
-                    }
-                });
+                const newRect = {
+                    id: `${dt.tool}-${Date.now()}`,
+                    type: dt.tool,
+                    xFt: minX,
+                    yFt: minY,
+                    widthFt: wFt,
+                    heightFt: hFt,
+                    color: meta.color,
+                    fillColor: meta.fill,
+                    strokeWidth: 3,
+                    label: meta.label
+                };
+                commitWithUndo({ type: "ADD_SHAPE", shape: newRect }, { type: "DELETE_SHAPE", textValue: newRect.id });
+                setSelectedElement({ kind: "shape", id: newRect.id });
             }
         }
     };
@@ -1007,6 +1447,22 @@ export function BattleMapCanvas({
 
                     <Button
                         size="sm"
+                        variant={tvDisplayMode ? "default" : "outline"}
+                        className={cn(
+                            "h-7 px-2 text-[10px] font-bold gap-1",
+                            tvDisplayMode
+                                ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                                : "border-slate-700 bg-slate-950 text-slate-300"
+                        )}
+                        onClick={() => setTvDisplayMode(!tvDisplayMode)}
+                        title="Toggle Tabletop TV / Shared Screen Display Mode (hides editing chrome)"
+                    >
+                        <Tv className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{tvDisplayMode ? "Exit TV Mode" : "TV Mode"}</span>
+                    </Button>
+
+                    <Button
+                        size="sm"
                         variant="outline"
                         className="h-7 w-7 p-0 border-slate-700 bg-slate-950 text-slate-300"
                         onClick={() => setIsFullscreen(!isFullscreen)}
@@ -1016,6 +1472,55 @@ export function BattleMapCanvas({
                     </Button>
                 </div>
             </div>
+
+            {/* Player "It's Your Turn!" Tabletop Reminder Banner (Keeps Physical Dice & Human DM First) */}
+            {!tvDisplayMode && role === "player" && myPlayerToken && scene.activeTurnTokenId === myPlayerToken.id && (
+                <div className="px-3 py-2 bg-gradient-to-r from-amber-950/90 via-indigo-950/90 to-slate-900 border-b border-amber-400/50 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <Badge className="bg-amber-400 text-slate-950 font-black text-[10px] uppercase animate-pulse">
+                            ★ It&apos;s Your Turn, {myPlayerToken.name}!
+                        </Badge>
+                        <span className="text-[11px] text-slate-300 hidden md:inline">
+                            Tabletop Checklist (tap to track):
+                        </span>
+                        {(
+                            [
+                                { k: "move" as const, label: `Move (${myPlayerToken.speedFt || 30}ft)` },
+                                { k: "action" as const, label: "Action" },
+                                { k: "bonus" as const, label: "Bonus Action" },
+                                { k: "reaction" as const, label: "Reaction" }
+                            ]
+                        ).map((item) => {
+                            const done = turnChecklist[item.k];
+                            return (
+                                <button
+                                    key={item.k}
+                                    type="button"
+                                    onClick={() =>
+                                        setTurnChecklist((prev) => ({ ...prev, [item.k]: !prev[item.k] }))
+                                    }
+                                    className={cn(
+                                        "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors",
+                                        done
+                                            ? "bg-emerald-500/20 border-emerald-400/60 text-emerald-300 line-through"
+                                            : "bg-slate-950/70 border-slate-700 text-slate-200 hover:border-amber-400/60"
+                                    )}
+                                >
+                                    {done && <Check className="w-2.5 h-2.5" />}
+                                    {item.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <Button
+                        size="sm"
+                        className="h-7 px-3 text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 gap-1"
+                        onClick={() => sendMapCommand({ type: "NEXT_TURN" })}
+                    >
+                        End My Turn <SkipForward className="w-3 h-3" />
+                    </Button>
+                </div>
+            )}
 
             {/* Live Initiative Turn Queue Ribbon (Shows Sorted Turn Order, Initiative Scores & 1-Click Turn Selection) */}
             <div className="px-3 py-1.5 bg-slate-950/90 border-b border-slate-800 flex items-center gap-1.5 overflow-x-auto">
@@ -1079,12 +1584,13 @@ export function BattleMapCanvas({
                     })}
             </div>
 
-            {/* Second Bar: Interactive Tools, Range Ring Selector, AoE Picker & DM Spawner */}
+            {/* Second Bar: Interactive Tools, Dry-Erase Swatches, Snap, Undo/Redo, Range Ring, AoE & DM Spawner */}
+            {!tvDisplayMode && (
             <div className="p-2 bg-slate-900/75 border-b border-slate-800 flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-1 flex-wrap">
                     {(
                         [
-                            { id: "select", label: "Move / Select", icon: Move, dmOnly: false },
+                            { id: "select", label: "Select / Move", icon: Move, dmOnly: false },
                             { id: "pan", label: "Pan", icon: Hand, dmOnly: false },
                             { id: "ruler", label: "Ruler (ft)", icon: Ruler, dmOnly: false },
                             { id: "aoe", label: "Spell AoE", icon: Flame, dmOnly: false },
@@ -1097,6 +1603,7 @@ export function BattleMapCanvas({
                             { id: "terrain_difficult", label: "Difficult 2×", icon: AlertTriangle, dmOnly: true },
                             { id: "terrain_water", label: "Water", icon: Waves, dmOnly: true },
                             { id: "terrain_hazard", label: "Hazard", icon: Flame, dmOnly: true },
+                            { id: "stamp", label: "Props", icon: Stamp, dmOnly: true },
                             { id: "text", label: "Label", icon: Type, dmOnly: true },
                             { id: "fog", label: "Fog of War", icon: EyeOff, dmOnly: true },
                             { id: "eraser", label: "Eraser", icon: Eraser, dmOnly: true }
@@ -1125,8 +1632,80 @@ export function BattleMapCanvas({
                         })}
                 </div>
 
-                {/* Contextual Sub-Controls (AoE Preset, Text Label, Range Ring, DM Spawner & Map Settings) */}
+                {/* Contextual Sub-Controls (AoE Preset, Stamps, Swatches, Grid Snap, Undo/Redo, Range Ring & DM Actions) */}
                 <div className="flex items-center gap-1.5 flex-wrap">
+                    {activeTool === "stamp" && role === "dm" && (
+                        <Select value={selectedStampId} onValueChange={setSelectedStampId}>
+                            <SelectTrigger className="h-7 text-[11px] w-44 bg-slate-950 border-amber-500/40 text-amber-200">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent className="bg-slate-900 border-slate-700 text-slate-100">
+                                {MAP_STAMP_PRESETS.map((st) => (
+                                    <SelectItem key={st.id} value={st.id}>
+                                        {st.emoji} {st.label}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    )}
+
+                    {role === "dm" &&
+                        ["freehand", "wall", "rect", "circle", "text"].includes(activeTool) && (
+                            <div className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-slate-950 border border-slate-800">
+                                {DRAW_COLOR_SWATCHES.map((sw) => (
+                                    <button
+                                        key={sw.hex}
+                                        type="button"
+                                        title={`Marker Color: ${sw.label}`}
+                                        onClick={() => setDrawColor(sw.hex)}
+                                        className={cn(
+                                            "w-4 h-4 rounded-full border transition-transform",
+                                            drawColor === sw.hex
+                                                ? "border-white scale-115 ring-1 ring-white"
+                                                : "border-slate-700 hover:scale-110"
+                                        )}
+                                        style={{ backgroundColor: sw.hex }}
+                                    />
+                                ))}
+                            </div>
+                        )}
+
+                    <button
+                        type="button"
+                        onClick={() => setSnapToGrid((s) => !s)}
+                        title="Toggle Snap-to-Grid when moving tokens or drawing shapes"
+                        className={cn(
+                            "h-7 px-2 rounded-lg text-[10px] font-bold flex items-center gap-1 border transition-colors",
+                            snapToGrid
+                                ? "bg-indigo-950/60 border-indigo-500/50 text-indigo-200"
+                                : "bg-slate-950 border-slate-800 text-slate-400"
+                        )}
+                    >
+                        <Magnet className="w-3 h-3" />
+                        <span>Snap {snapToGrid ? "ON" : "OFF"}</span>
+                    </button>
+
+                    <div className="flex items-center gap-0.5 bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+                        <button
+                            type="button"
+                            onClick={handleUndo}
+                            disabled={undoStack.length === 0}
+                            title="Undo last map action (Ctrl/Cmd+Z)"
+                            className="h-6 w-6 flex items-center justify-center rounded text-slate-300 hover:bg-slate-800 disabled:opacity-35"
+                        >
+                            <Undo2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleRedo}
+                            disabled={redoStack.length === 0}
+                            title="Redo (Ctrl/Cmd+Shift+Z)"
+                            className="h-6 w-6 flex items-center justify-center rounded text-slate-300 hover:bg-slate-800 disabled:opacity-35"
+                        >
+                            <Redo2 className="w-3.5 h-3.5" />
+                        </button>
+                    </div>
+
                     {activeTool === "aoe" && (
                         <div className="flex items-center gap-1">
                             <Select value={selectedAoePresetId} onValueChange={setSelectedAoePresetId}>
@@ -1220,9 +1799,10 @@ export function BattleMapCanvas({
                     )}
                 </div>
             </div>
+            )}
 
             {/* DM Expandable Monster & Token Spawner */}
-            {role === "dm" && showMonsterSpawner && (
+            {!tvDisplayMode && role === "dm" && showMonsterSpawner && (
                 <div className="p-3 bg-slate-900 border-b border-rose-500/30 flex items-center justify-between gap-2 flex-wrap text-xs">
                     <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-[10px] font-bold uppercase text-rose-400">
@@ -1436,11 +2016,145 @@ export function BattleMapCanvas({
                             </Button>
                         </div>
                     </div>
+
+                    {/* 1-Click Starter Encounter Scene Presets for Fast Social-Tabletop Setup */}
+                    <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                            Quick Starter Encounters (1-Click):
+                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                            {SCENE_PRESETS.map((pr) => (
+                                <Button
+                                    key={pr.id}
+                                    size="sm"
+                                    variant="outline"
+                                    title={pr.desc}
+                                    className="h-7 text-[11px] border-emerald-500/40 bg-emerald-950/30 text-emerald-200 hover:bg-emerald-900/50"
+                                    onClick={() => {
+                                        sendMapCommand({ type: "CREATE_PRESET_SCENE", textValue: pr.id });
+                                        setShowSceneSettings(false);
+                                    }}
+                                >
+                                    {pr.label}
+                                </Button>
+                            ))}
+                        </div>
+                    </div>
                 </div>
             )}
 
-            {/* Selected Token Inspector & DM Monster State Bar (Alive / Bloodied / Dead ☠️ / Hidden 👁️) */}
-            {selectedToken && (
+            {/* Selected Map Element Inspector Bar (Move, Resize, Rename, Recolor, Duplicate, Delete — No Erase & Redraw!) */}
+            {!tvDisplayMode && selectedElement && selectedElementObj && (role === "dm" || selectedElement.kind === "aoe") && (
+                <div className="px-3 py-2 bg-indigo-950/40 border-b border-indigo-500/40 flex items-center justify-between gap-2 flex-wrap text-xs">
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <Badge className="bg-indigo-600 text-white text-[10px] uppercase">
+                            {selectedElement.kind === "fog"
+                                ? "Fog Zone"
+                                : selectedElement.kind === "aoe"
+                                ? `AoE (${selectedElementObj.shape})`
+                                : selectedElementObj.type}
+                        </Badge>
+                        <span className="text-[11px] text-slate-300">
+                            Drag on grid to move • Drag cyan handles to resize/aim
+                        </span>
+
+                        {selectedElement.kind === "shape" && selectedElementObj.type !== "freehand" && (
+                            <Input
+                                value={
+                                    selectedElementObj.type === "stamp"
+                                        ? parseStampLabel(selectedElementObj.label).displayLabel
+                                        : selectedElementObj.label || ""
+                                }
+                                onChange={(e) => {
+                                    const nextLabel =
+                                        selectedElementObj.type === "stamp"
+                                            ? `${parseStampLabel(selectedElementObj.label).stampId}:${e.target.value}`
+                                            : e.target.value;
+                                    sendMapCommand({
+                                        type: "UPDATE_SHAPE",
+                                        shape: { ...selectedElementObj, label: nextLabel }
+                                    });
+                                }}
+                                placeholder="Edit label..."
+                                className="h-6 w-40 text-[11px] bg-slate-950 border-slate-700 text-white"
+                            />
+                        )}
+
+                        {selectedElement.kind === "shape" && (
+                            <div className="flex items-center gap-1">
+                                {DRAW_COLOR_SWATCHES.map((sw) => (
+                                    <button
+                                        key={sw.hex}
+                                        type="button"
+                                        title={`Set color: ${sw.label}`}
+                                        onClick={() => {
+                                            const nextShape = {
+                                                ...selectedElementObj,
+                                                color: sw.hex,
+                                                fillColor: selectedElementObj.fillColor ? `${sw.hex}2a` : selectedElementObj.fillColor
+                                            };
+                                            commitWithUndo(
+                                                { type: "UPDATE_SHAPE", shape: nextShape },
+                                                { type: "UPDATE_SHAPE", shape: selectedElementObj }
+                                            );
+                                        }}
+                                        className={cn(
+                                            "w-4 h-4 rounded-full border",
+                                            selectedElementObj.color === sw.hex ? "border-white ring-1 ring-white" : "border-slate-700"
+                                        )}
+                                        style={{ backgroundColor: sw.hex }}
+                                    />
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                        {selectedElement.kind === "shape" && selectedElementObj.type === "door" && (
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 text-[10px] px-2 border-amber-500/40 text-amber-300"
+                                onClick={() =>
+                                    sendMapCommand({ type: "TOGGLE_DOOR", textValue: selectedElementObj.id })
+                                }
+                            >
+                                <DoorOpen className="w-3 h-3 mr-1" />
+                                {selectedElementObj.isOpen ? "Close Door" : "Open Door"}
+                            </Button>
+                        )}
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 text-[10px] px-2 border-slate-700 bg-slate-950 text-slate-200"
+                            onClick={handleDuplicateSelectedElement}
+                        >
+                            <Copy className="w-3 h-3 mr-1" />
+                            Duplicate
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 text-[10px] px-2 border-red-500/40 text-red-300 hover:bg-red-950/60"
+                            onClick={handleDeleteSelectedElement}
+                        >
+                            <Trash2 className="w-3 h-3 mr-1" />
+                            Delete
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 text-[10px] px-2 text-slate-400"
+                            onClick={() => setSelectedElement(null)}
+                        >
+                            Done
+                        </Button>
+                    </div>
+                </div>
+            )}
+
+            {/* Selected Token Inspector & DM Monster State Bar (Alive / Bloodied / Dead ☠️ / Hidden 👁️ / Conditions) */}
+            {!tvDisplayMode && !selectedElement && selectedToken && (
                 <div className="px-3 py-2 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 flex-wrap text-xs">
                     <div className="flex items-center gap-2 flex-wrap">
                         <span
@@ -1449,8 +2163,9 @@ export function BattleMapCanvas({
                         />
                         <span className="font-bold text-white">{selectedToken.name}</span>
                         <Badge variant="outline" className="text-[10px] border-slate-700 text-slate-300">
-                            {selectedToken.sizeCategory} ({selectedToken.sizeFt} ft) • AC {selectedToken.ac} • Speed{" "}
-                            {selectedToken.speedFt} ft
+                            {selectedToken.sizeCategory} ({selectedToken.sizeFt} ft)
+                            {(role === "dm" || selectedToken.tokenType !== "enemy") && ` • AC ${selectedToken.ac}`}
+                            {` • Speed ${selectedToken.speedFt} ft`}
                         </Badge>
                         <Badge
                             variant="outline"
@@ -1662,6 +2377,50 @@ export function BattleMapCanvas({
                             </>
                         )}
                     </div>
+
+                    {/* Token Conditions Strip (Viewable with Plain-English Tooltips; Toggleable by DM or Token Owner) */}
+                    {(role === "dm" || (selectedToken.conditions && selectedToken.conditions.length > 0)) && (
+                        <div className="w-full pt-1.5 mt-1 border-t border-slate-800/80 flex items-center gap-1 flex-wrap">
+                            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                                Conditions:
+                            </span>
+                            {TOKEN_CONDITIONS.filter(
+                                (c) =>
+                                    role === "dm" ||
+                                    (selectedToken.conditions || []).some(
+                                        (active: string) => active.toLowerCase() === c.name.toLowerCase()
+                                    )
+                            ).map((cond) => {
+                                const isActive = (selectedToken.conditions || []).some(
+                                    (active: string) => active.toLowerCase() === cond.name.toLowerCase()
+                                );
+                                return (
+                                    <button
+                                        key={cond.name}
+                                        type="button"
+                                        title={cond.tip}
+                                        disabled={role !== "dm"}
+                                        onClick={() =>
+                                            role === "dm" &&
+                                            sendMapCommand({
+                                                type: "TOGGLE_TOKEN_CONDITION",
+                                                tokenId: selectedToken.id,
+                                                textValue: cond.name
+                                            })
+                                        }
+                                        className={cn(
+                                            "px-1.5 py-0.5 rounded-full text-[10px] font-semibold border transition-colors",
+                                            isActive
+                                                ? "bg-amber-500/20 border-amber-400/60 text-amber-200"
+                                                : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-600"
+                                        )}
+                                    >
+                                        {cond.icon} {cond.name}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -1669,8 +2428,8 @@ export function BattleMapCanvas({
             <div
                 ref={containerRef}
                 className={cn(
-                    "relative w-full overflow-hidden bg-slate-950 select-none",
-                    isFullscreen ? "flex-1" : "h-[460px] sm:h-[560px]"
+                    "relative w-full overflow-hidden bg-slate-950 select-none overscroll-contain",
+                    isFullscreen ? "flex-1" : tvDisplayMode ? "h-[72vh]" : "h-[460px] sm:h-[560px]"
                 )}
             >
                 <svg
@@ -1774,16 +2533,59 @@ export function BattleMapCanvas({
                             );
                         })}
 
-                        {/* LAYER 1: Drawn Rooms, Terrain Zones, Walls, Doors, Freehand & Labels */}
-                        {shapes.map((sh: any) => {
-                            const handleEraseOrDoorClick = (e: React.PointerEvent) => {
+                        {/* LAYER 1: Drawn Rooms, Terrain Zones, Walls, Doors, Stamps, Freehand & Labels (Selectable, Movable & Resizable!) */}
+                        {shapes.map((rawSh: any) => {
+                            const sh =
+                                draggingElement?.kind === "shape" && draggingElement.id === rawSh.id
+                                    ? computeTransformedElement(draggingElement)
+                                    : rawSh;
+                            const isSelectedEl = selectedElement?.kind === "shape" && selectedElement.id === sh.id;
+
+                            const handleShapePointerDown = (e: React.PointerEvent) => {
                                 if (role === "dm" && activeTool === "eraser") {
                                     e.stopPropagation();
-                                    sendMapCommand({ type: "DELETE_SHAPE", textValue: sh.id });
-                                } else if (sh.type === "door") {
+                                    commitWithUndo(
+                                        { type: "DELETE_SHAPE", textValue: sh.id },
+                                        { type: "ADD_SHAPE", shape: rawSh }
+                                    );
+                                    if (isSelectedEl) setSelectedElement(null);
+                                    return;
+                                }
+                                if (role === "dm" && activeTool === "select") {
+                                    e.stopPropagation();
+                                    setSelectedElement({ kind: "shape", id: sh.id });
+                                    const pt = clientToMapFt(e.clientX, e.clientY, snapToGrid);
+                                    setDraggingElement({
+                                        kind: "shape",
+                                        id: sh.id,
+                                        mode: "move",
+                                        startPointerXFt: pt.xFt,
+                                        startPointerYFt: pt.yFt,
+                                        currentPointerXFt: pt.xFt,
+                                        currentPointerYFt: pt.yFt,
+                                        original: rawSh
+                                    });
+                                    return;
+                                }
+                                if (sh.type === "door") {
                                     e.stopPropagation();
                                     sendMapCommand({ type: "TOGGLE_DOOR", textValue: sh.id });
                                 }
+                            };
+
+                            const startHandleDrag = (mode: ElementDragMode) => (e: React.PointerEvent) => {
+                                e.stopPropagation();
+                                const pt = clientToMapFt(e.clientX, e.clientY, snapToGrid);
+                                setDraggingElement({
+                                    kind: "shape",
+                                    id: sh.id,
+                                    mode,
+                                    startPointerXFt: pt.xFt,
+                                    startPointerYFt: pt.yFt,
+                                    currentPointerXFt: pt.xFt,
+                                    currentPointerYFt: pt.yFt,
+                                    original: rawSh
+                                });
                             };
 
                             if (
@@ -1797,7 +2599,11 @@ export function BattleMapCanvas({
                                 const w = (sh.widthFt || 10) * pxPerFoot;
                                 const h = (sh.heightFt || 10) * pxPerFoot;
                                 return (
-                                    <g key={sh.id} onPointerDown={handleEraseOrDoorClick}>
+                                    <g
+                                        key={sh.id}
+                                        onPointerDown={handleShapePointerDown}
+                                        className={role === "dm" && activeTool === "select" ? "cursor-move" : undefined}
+                                    >
                                         <rect
                                             x={x}
                                             y={y}
@@ -1808,8 +2614,8 @@ export function BattleMapCanvas({
                                                     ? "url(#difficult-terrain-hatch)"
                                                     : sh.fillColor || "#1e293b33"
                                             }
-                                            stroke={sh.color || "#94a3b8"}
-                                            strokeWidth={sh.strokeWidth || 2}
+                                            stroke={isSelectedEl ? "#38bdf8" : sh.color || "#94a3b8"}
+                                            strokeWidth={isSelectedEl ? (sh.strokeWidth || 2) + 1.5 : sh.strokeWidth || 2}
                                             strokeDasharray={
                                                 sh.type.startsWith("terrain_") ? "6 4" : undefined
                                             }
@@ -1823,53 +2629,198 @@ export function BattleMapCanvas({
                                                 fontSize="10"
                                                 fontWeight="bold"
                                                 opacity={0.85}
+                                                className="pointer-events-none"
                                             >
                                                 {sh.label}
                                             </text>
+                                        )}
+                                        {isSelectedEl && role === "dm" && (
+                                            <>
+                                                <rect
+                                                    x={x - 2}
+                                                    y={y - 2}
+                                                    width={w + 4}
+                                                    height={h + 4}
+                                                    fill="none"
+                                                    stroke="#38bdf8"
+                                                    strokeWidth={1.5}
+                                                    strokeDasharray="4 3"
+                                                    className="pointer-events-none"
+                                                />
+                                                {(
+                                                    [
+                                                        { mode: "nw" as const, hx: x, hy: y, cur: "cursor-nwse-resize" },
+                                                        { mode: "ne" as const, hx: x + w, hy: y, cur: "cursor-nesw-resize" },
+                                                        { mode: "sw" as const, hx: x, hy: y + h, cur: "cursor-nesw-resize" },
+                                                        { mode: "se" as const, hx: x + w, hy: y + h, cur: "cursor-nwse-resize" }
+                                                    ]
+                                                ).map((hd) => (
+                                                    <circle
+                                                        key={hd.mode}
+                                                        cx={hd.hx}
+                                                        cy={hd.hy}
+                                                        r={6}
+                                                        fill="#38bdf8"
+                                                        stroke="#020617"
+                                                        strokeWidth={2}
+                                                        className={hd.cur}
+                                                        onPointerDown={startHandleDrag(hd.mode)}
+                                                    />
+                                                ))}
+                                                <text
+                                                    x={x + w / 2}
+                                                    y={y + h + 13}
+                                                    textAnchor="middle"
+                                                    fill="#38bdf8"
+                                                    fontSize="10"
+                                                    fontWeight="bold"
+                                                    fontFamily="monospace"
+                                                    className="pointer-events-none"
+                                                >
+                                                    {Math.round(sh.widthFt || 10)}×{Math.round(sh.heightFt || 10)} ft
+                                                </text>
+                                            </>
                                         )}
                                     </g>
                                 );
                             }
 
                             if (sh.type === "circle") {
+                                const cx = sh.xFt * pxPerFoot;
+                                const cy = sh.yFt * pxPerFoot;
+                                const rPx = (sh.radiusFt || 10) * pxPerFoot;
                                 return (
-                                    <circle
+                                    <g
                                         key={sh.id}
-                                        onPointerDown={handleEraseOrDoorClick}
-                                        cx={sh.xFt * pxPerFoot}
-                                        cy={sh.yFt * pxPerFoot}
-                                        r={(sh.radiusFt || 10) * pxPerFoot}
-                                        fill={sh.fillColor || "#1e293b33"}
-                                        stroke={sh.color || "#cbd5e1"}
-                                        strokeWidth={sh.strokeWidth || 3}
-                                    />
+                                        onPointerDown={handleShapePointerDown}
+                                        className={role === "dm" && activeTool === "select" ? "cursor-move" : undefined}
+                                    >
+                                        <circle
+                                            cx={cx}
+                                            cy={cy}
+                                            r={rPx}
+                                            fill={sh.fillColor || "#1e293b33"}
+                                            stroke={isSelectedEl ? "#38bdf8" : sh.color || "#cbd5e1"}
+                                            strokeWidth={isSelectedEl ? (sh.strokeWidth || 3) + 1.5 : sh.strokeWidth || 3}
+                                        />
+                                        {sh.label && sh.label !== "Circle" && (
+                                            <text
+                                                x={cx}
+                                                y={cy + 4}
+                                                textAnchor="middle"
+                                                fill={sh.color || "#cbd5e1"}
+                                                fontSize="10"
+                                                fontWeight="bold"
+                                                className="pointer-events-none"
+                                            >
+                                                {sh.label}
+                                            </text>
+                                        )}
+                                        {isSelectedEl && role === "dm" && (
+                                            <>
+                                                <circle
+                                                    cx={cx + rPx}
+                                                    cy={cy}
+                                                    r={6}
+                                                    fill="#38bdf8"
+                                                    stroke="#020617"
+                                                    strokeWidth={2}
+                                                    className="cursor-ew-resize"
+                                                    onPointerDown={startHandleDrag("radius")}
+                                                />
+                                                <text
+                                                    x={cx}
+                                                    y={cy + rPx + 13}
+                                                    textAnchor="middle"
+                                                    fill="#38bdf8"
+                                                    fontSize="10"
+                                                    fontWeight="bold"
+                                                    fontFamily="monospace"
+                                                    className="pointer-events-none"
+                                                >
+                                                    R {sh.radiusFt || 10} ft
+                                                </text>
+                                            </>
+                                        )}
+                                    </g>
                                 );
                             }
 
                             if (sh.type === "wall" || sh.type === "door") {
                                 const isDoor = sh.type === "door";
+                                const x1 = sh.xFt * pxPerFoot;
+                                const y1 = sh.yFt * pxPerFoot;
+                                const x2 = (sh.endXFt ?? sh.xFt) * pxPerFoot;
+                                const y2 = (sh.endYFt ?? sh.yFt) * pxPerFoot;
                                 return (
                                     <g
                                         key={sh.id}
-                                        onPointerDown={handleEraseOrDoorClick}
-                                        className={isDoor ? "cursor-pointer" : undefined}
+                                        onPointerDown={handleShapePointerDown}
+                                        onDoubleClick={(e) => {
+                                            if (isDoor) {
+                                                e.stopPropagation();
+                                                sendMapCommand({ type: "TOGGLE_DOOR", textValue: sh.id });
+                                            }
+                                        }}
+                                        className={
+                                            role === "dm" && activeTool === "select"
+                                                ? "cursor-move"
+                                                : isDoor
+                                                ? "cursor-pointer"
+                                                : undefined
+                                        }
                                     >
+                                        {/* Wide invisible hit target so walls/doors are effortless to grab */}
                                         <line
-                                            x1={sh.xFt * pxPerFoot}
-                                            y1={sh.yFt * pxPerFoot}
-                                            x2={(sh.endXFt ?? sh.xFt) * pxPerFoot}
-                                            y2={(sh.endYFt ?? sh.yFt) * pxPerFoot}
+                                            x1={x1}
+                                            y1={y1}
+                                            x2={x2}
+                                            y2={y2}
+                                            stroke="transparent"
+                                            strokeWidth={16}
+                                        />
+                                        <line
+                                            x1={x1}
+                                            y1={y1}
+                                            x2={x2}
+                                            y2={y2}
                                             stroke={
-                                                isDoor
+                                                isSelectedEl
+                                                    ? "#38bdf8"
+                                                    : isDoor
                                                     ? sh.isOpen
                                                         ? "#22c55e"
                                                         : "#f59e0b"
                                                     : sh.color || "#cbd5e1"
                                             }
-                                            strokeWidth={(sh.strokeWidth || 5)}
+                                            strokeWidth={sh.strokeWidth || 5}
                                             strokeDasharray={isDoor && sh.isOpen ? "4 6" : undefined}
                                             strokeLinecap="round"
                                         />
+                                        {isSelectedEl && role === "dm" && (
+                                            <>
+                                                <circle
+                                                    cx={x1}
+                                                    cy={y1}
+                                                    r={6}
+                                                    fill="#38bdf8"
+                                                    stroke="#020617"
+                                                    strokeWidth={2}
+                                                    className="cursor-grab"
+                                                    onPointerDown={startHandleDrag("p1")}
+                                                />
+                                                <circle
+                                                    cx={x2}
+                                                    cy={y2}
+                                                    r={6}
+                                                    fill="#38bdf8"
+                                                    stroke="#020617"
+                                                    strokeWidth={2}
+                                                    className="cursor-grab"
+                                                    onPointerDown={startHandleDrag("p2")}
+                                                />
+                                            </>
+                                        )}
                                     </g>
                                 );
                             }
@@ -1879,16 +2830,68 @@ export function BattleMapCanvas({
                                     .map((p: any) => `${p.xFt * pxPerFoot},${p.yFt * pxPerFoot}`)
                                     .join(" ");
                                 return (
-                                    <polyline
+                                    <g
                                         key={sh.id}
-                                        onPointerDown={handleEraseOrDoorClick}
-                                        points={pts}
-                                        fill="none"
-                                        stroke={sh.color || "#cbd5e1"}
-                                        strokeWidth={sh.strokeWidth || 3}
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                    />
+                                        onPointerDown={handleShapePointerDown}
+                                        className={role === "dm" && activeTool === "select" ? "cursor-move" : undefined}
+                                    >
+                                        <polyline
+                                            points={pts}
+                                            fill="none"
+                                            stroke="transparent"
+                                            strokeWidth={14}
+                                        />
+                                        <polyline
+                                            points={pts}
+                                            fill="none"
+                                            stroke={isSelectedEl ? "#38bdf8" : sh.color || "#cbd5e1"}
+                                            strokeWidth={sh.strokeWidth || 3}
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                        />
+                                    </g>
+                                );
+                            }
+
+                            if (sh.type === "stamp") {
+                                const parsed = parseStampLabel(sh.label);
+                                const sx = sh.xFt * pxPerFoot;
+                                const sy = sh.yFt * pxPerFoot;
+                                const r = Math.max(6, 2.2 * pxPerFoot);
+                                return (
+                                    <g
+                                        key={sh.id}
+                                        transform={`translate(${sx}, ${sy})`}
+                                        onPointerDown={handleShapePointerDown}
+                                        className={role === "dm" && activeTool === "select" ? "cursor-move" : undefined}
+                                    >
+                                        <circle
+                                            r={r}
+                                            fill="#0f172acc"
+                                            stroke={isSelectedEl ? "#38bdf8" : sh.color || "#94a3b8"}
+                                            strokeWidth={isSelectedEl ? 2.5 : 1.5}
+                                            strokeDasharray={isSelectedEl ? "4 2" : undefined}
+                                        />
+                                        <text
+                                            y={5}
+                                            textAnchor="middle"
+                                            fontSize={Math.max(12, r * 0.9)}
+                                            className="pointer-events-none"
+                                        >
+                                            {parsed.emoji}
+                                        </text>
+                                        <text
+                                            y={r + 11}
+                                            textAnchor="middle"
+                                            fill={sh.color || "#cbd5e1"}
+                                            fontSize="9"
+                                            fontWeight="bold"
+                                            className="pointer-events-none"
+                                            style={{ textShadow: "0 1px 2px rgba(0,0,0,0.9)" }}
+                                        >
+                                            {parsed.displayLabel}
+                                        </text>
+                                    </g>
                                 );
                             }
 
@@ -1896,8 +2899,9 @@ export function BattleMapCanvas({
                                 return (
                                     <g
                                         key={sh.id}
-                                        onPointerDown={handleEraseOrDoorClick}
+                                        onPointerDown={handleShapePointerDown}
                                         transform={`translate(${sh.xFt * pxPerFoot}, ${sh.yFt * pxPerFoot})`}
+                                        className={role === "dm" && activeTool === "select" ? "cursor-move" : undefined}
                                     >
                                         <rect
                                             x={-4}
@@ -1906,8 +2910,8 @@ export function BattleMapCanvas({
                                             height={18}
                                             rx={4}
                                             fill="#0f172acc"
-                                            stroke={sh.color || "#fbbf24"}
-                                            strokeWidth={1}
+                                            stroke={isSelectedEl ? "#38bdf8" : sh.color || "#fbbf24"}
+                                            strokeWidth={isSelectedEl ? 2 : 1}
                                         />
                                         <text
                                             x={2}
@@ -1915,6 +2919,7 @@ export function BattleMapCanvas({
                                             fill={sh.color || "#fbbf24"}
                                             fontSize="11"
                                             fontWeight="bold"
+                                            className="pointer-events-none"
                                         >
                                             {sh.label}
                                         </text>
@@ -1950,32 +2955,106 @@ export function BattleMapCanvas({
                             </g>
                         )}
 
-                        {/* LAYER 3: Active Spell AoE Templates (Sphere, Cone, Cube, Line) */}
-                        {aoeTemplates.map((aoe: any) => {
+                        {/* LAYER 3: Active Spell AoE Templates (Selectable, Movable, Re-Aimable!) */}
+                        {aoeTemplates.map((rawAoe: any) => {
+                            const aoe =
+                                draggingElement?.kind === "aoe" && draggingElement.id === rawAoe.id
+                                    ? computeTransformedElement(draggingElement)
+                                    : rawAoe;
+                            const isSelectedAoe = selectedElement?.kind === "aoe" && selectedElement.id === aoe.id;
                             const ox = aoe.originXFt * pxPerFoot;
                             const oy = aoe.originYFt * pxPerFoot;
                             const tx = aoe.targetXFt * pxPerFoot;
                             const ty = aoe.targetYFt * pxPerFoot;
                             const sPx = aoe.sizeFt * pxPerFoot;
                             const angleRad = Math.atan2(ty - oy, tx - ox);
+                            const endX = ox + sPx * Math.cos(angleRad);
+                            const endY = oy + sPx * Math.sin(angleRad);
 
-                            const handleEraseAoe = (e: React.PointerEvent) => {
-                                if (activeTool === "eraser" || activeTool === "aoe") {
+                            const handleAoePointerDown = (e: React.PointerEvent) => {
+                                if (activeTool === "eraser") {
                                     e.stopPropagation();
-                                    sendMapCommand({ type: "DELETE_AOE", textValue: aoe.id });
+                                    commitWithUndo(
+                                        { type: "DELETE_AOE", textValue: aoe.id },
+                                        { type: "UPSERT_AOE", aoeTemplate: rawAoe }
+                                    );
+                                    if (isSelectedAoe) setSelectedElement(null);
+                                    return;
+                                }
+                                if (activeTool === "select") {
+                                    e.stopPropagation();
+                                    setSelectedElement({ kind: "aoe", id: aoe.id });
+                                    const pt = clientToMapFt(e.clientX, e.clientY, snapToGrid);
+                                    setDraggingElement({
+                                        kind: "aoe",
+                                        id: aoe.id,
+                                        mode: "move",
+                                        startPointerXFt: pt.xFt,
+                                        startPointerYFt: pt.yFt,
+                                        currentPointerXFt: pt.xFt,
+                                        currentPointerYFt: pt.yFt,
+                                        original: rawAoe
+                                    });
                                 }
                             };
 
+                            const startAoeHandle = (mode: "aoe_origin" | "aoe_target") => (e: React.PointerEvent) => {
+                                e.stopPropagation();
+                                const pt = clientToMapFt(e.clientX, e.clientY, snapToGrid);
+                                setDraggingElement({
+                                    kind: "aoe",
+                                    id: aoe.id,
+                                    mode,
+                                    startPointerXFt: pt.xFt,
+                                    startPointerYFt: pt.yFt,
+                                    currentPointerXFt: pt.xFt,
+                                    currentPointerYFt: pt.yFt,
+                                    original: rawAoe
+                                });
+                            };
+
+                            const renderAoeHandles = () =>
+                                isSelectedAoe ? (
+                                    <>
+                                        <circle
+                                            cx={ox}
+                                            cy={oy}
+                                            r={6}
+                                            fill="#38bdf8"
+                                            stroke="#020617"
+                                            strokeWidth={2}
+                                            className="cursor-move"
+                                            onPointerDown={startAoeHandle("aoe_origin")}
+                                        />
+                                        {(aoe.shape === "cone" || aoe.shape === "line") && (
+                                            <circle
+                                                cx={endX}
+                                                cy={endY}
+                                                r={6}
+                                                fill="#fbbf24"
+                                                stroke="#020617"
+                                                strokeWidth={2}
+                                                className="cursor-grab"
+                                                onPointerDown={startAoeHandle("aoe_target")}
+                                            />
+                                        )}
+                                    </>
+                                ) : null;
+
                             if (aoe.shape === "sphere") {
                                 return (
-                                    <g key={aoe.id} onPointerDown={handleEraseAoe}>
+                                    <g
+                                        key={aoe.id}
+                                        onPointerDown={handleAoePointerDown}
+                                        className={activeTool === "select" ? "cursor-move" : undefined}
+                                    >
                                         <circle
                                             cx={ox}
                                             cy={oy}
                                             r={sPx}
                                             fill={`${aoe.color}33`}
-                                            stroke={aoe.color}
-                                            strokeWidth={2}
+                                            stroke={isSelectedAoe ? "#38bdf8" : aoe.color}
+                                            strokeWidth={isSelectedAoe ? 3 : 2}
                                             strokeDasharray="6 3"
                                         />
                                         <text
@@ -1985,24 +3064,30 @@ export function BattleMapCanvas({
                                             fill={aoe.color}
                                             fontSize="10"
                                             fontWeight="bold"
+                                            className="pointer-events-none"
                                         >
                                             {aoe.label} ({aoe.sizeFt}ft)
                                         </text>
+                                        {renderAoeHandles()}
                                     </g>
                                 );
                             }
 
                             if (aoe.shape === "cube") {
                                 return (
-                                    <g key={aoe.id} onPointerDown={handleEraseAoe}>
+                                    <g
+                                        key={aoe.id}
+                                        onPointerDown={handleAoePointerDown}
+                                        className={activeTool === "select" ? "cursor-move" : undefined}
+                                    >
                                         <rect
                                             x={ox - sPx / 2}
                                             y={oy - sPx / 2}
                                             width={sPx}
                                             height={sPx}
                                             fill={`${aoe.color}33`}
-                                            stroke={aoe.color}
-                                            strokeWidth={2}
+                                            stroke={isSelectedAoe ? "#38bdf8" : aoe.color}
+                                            strokeWidth={isSelectedAoe ? 3 : 2}
                                             strokeDasharray="6 3"
                                         />
                                         <text
@@ -2012,9 +3097,11 @@ export function BattleMapCanvas({
                                             fill={aoe.color}
                                             fontSize="10"
                                             fontWeight="bold"
+                                            className="pointer-events-none"
                                         >
                                             {aoe.label}
                                         </text>
+                                        {renderAoeHandles()}
                                     </g>
                                 );
                             }
@@ -2027,12 +3114,16 @@ export function BattleMapCanvas({
                                 const x2 = ox + sPx * Math.cos(angleRad + halfAngle);
                                 const y2 = oy + sPx * Math.sin(angleRad + halfAngle);
                                 return (
-                                    <g key={aoe.id} onPointerDown={handleEraseAoe}>
+                                    <g
+                                        key={aoe.id}
+                                        onPointerDown={handleAoePointerDown}
+                                        className={activeTool === "select" ? "cursor-move" : undefined}
+                                    >
                                         <polygon
                                             points={`${ox},${oy} ${x1},${y1} ${x2},${y2}`}
                                             fill={`${aoe.color}38`}
-                                            stroke={aoe.color}
-                                            strokeWidth={2}
+                                            stroke={isSelectedAoe ? "#38bdf8" : aoe.color}
+                                            strokeWidth={isSelectedAoe ? 3 : 2}
                                         />
                                         <text
                                             x={(ox + x1 + x2) / 3}
@@ -2041,24 +3132,28 @@ export function BattleMapCanvas({
                                             fill="#ffffff"
                                             fontSize="10"
                                             fontWeight="bold"
+                                            className="pointer-events-none"
                                         >
                                             {aoe.sizeFt}ft Cone
                                         </text>
+                                        {renderAoeHandles()}
                                     </g>
                                 );
                             }
 
                             if (aoe.shape === "line") {
-                                const endX = ox + sPx * Math.cos(angleRad);
-                                const endY = oy + sPx * Math.sin(angleRad);
                                 return (
-                                    <g key={aoe.id} onPointerDown={handleEraseAoe}>
+                                    <g
+                                        key={aoe.id}
+                                        onPointerDown={handleAoePointerDown}
+                                        className={activeTool === "select" ? "cursor-move" : undefined}
+                                    >
                                         <line
                                             x1={ox}
                                             y1={oy}
                                             x2={endX}
                                             y2={endY}
-                                            stroke={aoe.color}
+                                            stroke={isSelectedAoe ? "#38bdf8" : aoe.color}
                                             strokeWidth={(aoe.widthFt || 5) * pxPerFoot}
                                             strokeOpacity={0.4}
                                             strokeLinecap="round"
@@ -2070,9 +3165,11 @@ export function BattleMapCanvas({
                                             fill={aoe.color}
                                             fontSize="10"
                                             fontWeight="bold"
+                                            className="pointer-events-none"
                                         >
                                             {aoe.label}
                                         </text>
+                                        {renderAoeHandles()}
                                     </g>
                                 );
                             }
@@ -2088,7 +3185,7 @@ export function BattleMapCanvas({
                             const drawYFt = isDraggingThis && draggingToken ? draggingToken.currentYFt : token.yFt;
                             const cx = drawXFt * pxPerFoot;
                             const cy = drawYFt * pxPerFoot;
-                            const radiusPx = Math.max(10, ((token.sizeFt || 5) * pxPerFoot) / 2 - 2);
+                            const radiusPx = Math.max(5.5, ((token.sizeFt || 5) * pxPerFoot) / 2 - 1.5);
                             const isSelected = selectedTokenId === token.id;
                             const isActiveTurn = scene.activeTurnTokenId === token.id;
                             const isDead = token.state === "dead";
@@ -2101,6 +3198,7 @@ export function BattleMapCanvas({
                                     transform={`translate(${cx}, ${cy})`}
                                     onPointerDown={(e) => {
                                         e.stopPropagation();
+                                        setSelectedElement(null);
                                         setSelectedTokenId(token.id);
                                         if (role === "dm" && activeTool === "eraser") {
                                             sendMapCommand({
@@ -2226,47 +3324,158 @@ export function BattleMapCanvas({
                                         {token.name}
                                         {isDead ? " (Dead)" : isBloodied ? " (Bloodied)" : ""}
                                     </text>
+
+                                    {/* Token Condition Icons Badge */}
+                                    {!isDead && token.conditions && token.conditions.length > 0 && (
+                                        <g transform={`translate(0, ${-radiusPx - 10})`} className="pointer-events-none">
+                                            <rect
+                                                x={-Math.max(18, token.conditions.length * 10)}
+                                                y={-8}
+                                                width={Math.max(36, token.conditions.length * 20)}
+                                                height={15}
+                                                rx={7}
+                                                fill="#020617e6"
+                                                stroke="#f59e0b"
+                                                strokeWidth={1}
+                                            />
+                                            <text
+                                                y={3}
+                                                textAnchor="middle"
+                                                fill="#fde68a"
+                                                fontSize="9"
+                                                fontWeight="bold"
+                                            >
+                                                {token.conditions
+                                                    .map((c: string) => {
+                                                        const match = TOKEN_CONDITIONS.find(
+                                                            (tc) => tc.name.toLowerCase() === c.toLowerCase()
+                                                        );
+                                                        return match ? match.icon : "•";
+                                                    })
+                                                    .join(" ")}
+                                            </text>
+                                        </g>
+                                    )}
                                 </g>
                             );
                         })}
 
-                        {/* LAYER 5: Fog of War Zones (Opaque to Players, Translucent to DM) */}
-                        {fogZones.map((fz: any) => (
-                            <g
-                                key={fz.id}
-                                onPointerDown={(e) => {
-                                    if (role === "dm" && (activeTool === "eraser" || activeTool === "fog")) {
-                                        e.stopPropagation();
-                                        sendMapCommand({ type: "DELETE_FOG", textValue: fz.id });
+                        {/* LAYER 5: Fog of War Zones (Opaque to Players, Selectable/Movable/Resizable for DM!) */}
+                        {fogZones.map((rawFz: any) => {
+                            const fz =
+                                draggingElement?.kind === "fog" && draggingElement.id === rawFz.id
+                                    ? computeTransformedElement(draggingElement)
+                                    : rawFz;
+                            const isSelectedFog = selectedElement?.kind === "fog" && selectedElement.id === fz.id;
+                            const fx = fz.xFt * pxPerFoot;
+                            const fy = fz.yFt * pxPerFoot;
+                            const fw = fz.widthFt * pxPerFoot;
+                            const fh = fz.heightFt * pxPerFoot;
+
+                            const startFogHandle = (mode: ElementDragMode) => (e: React.PointerEvent) => {
+                                e.stopPropagation();
+                                const pt = clientToMapFt(e.clientX, e.clientY, snapToGrid);
+                                setDraggingElement({
+                                    kind: "fog",
+                                    id: fz.id,
+                                    mode,
+                                    startPointerXFt: pt.xFt,
+                                    startPointerYFt: pt.yFt,
+                                    currentPointerXFt: pt.xFt,
+                                    currentPointerYFt: pt.yFt,
+                                    original: rawFz
+                                });
+                            };
+
+                            return (
+                                <g
+                                    key={fz.id}
+                                    onPointerDown={(e) => {
+                                        if (role !== "dm") return;
+                                        if (activeTool === "eraser" || activeTool === "fog") {
+                                            e.stopPropagation();
+                                            commitWithUndo(
+                                                { type: "DELETE_FOG", textValue: fz.id },
+                                                { type: "ADD_FOG", fogZone: rawFz }
+                                            );
+                                            if (isSelectedFog) setSelectedElement(null);
+                                            return;
+                                        }
+                                        if (activeTool === "select") {
+                                            e.stopPropagation();
+                                            setSelectedElement({ kind: "fog", id: fz.id });
+                                            const pt = clientToMapFt(e.clientX, e.clientY, snapToGrid);
+                                            setDraggingElement({
+                                                kind: "fog",
+                                                id: fz.id,
+                                                mode: "move",
+                                                startPointerXFt: pt.xFt,
+                                                startPointerYFt: pt.yFt,
+                                                currentPointerXFt: pt.xFt,
+                                                currentPointerYFt: pt.yFt,
+                                                original: rawFz
+                                            });
+                                        }
+                                    }}
+                                    className={
+                                        role === "dm"
+                                            ? activeTool === "select"
+                                                ? "cursor-move"
+                                                : "cursor-pointer"
+                                            : "pointer-events-none"
                                     }
-                                }}
-                                className={role === "dm" ? "cursor-pointer" : "pointer-events-none"}
-                            >
-                                <rect
-                                    x={fz.xFt * pxPerFoot}
-                                    y={fz.yFt * pxPerFoot}
-                                    width={fz.widthFt * pxPerFoot}
-                                    height={fz.heightFt * pxPerFoot}
-                                    fill="#020617"
-                                    fillOpacity={role === "dm" ? 0.45 : 0.97}
-                                    stroke={role === "dm" ? "#a855f7" : "#020617"}
-                                    strokeWidth={role === "dm" ? 2 : 0}
-                                    strokeDasharray={role === "dm" ? "6 4" : undefined}
-                                />
-                                {role === "dm" && (
-                                    <text
-                                        x={(fz.xFt + fz.widthFt / 2) * pxPerFoot}
-                                        y={(fz.yFt + fz.heightFt / 2) * pxPerFoot}
-                                        textAnchor="middle"
-                                        fill="#d8b4fe"
-                                        fontSize="10"
-                                        fontWeight="bold"
-                                    >
-                                        👁️ Fog of War (Click with Fog/Eraser to Reveal)
-                                    </text>
-                                )}
-                            </g>
-                        ))}
+                                >
+                                    <rect
+                                        x={fx}
+                                        y={fy}
+                                        width={fw}
+                                        height={fh}
+                                        fill="#020617"
+                                        fillOpacity={role === "dm" ? 0.45 : 0.97}
+                                        stroke={role === "dm" ? (isSelectedFog ? "#38bdf8" : "#a855f7") : "#020617"}
+                                        strokeWidth={role === "dm" ? (isSelectedFog ? 3 : 2) : 0}
+                                        strokeDasharray={role === "dm" ? "6 4" : undefined}
+                                    />
+                                    {role === "dm" && (
+                                        <text
+                                            x={fx + fw / 2}
+                                            y={fy + fh / 2}
+                                            textAnchor="middle"
+                                            fill="#d8b4fe"
+                                            fontSize="10"
+                                            fontWeight="bold"
+                                            className="pointer-events-none"
+                                        >
+                                            👁️ Fog ({Math.round(fz.widthFt)}×{Math.round(fz.heightFt)} ft)
+                                        </text>
+                                    )}
+                                    {role === "dm" && isSelectedFog && (
+                                        <>
+                                            {(
+                                                [
+                                                    { mode: "nw" as const, hx: fx, hy: fy, cur: "cursor-nwse-resize" },
+                                                    { mode: "ne" as const, hx: fx + fw, hy: fy, cur: "cursor-nesw-resize" },
+                                                    { mode: "sw" as const, hx: fx, hy: fy + fh, cur: "cursor-nesw-resize" },
+                                                    { mode: "se" as const, hx: fx + fw, hy: fy + fh, cur: "cursor-nwse-resize" }
+                                                ]
+                                            ).map((hd) => (
+                                                <circle
+                                                    key={hd.mode}
+                                                    cx={hd.hx}
+                                                    cy={hd.hy}
+                                                    r={6}
+                                                    fill="#38bdf8"
+                                                    stroke="#020617"
+                                                    strokeWidth={2}
+                                                    className={hd.cur}
+                                                    onPointerDown={startFogHandle(hd.mode)}
+                                                />
+                                            ))}
+                                        </>
+                                    )}
+                                </g>
+                            );
+                        })}
 
                         {/* LAYER 6: Live Token Movement Vector & Speed Budget Ruler */}
                         {draggingToken && (() => {
@@ -2340,20 +3549,287 @@ export function BattleMapCanvas({
                             );
                         })()}
 
-                        {/* LAYER 7: Active Free Ruler / Shape Preview while Dragging */}
+                        {/* LAYER 7: True Live Ghost Previews for Rooms, Circles, Terrain, Fog, Walls, Freehand, AoE & Ruler */}
                         {activeDragTool && (() => {
-                            const x1 = activeDragTool.startXFt * pxPerFoot;
-                            const y1 = activeDragTool.startYFt * pxPerFoot;
-                            const x2 = activeDragTool.currentXFt * pxPerFoot;
-                            const y2 = activeDragTool.currentYFt * pxPerFoot;
+                            const dt = activeDragTool;
+                            const x1 = dt.startXFt * pxPerFoot;
+                            const y1 = dt.startYFt * pxPerFoot;
+                            const x2 = dt.currentXFt * pxPerFoot;
+                            const y2 = dt.currentYFt * pxPerFoot;
+
+                            // 1. Live Rectangle / Terrain / Fog Ghost Preview
+                            if (
+                                ["rect", "terrain_difficult", "terrain_water", "terrain_hazard", "fog"].includes(
+                                    dt.tool
+                                )
+                            ) {
+                                const minXFt = Math.min(dt.startXFt, dt.currentXFt);
+                                const minYFt = Math.min(dt.startYFt, dt.currentYFt);
+                                const wFt = Math.max(5, Math.abs(dt.currentXFt - dt.startXFt));
+                                const hFt = Math.max(5, Math.abs(dt.currentYFt - dt.startYFt));
+                                const rx = minXFt * pxPerFoot;
+                                const ry = minYFt * pxPerFoot;
+                                const rw = wFt * pxPerFoot;
+                                const rh = hFt * pxPerFoot;
+                                const previewColor =
+                                    dt.tool === "fog"
+                                        ? "#a855f7"
+                                        : dt.tool === "terrain_difficult"
+                                        ? "#d97706"
+                                        : dt.tool === "terrain_water"
+                                        ? "#0ea5e9"
+                                        : dt.tool === "terrain_hazard"
+                                        ? "#ef4444"
+                                        : drawColor;
+                                return (
+                                    <g className="pointer-events-none">
+                                        <rect
+                                            x={rx}
+                                            y={ry}
+                                            width={rw}
+                                            height={rh}
+                                            fill={dt.tool === "fog" ? "#02061788" : `${previewColor}33`}
+                                            stroke={previewColor}
+                                            strokeWidth={2.5}
+                                            strokeDasharray="6 4"
+                                            rx={4}
+                                        />
+                                        <rect
+                                            x={rx + rw / 2 - 44}
+                                            y={ry + rh / 2 - 10}
+                                            width={88}
+                                            height={20}
+                                            rx={6}
+                                            fill="#020617ee"
+                                            stroke={previewColor}
+                                        />
+                                        <text
+                                            x={rx + rw / 2}
+                                            y={ry + rh / 2 + 4}
+                                            textAnchor="middle"
+                                            fill={previewColor}
+                                            fontSize="11"
+                                            fontWeight="bold"
+                                            fontFamily="monospace"
+                                        >
+                                            {Math.round(wFt)}×{Math.round(hFt)} ft
+                                        </text>
+                                    </g>
+                                );
+                            }
+
+                            // 2. Live Circle Ghost Preview
+                            if (dt.tool === "circle") {
+                                const rFt = Math.max(
+                                    5,
+                                    Math.round(Math.hypot(dt.currentXFt - dt.startXFt, dt.currentYFt - dt.startYFt) * 2) /
+                                        2
+                                );
+                                const rPx = rFt * pxPerFoot;
+                                return (
+                                    <g className="pointer-events-none">
+                                        <circle
+                                            cx={x1}
+                                            cy={y1}
+                                            r={rPx}
+                                            fill={`${drawColor}28`}
+                                            stroke={drawColor}
+                                            strokeWidth={2.5}
+                                            strokeDasharray="6 4"
+                                        />
+                                        <line
+                                            x1={x1}
+                                            y1={y1}
+                                            x2={x2}
+                                            y2={y2}
+                                            stroke={drawColor}
+                                            strokeWidth={1.5}
+                                            strokeDasharray="3 3"
+                                        />
+                                        <rect
+                                            x={x1 - 54}
+                                            y={y1 - rPx - 24}
+                                            width={108}
+                                            height={19}
+                                            rx={6}
+                                            fill="#020617ee"
+                                            stroke={drawColor}
+                                        />
+                                        <text
+                                            x={x1}
+                                            y={y1 - rPx - 11}
+                                            textAnchor="middle"
+                                            fill={drawColor}
+                                            fontSize="10"
+                                            fontWeight="bold"
+                                            fontFamily="monospace"
+                                        >
+                                            R {rFt}ft (Dia {rFt * 2}ft)
+                                        </text>
+                                    </g>
+                                );
+                            }
+
+                            // 3. Live Freehand Stroke Preview
+                            if (dt.tool === "freehand" && dt.points.length > 1) {
+                                const pts = dt.points
+                                    .map((p) => `${p.xFt * pxPerFoot},${p.yFt * pxPerFoot}`)
+                                    .join(" ");
+                                return (
+                                    <polyline
+                                        points={pts}
+                                        fill="none"
+                                        stroke={drawColor}
+                                        strokeWidth={3.5}
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        opacity={0.85}
+                                        className="pointer-events-none"
+                                    />
+                                );
+                            }
+
+                            // 4. Live Spell AoE Ghost Preview + Affected Token Rings & Ally Friendly-Fire Warning
+                            if (dt.tool === "aoe") {
+                                const preset =
+                                    AOE_PRESETS.find((p) => p.id === selectedAoePresetId) || AOE_PRESETS[0];
+                                const previewAoe = {
+                                    shape: preset.shape,
+                                    originXFt: dt.startXFt,
+                                    originYFt: dt.startYFt,
+                                    targetXFt:
+                                        dt.currentXFt === dt.startXFt && dt.currentYFt === dt.startYFt
+                                            ? dt.startXFt + preset.sizeFt
+                                            : dt.currentXFt,
+                                    targetYFt: dt.currentYFt,
+                                    sizeFt: preset.sizeFt,
+                                    widthFt: preset.widthFt
+                                };
+                                const sPx = preset.sizeFt * pxPerFoot;
+                                const angleRad = Math.atan2(
+                                    (previewAoe.targetYFt - previewAoe.originYFt) * pxPerFoot,
+                                    (previewAoe.targetXFt - previewAoe.originXFt) * pxPerFoot
+                                );
+                                const hitTokens = tokens.filter(
+                                    (t) =>
+                                        t.state !== "dead" &&
+                                        (!t.isHidden || role === "dm") &&
+                                        isTokenInsideAoe(t.xFt, t.yFt, previewAoe)
+                                );
+                                const hitAllies = hitTokens.filter(
+                                    (t) => t.tokenType === "player" || t.tokenType === "companion"
+                                );
+                                const halfAngle = 0.4636;
+                                const cx1 = x1 + sPx * Math.cos(angleRad - halfAngle);
+                                const cy1 = y1 + sPx * Math.sin(angleRad - halfAngle);
+                                const cx2 = x1 + sPx * Math.cos(angleRad + halfAngle);
+                                const cy2 = y1 + sPx * Math.sin(angleRad + halfAngle);
+                                const lx2 = x1 + sPx * Math.cos(angleRad);
+                                const ly2 = y1 + sPx * Math.sin(angleRad);
+
+                                return (
+                                    <g className="pointer-events-none">
+                                        {preset.shape === "sphere" && (
+                                            <circle
+                                                cx={x1}
+                                                cy={y1}
+                                                r={sPx}
+                                                fill={`${preset.color}38`}
+                                                stroke={preset.color}
+                                                strokeWidth={2.5}
+                                                strokeDasharray="6 3"
+                                            />
+                                        )}
+                                        {preset.shape === "cube" && (
+                                            <rect
+                                                x={x1 - sPx / 2}
+                                                y={y1 - sPx / 2}
+                                                width={sPx}
+                                                height={sPx}
+                                                fill={`${preset.color}38`}
+                                                stroke={preset.color}
+                                                strokeWidth={2.5}
+                                                strokeDasharray="6 3"
+                                            />
+                                        )}
+                                        {preset.shape === "cone" && (
+                                            <polygon
+                                                points={`${x1},${y1} ${cx1},${cy1} ${cx2},${cy2}`}
+                                                fill={`${preset.color}40`}
+                                                stroke={preset.color}
+                                                strokeWidth={2.5}
+                                            />
+                                        )}
+                                        {preset.shape === "line" && (
+                                            <line
+                                                x1={x1}
+                                                y1={y1}
+                                                x2={lx2}
+                                                y2={ly2}
+                                                stroke={preset.color}
+                                                strokeWidth={(preset.widthFt || 5) * pxPerFoot}
+                                                strokeOpacity={0.45}
+                                                strokeLinecap="round"
+                                            />
+                                        )}
+
+                                        {/* Highlight every token caught inside the live AoE preview */}
+                                        {hitTokens.map((ht: any) => (
+                                            <circle
+                                                key={`aoe-hit-${ht.id}`}
+                                                cx={ht.xFt * pxPerFoot}
+                                                cy={ht.yFt * pxPerFoot}
+                                                r={Math.max(14, ((ht.sizeFt || 5) * pxPerFoot) / 2 + 5)}
+                                                fill="none"
+                                                stroke={
+                                                    ht.tokenType === "player" || ht.tokenType === "companion"
+                                                        ? "#ef4444"
+                                                        : "#fbbf24"
+                                                }
+                                                strokeWidth={3}
+                                            />
+                                        ))}
+
+                                        <rect
+                                            x={x1 - 90}
+                                            y={y1 - 30}
+                                            width={180}
+                                            height={20}
+                                            rx={6}
+                                            fill="#020617ee"
+                                            stroke={hitAllies.length > 0 ? "#ef4444" : preset.color}
+                                        />
+                                        <text
+                                            x={x1}
+                                            y={y1 - 16}
+                                            textAnchor="middle"
+                                            fill={hitAllies.length > 0 ? "#fca5a5" : "#fef08a"}
+                                            fontSize="10"
+                                            fontWeight="bold"
+                                        >
+                                            {hitAllies.length > 0
+                                                ? `⚠️ Hits ${hitAllies.length} Ally! (${hitTokens.length} total)`
+                                                : `${preset.label} • ${hitTokens.length} target${hitTokens.length === 1 ? "" : "s"}`}
+                                        </text>
+                                    </g>
+                                );
+                            }
+
+                            // 5. Wall, Door & Ruler Preview
                             const dist = calculateTacticalDistanceFt(
-                                activeDragTool.startXFt,
-                                activeDragTool.startYFt,
-                                activeDragTool.currentXFt,
-                                activeDragTool.currentYFt,
+                                dt.startXFt,
+                                dt.startYFt,
+                                dt.currentXFt,
+                                dt.currentYFt,
                                 diagonalRule,
                                 shapes
                             );
+                            const strokeCol =
+                                dt.tool === "door"
+                                    ? "#f59e0b"
+                                    : dt.tool === "wall"
+                                    ? drawColor
+                                    : "#38bdf8";
                             return (
                                 <g className="pointer-events-none">
                                     <line
@@ -2361,29 +3837,32 @@ export function BattleMapCanvas({
                                         y1={y1}
                                         x2={x2}
                                         y2={y2}
-                                        stroke="#38bdf8"
-                                        strokeWidth={3}
-                                        strokeDasharray="5 3"
+                                        stroke={strokeCol}
+                                        strokeWidth={dt.tool === "door" ? 6 : dt.tool === "wall" ? 5 : 3}
+                                        strokeDasharray={dt.tool === "ruler" ? "5 3" : undefined}
+                                        strokeLinecap="round"
                                     />
                                     <rect
-                                        x={(x1 + x2) / 2 - 48}
+                                        x={(x1 + x2) / 2 - 54}
                                         y={(y1 + y2) / 2 - 22}
-                                        width={96}
+                                        width={108}
                                         height={18}
                                         rx={5}
                                         fill="#020617ee"
-                                        stroke="#38bdf8"
+                                        stroke={strokeCol}
                                     />
                                     <text
                                         x={(x1 + x2) / 2}
                                         y={(y1 + y2) / 2 - 10}
                                         textAnchor="middle"
-                                        fill="#38bdf8"
+                                        fill={strokeCol}
                                         fontSize="11"
                                         fontWeight="bold"
                                         fontFamily="monospace"
                                     >
-                                        {dist.baseFt} ft.
+                                        {dt.tool === "ruler" && dist.terrainPenaltyFt > 0
+                                            ? `${dist.totalFt}ft (2×Diff)`
+                                            : `${dist.baseFt} ft.`}
                                     </text>
                                 </g>
                             );
@@ -2428,7 +3907,7 @@ export function BattleMapCanvas({
                         size="sm"
                         variant="ghost"
                         className="h-7 w-7 p-0 text-slate-300 hover:text-white"
-                        onClick={() => setPxPerFoot((z) => Math.max(2, Math.round((z - 1) * 10) / 10))}
+                        onClick={() => zoomAtViewportCenter(1 / 1.25)}
                         title="Zoom Out (Larger Battlefield View)"
                     >
                         <ZoomOut className="w-3.5 h-3.5" />
@@ -2440,7 +3919,7 @@ export function BattleMapCanvas({
                         size="sm"
                         variant="ghost"
                         className="h-7 w-7 p-0 text-slate-300 hover:text-white"
-                        onClick={() => setPxPerFoot((z) => Math.min(16, Math.round((z + 1) * 10) / 10))}
+                        onClick={() => zoomAtViewportCenter(1.25)}
                         title="Zoom In (Close-Up Tactical View)"
                     >
                         <ZoomIn className="w-3.5 h-3.5" />

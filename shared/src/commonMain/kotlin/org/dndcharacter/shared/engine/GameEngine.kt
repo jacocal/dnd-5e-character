@@ -1268,6 +1268,7 @@ object GameEngine {
             spellGrantSlots = spellGrantSlots,
             modSources = modSources,
             conditionContext = conditionContext,
+            catalog = catalog,
             masteredWeaponIds = masteredWeaponIdSet,
             activeChosenFeatureIds = activeChosenFeatureIds
         )
@@ -1503,8 +1504,17 @@ object GameEngine {
                 }
 
                 // Collect dynamic damage resistances/immunities/vulnerabilities from explicit character fields & trait/feat/item modifiers
-                val hasExplicitImmunity = char.immunities.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
-                val hasExplicitResistance = char.resistances.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
+                val activeEquippedGear = preSheet.inventoryItems.filter {
+                    it.equipped && (!it.item.requiresAttunement || it.isAttuned)
+                }
+                val itemImmunitySource = activeEquippedGear.firstOrNull { inv ->
+                    inv.item.mechanics?.immunities?.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) } == true
+                }
+                val itemResistanceSource = activeEquippedGear.firstOrNull { inv ->
+                    inv.item.mechanics?.resistances?.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) } == true
+                }
+                val hasExplicitImmunity = itemImmunitySource != null || char.immunities.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
+                val hasExplicitResistance = itemResistanceSource != null || char.resistances.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
                 val hasExplicitVulnerability = char.vulnerabilities.any { it.equals(dmgType, ignoreCase = true) }
                 val traitResMatch = (char.traits ?: emptyArray()).any { tr ->
                     (tr.modifiers ?: catalog.traits.find { it.id == tr.id }?.modifiers ?: emptyArray()).any { m ->
@@ -1514,6 +1524,7 @@ object GameEngine {
                 }
 
                 val resistReason = when {
+                    itemImmunitySource != null -> "Item Immunity (${itemImmunitySource.item.name})"
                     hasExplicitImmunity -> "Damage Immunity"
                     isPetrified -> "Petrified (Resistance to All Damage)"
                     isRaging && isPhysicalDmg -> "Rage Resistance"
@@ -1521,6 +1532,7 @@ object GameEngine {
                     isAasimar && (dmgType == "necrotic" || dmgType == "radiant") -> "Celestial Resistance (${dmgType.replaceFirstChar { it.uppercase() }})"
                     tieflingElement != null && dmgType == tieflingElement -> "Fiendish Legacy (${tieflingElement.replaceFirstChar { it.uppercase() }} Resistance)"
                     dragonbornElement != null && dmgType == dragonbornElement -> "Draconic Resistance (${dragonbornElement.replaceFirstChar { it.uppercase() }})"
+                    itemResistanceSource != null -> "Item Resistance (${itemResistanceSource.item.name})"
                     hasExplicitResistance || traitResMatch -> "Damage Resistance (${dmgType.replaceFirstChar { it.uppercase() }})"
                     else -> null
                 }
@@ -1730,15 +1742,24 @@ object GameEngine {
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filter {
                     it.getExpiration() != ExpirationTrigger.SHORT_REST
                 }.toTypedArray()
+                val rechargedInv = (char.inventory ?: emptyArray()).map { inv ->
+                    val rItem = inv.item ?: catalog.items.find { it.id == inv.itemId }
+                    val maxU = rItem?.usesMax
+                    val rule = rItem?.mechanics?.rechargeRule?.lowercase()
+                    if (maxU != null && maxU > 0 && rule == "short_rest") {
+                        inv.copy(currentUses = maxU)
+                    } else inv
+                }.toTypedArray()
                 char = char.copy(
                     usedPactSlots = 0,
                     resources = newResources,
-                    activeModifiers = remainingActive
+                    activeModifiers = remainingActive,
+                    inventory = rechargedInv
                 )
                 logEvent(
                     "rest",
                     "Completed Short Rest (2024 Rules)",
-                    "Recovered Pact Magic slots, Short Rest resources, and +1 use of Rage / Second Wind / Wild Shape / Channel Divinity / Psionic Dice."
+                    "Recovered Pact Magic slots, Short Rest resources & charged gear, and +1 use of Rage / Second Wind / Wild Shape / Channel Divinity / Psionic Dice."
                 )
             }
 
@@ -1748,6 +1769,24 @@ object GameEngine {
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filter {
                     val exp = it.getExpiration()
                     exp != ExpirationTrigger.LONG_REST && exp != ExpirationTrigger.SHORT_REST
+                }.toTypedArray()
+                val rechargedInv = (char.inventory ?: emptyArray()).map { inv ->
+                    val rItem = inv.item ?: catalog.items.find { it.id == inv.itemId }
+                    val maxU = rItem?.usesMax
+                    val rule = rItem?.mechanics?.rechargeRule?.lowercase()
+                    if (maxU != null && maxU > 0 && (rule == "dawn" || rule == "long_rest" || rule == "short_rest")) {
+                        val rechargeExpr = rItem.mechanics?.rechargeDice?.trim()?.lowercase()
+                        val nextUses = if (rechargeExpr.isNullOrBlank() || rechargeExpr == "all") {
+                            maxU
+                        } else {
+                            val rOut = RollResolver.executeRoll(
+                                preSheet,
+                                RollRequest(rollType = "custom_dice", targetId = rechargeExpr, diceMode = "SIMULATED")
+                            )
+                            ((inv.currentUses ?: 0) + max(1, rOut.totalDamage)).coerceAtMost(maxU)
+                        }
+                        inv.copy(currentUses = nextUses)
+                    } else inv
                 }.toTypedArray()
                 val newExh = (char.exhaustion - 1).coerceAtLeast(0)
                 // 2024 Human "Resourceful" Trait: Automatically gain Heroic Inspiration when finishing a Long Rest!
@@ -1766,12 +1805,13 @@ object GameEngine {
                     usedSpellSlots = SpellSlotMap(emptyMap()),
                     usedPactSlots = 0,
                     resources = newResources,
-                    activeModifiers = remainingActive
+                    activeModifiers = remainingActive,
+                    inventory = rechargedInv
                 )
                 logEvent(
                     "rest",
                     "Completed Long Rest (2024 Rules)",
-                    "Restored full HP (${char.hpMax}), all ${char.hitDiceMax} Hit Dice, Spell Slots, and Class Resources${if (isHumanResourceful) " • Human Resourceful: Gained Heroic Inspiration!" else ""}."
+                    "Restored full HP (${char.hpMax}), all ${char.hitDiceMax} Hit Dice, Spell Slots, Charged Gear & Class Resources${if (isHumanResourceful) " • Human Resourceful: Gained Heroic Inspiration!" else ""}."
                 )
             }
 
@@ -2202,9 +2242,11 @@ object GameEngine {
                 val itemId = command.targetId ?: return EngineResult(char, preSheet)
                 val qty = (command.amount ?: command.intValue ?: 1).coerceAtLeast(1)
                 val ruleItem = catalog.items.find { it.id == itemId }
+                val explicitIdentified = command.boolValue
+                val resolvedIdentified = explicitIdentified ?: !(ruleItem?.isMagical ?: false)
                 val current = (char.inventory?.toList() ?: emptyList()).toMutableList()
-                val existingIdx = current.indexOfFirst { it.itemId == itemId && !it.equipped }
-                if (existingIdx >= 0 && ruleItem?.isMagical != true) {
+                val existingIdx = current.indexOfFirst { it.itemId == itemId && !it.equipped && it.isIdentified == resolvedIdentified }
+                if (existingIdx >= 0 && ruleItem?.isMagical != true && (ruleItem?.usesMax == null || ruleItem.usesMax <= 0)) {
                     val ex = current[existingIdx]
                     current[existingIdx] = ex.copy(quantity = ex.quantity + qty)
                 } else {
@@ -2216,8 +2258,9 @@ object GameEngine {
                             itemId = itemId,
                             quantity = qty,
                             equipped = false,
-                            isIdentified = !(ruleItem?.isMagical ?: false),
+                            isIdentified = resolvedIdentified,
                             isAttuned = false,
+                            currentUses = ruleItem?.uses ?: ruleItem?.usesMax,
                             item = ruleItem,
                             itemName = ruleItem?.name ?: itemId,
                             itemCategory = ruleItem?.category ?: "misc"
@@ -2225,7 +2268,8 @@ object GameEngine {
                     )
                 }
                 char = char.copy(inventory = current.toTypedArray())
-                logEvent("resource", "Added Item: ${ruleItem?.name ?: itemId} x$qty", "")
+                val displayName = if (!resolvedIdentified && ruleItem?.isMagical == true) "${ruleItem.name} (Unidentified)" else (ruleItem?.trueName ?: ruleItem?.name ?: itemId)
+                logEvent("resource", "Added Item: $displayName x$qty", "")
             }
 
             "REMOVE_ITEM" -> {
@@ -2591,57 +2635,178 @@ object GameEngine {
                 if (idx >= 0) {
                     val entry = currentInv[idx]
                     val ruleItem = entry.item ?: catalog.items.find { it.id == entry.itemId }
-                    val itemName = ruleItem?.name ?: entry.itemName ?: entry.itemId
-                    val idLower = entry.itemId.lowercase()
-                    val nameLower = itemName.lowercase()
-                    val descLower = (ruleItem?.description ?: "").lowercase()
+                    val itemName = if (!entry.isIdentified && ruleItem?.isMagical == true) {
+                        ruleItem.name
+                    } else {
+                        ruleItem?.trueName ?: ruleItem?.name ?: entry.itemName ?: entry.itemId
+                    }
+                    val maxCharges = ruleItem?.usesMax
+                    val isChargedGear = maxCharges != null && maxCharges > 0
+                    val currentCharges = entry.currentUses ?: ruleItem?.uses ?: maxCharges ?: 0
 
-                    // Detect Healing Potion formula (5e 2024: Healing 2d4+2, Greater 4d4+4, Superior 8d4+8, Supreme 10d4+20)
-                    val healFormula: Pair<String, Int>? = when {
-                        idLower.contains("supreme") || nameLower.contains("supreme") -> "10d4" to 20
-                        idLower.contains("superior") || nameLower.contains("superior") -> "8d4" to 8
-                        idLower.contains("greater") || nameLower.contains("greater") -> "4d4" to 4
-                        idLower.contains("healing") || nameLower.contains("healing") || descLower.contains("regain") || descLower.contains("restore") -> {
-                            val m = Regex("""(\d+d\d+)\s*(?:\+\s*(\d+))?""").find(descLower)
-                            if (m != null) {
-                                m.groupValues[1] to (m.groupValues.getOrNull(2)?.toIntOrNull() ?: 0)
-                            } else "2d4" to 2
+                    if (isChargedGear && currentCharges <= 0) {
+                        logEvent("resource", "$itemName has 0 charges left", "Rest or wait until recharge to restore charges.")
+                        return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                    }
+
+                    val structuredEffects = ruleItem?.mechanics?.onUseEffects ?: emptyArray()
+                    val summaryParts = mutableListOf<String>()
+
+                    if (structuredEffects.isNotEmpty()) {
+                        structuredEffects.forEach { eff ->
+                            when (eff.kind.lowercase()) {
+                                "heal" -> {
+                                    val expr = eff.dice?.takeIf { it.isNotBlank() }
+                                    val healed = if (expr != null) {
+                                        val out = RollResolver.executeRoll(
+                                            preSheet,
+                                            RollRequest(rollType = "custom_dice", targetId = expr, diceMode = "SIMULATED")
+                                        )
+                                        rollOutcome = out.copy(title = "Used $itemName", totalHealing = max(1, out.totalDamage + (eff.flatAmount ?: 0)))
+                                        max(1, out.totalDamage + (eff.flatAmount ?: 0))
+                                    } else {
+                                        max(1, eff.flatAmount ?: 5)
+                                    }
+                                    val wasZero = char.hpCurrent == 0
+                                    val newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
+                                    char = char.copy(
+                                        hpCurrent = newHp,
+                                        deathSaveSuccess = if (wasZero && newHp > 0) 0 else char.deathSaveSuccess,
+                                        deathSaveFailure = if (wasZero && newHp > 0) 0 else char.deathSaveFailure
+                                    )
+                                    summaryParts.add("Restored +$healed HP ($newHp/${char.hpMax})")
+                                }
+                                "temp_hp" -> {
+                                    val expr = eff.dice?.takeIf { it.isNotBlank() }
+                                    val granted = if (expr != null) {
+                                        val out = RollResolver.executeRoll(
+                                            preSheet,
+                                            RollRequest(rollType = "custom_dice", targetId = expr, diceMode = "SIMULATED")
+                                        )
+                                        rollOutcome = out.copy(title = "Used $itemName")
+                                        max(1, out.totalDamage + (eff.flatAmount ?: 0))
+                                    } else {
+                                        max(1, eff.flatAmount ?: 5)
+                                    }
+                                    val nextTemp = max(char.tempHp, granted)
+                                    char = char.copy(tempHp = nextTemp)
+                                    summaryParts.add("Gained $granted Temp HP (now $nextTemp)")
+                                }
+                                "apply_modifier" -> {
+                                    val mod = eff.modifier
+                                    if (mod != null) {
+                                        val exp = eff.duration ?: mod.duration ?: "short_rest"
+                                        val nextActive = (char.activeModifiers?.toList() ?: emptyList()) + ActiveModifier(
+                                            sourceId = "item-${ruleItem?.id ?: entry.itemId}",
+                                            sourceName = itemName,
+                                            modifier = mod,
+                                            expiresOn = exp
+                                        )
+                                        char = char.copy(activeModifiers = nextActive.toTypedArray())
+                                        summaryParts.add(eff.summary ?: "Active buff: ${mod.type} ${mod.target} ${mod.value ?: mod.valueString ?: ""}")
+                                    }
+                                }
+                                "remove_condition" -> {
+                                    val condName = eff.conditionName?.trim()
+                                    if (!condName.isNullOrBlank()) {
+                                        val nextConds = (char.conditions ?: emptyArray()).filterNot {
+                                            it.conditionId.equals(condName, ignoreCase = true) ||
+                                                it.conditionName?.equals(condName, ignoreCase = true) == true
+                                        }.toTypedArray()
+                                        char = char.copy(conditions = nextConds)
+                                        summaryParts.add("Cleared $condName")
+                                    }
+                                }
+                                "damage_action" -> {
+                                    val expr = eff.dice?.takeIf { it.isNotBlank() } ?: "1d6"
+                                    val out = RollResolver.executeRoll(
+                                        preSheet,
+                                        RollRequest(rollType = "custom_dice", targetId = expr, diceMode = "SIMULATED")
+                                    )
+                                    val dmg = max(1, out.totalDamage + (eff.flatAmount ?: 0))
+                                    val saveNote = if (!eff.saveAbility.isNullOrBlank() && eff.saveDc != null) {
+                                        " (${eff.saveAbility} DC ${eff.saveDc})"
+                                    } else ""
+                                    rollOutcome = out.copy(
+                                        title = "Activated $itemName",
+                                        totalDamage = dmg,
+                                        summary = "$itemName dealt $dmg ${eff.damageType ?: "damage"}$saveNote (${out.detailedFormula})"
+                                    )
+                                    summaryParts.add("$dmg ${eff.damageType ?: "damage"}$saveNote")
+                                }
+                                else -> {
+                                    summaryParts.add(eff.summary ?: ruleItem?.description ?: "Activated")
+                                }
+                            }
                         }
-                        else -> null
-                    }
+                        logEvent("resource", "Activated $itemName", summaryParts.joinToString(" • "))
+                    } else {
+                        val idLower = entry.itemId.lowercase()
+                        val nameLower = itemName.lowercase()
+                        val descLower = (ruleItem?.description ?: "").lowercase()
 
-                    if (healFormula != null) {
-                        val (diceStr, flat) = healFormula
-                        val outcome = RollResolver.executeRoll(
-                            preSheet,
-                            RollRequest(
-                                rollType = "custom_dice",
-                                targetId = if (flat > 0) "$diceStr+$flat" else diceStr,
-                                diceMode = "SIMULATED"
+                        // Detect Healing Potion formula (5e 2024: Healing 2d4+2, Greater 4d4+4, Superior 8d4+8, Supreme 10d4+20)
+                        val healFormula: Pair<String, Int>? = when {
+                            idLower.contains("supreme") || nameLower.contains("supreme") -> "10d4" to 20
+                            idLower.contains("superior") || nameLower.contains("superior") -> "8d4" to 8
+                            idLower.contains("greater") || nameLower.contains("greater") -> "4d4" to 4
+                            idLower.contains("healing") || nameLower.contains("healing") || descLower.contains("regain") || descLower.contains("restore") -> {
+                                val m = Regex("""(\d+d\d+)\s*(?:\+\s*(\d+))?""").find(descLower)
+                                if (m != null) {
+                                    m.groupValues[1] to (m.groupValues.getOrNull(2)?.toIntOrNull() ?: 0)
+                                } else "2d4" to 2
+                            }
+                            else -> null
+                        }
+
+                        if (healFormula != null) {
+                            val (diceStr, flat) = healFormula
+                            val outcome = RollResolver.executeRoll(
+                                preSheet,
+                                RollRequest(
+                                    rollType = "custom_dice",
+                                    targetId = if (flat > 0) "$diceStr+$flat" else diceStr,
+                                    diceMode = "SIMULATED"
+                                )
                             )
-                        )
-                        val healed = max(1, outcome.totalDamage)
-                        val wasZero = char.hpCurrent == 0
-                        val newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
-                        char = char.copy(
-                            hpCurrent = newHp,
-                            deathSaveSuccess = if (wasZero && newHp > 0) 0 else char.deathSaveSuccess,
-                            deathSaveFailure = if (wasZero && newHp > 0) 0 else char.deathSaveFailure
-                        )
-                        rollOutcome = outcome.copy(
-                            title = "Used $itemName",
-                            totalHealing = healed,
-                            summary = "Used $itemName → Restored +$healed HP (${outcome.detailedFormula}) • HP: $newHp/${char.hpMax}"
-                        )
-                        logEvent("heal", "Used $itemName (+$healed HP)", "Rolled ${outcome.detailedFormula} • HP restored to $newHp/${char.hpMax}")
-                    } else {
-                        logEvent("resource", "Used Consumable: $itemName", ruleItem?.description ?: "")
+                            val healed = max(1, outcome.totalDamage)
+                            val wasZero = char.hpCurrent == 0
+                            val newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
+                            char = char.copy(
+                                hpCurrent = newHp,
+                                deathSaveSuccess = if (wasZero && newHp > 0) 0 else char.deathSaveSuccess,
+                                deathSaveFailure = if (wasZero && newHp > 0) 0 else char.deathSaveFailure
+                            )
+                            rollOutcome = outcome.copy(
+                                title = "Used $itemName",
+                                totalHealing = healed,
+                                summary = "Used $itemName → Restored +$healed HP (${outcome.detailedFormula}) • HP: $newHp/${char.hpMax}"
+                            )
+                            logEvent("heal", "Used $itemName (+$healed HP)", "Rolled ${outcome.detailedFormula} • HP restored to $newHp/${char.hpMax}")
+                        } else {
+                            logEvent("resource", "Used $itemName", ruleItem?.trueEffect ?: ruleItem?.description ?: "")
+                        }
                     }
 
-                    if (entry.quantity > 1) {
-                        currentInv[idx] = entry.copy(quantity = entry.quantity - 1)
+                    // Charged items decrement charges (staying in inventory if rechargeable!); single-use consumables decrement quantity
+                    val rechargeRule = ruleItem?.mechanics?.rechargeRule?.lowercase()
+                    if (isChargedGear) {
+                        val remaining = (currentCharges - 1).coerceAtLeast(0)
+                        if (remaining == 0 && rechargeRule == "none") {
+                            if (entry.quantity > 1) {
+                                currentInv[idx] = entry.copy(quantity = entry.quantity - 1, currentUses = maxCharges)
+                            } else {
+                                currentInv.removeAt(idx)
+                            }
+                        } else {
+                            currentInv[idx] = entry.copy(currentUses = remaining)
+                        }
                     } else {
-                        currentInv.removeAt(idx)
+                        if (entry.quantity > 1) {
+                            currentInv[idx] = entry.copy(quantity = entry.quantity - 1)
+                        } else {
+                            currentInv.removeAt(idx)
+                        }
                     }
                     char = char.copy(inventory = currentInv.toTypedArray())
                 }
@@ -3104,6 +3269,45 @@ object GameEngine {
             )
         }
 
+        // 1b. Equipped & Attuned Magic Item Mechanics (Resistances, Immunities, Advantage, Extra Damage, Granted Spells)
+        inventory.filter { it.equipped && (!it.item.requiresAttunement || it.isAttuned) && it.item.mechanics != null }.forEach { inv ->
+            val mech = inv.item.mechanics!!
+            val itemName = if (!inv.isIdentified && inv.item.isMagical) inv.item.name else (inv.item.trueName ?: inv.item.name)
+            mech.advantageOn.forEach { adv ->
+                triggers.add(
+                    CausalTriggerInfo(
+                        id = "item-adv-${inv.item.id}-${adv.lowercase()}",
+                        sourceType = "Magic Item",
+                        sourceName = itemName,
+                        triggerCondition = "On $adv",
+                        effectSummary = "Grants Advantage on $adv while equipped."
+                    )
+                )
+            }
+            if (mech.resistances.isNotEmpty()) {
+                triggers.add(
+                    CausalTriggerInfo(
+                        id = "item-res-${inv.item.id}",
+                        sourceType = "Magic Item",
+                        sourceName = itemName,
+                        triggerCondition = "When Taking Damage",
+                        effectSummary = "Damage Resistance: ${mech.resistances.joinToString(", ")}"
+                    )
+                )
+            }
+            if (mech.immunities.isNotEmpty()) {
+                triggers.add(
+                    CausalTriggerInfo(
+                        id = "item-imm-${inv.item.id}",
+                        sourceType = "Magic Item",
+                        sourceName = itemName,
+                        triggerCondition = "When Taking Damage",
+                        effectSummary = "Damage Immunity: ${mech.immunities.joinToString(", ")}"
+                    )
+                )
+            }
+        }
+
         // 2. Feat Triggers
         char.feats?.forEach { cf ->
             when (cf.id) {
@@ -3360,6 +3564,7 @@ object GameEngine {
         spellGrantSlots: Array<SpellGrantSlot>,
         modSources: Array<ModifierSource>,
         conditionContext: ConditionEvaluator.ConditionContext,
+        catalog: RulesCatalog,
         masteredWeaponIds: Set<String> = emptySet(),
         activeChosenFeatureIds: Set<String> = emptySet()
     ): Array<ResolvedAttackAction> {
@@ -3483,8 +3688,24 @@ object GameEngine {
                 rawWeaponDice
             }
 
+            // Attach any structured extraDamage from item.mechanics (e.g. Flame Tongue +2d6 fire) as weapon riders!
+            val itemExtraRiders = if (!inv.item.requiresAttunement || inv.isAttuned) {
+                (item.mechanics?.extraDamage ?: emptyArray()).mapIndexed { edIdx, ed ->
+                    CombatRider(
+                        id = "item-extra-${item.id}-$edIdx",
+                        name = "${item.trueName ?: item.name}: +${ed.dice} ${ed.damageType}" +
+                            (ed.condition?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""),
+                        source = item.trueName ?: item.name,
+                        dice = ed.dice,
+                        damageType = ed.damageType,
+                        appliesTo = "weapon_damage",
+                        description = "Magic weapon bonus damage (+${ed.dice} ${ed.damageType}${ed.condition?.let { ", $it" } ?: ""})"
+                    )
+                }
+            } else emptyList()
+
             // Exclude rider-rage from eligibleRiders when Rage is already active in base damageBonus to prevent double-counting
-            val eligibleRiders = availableRiders.filter { r ->
+            val eligibleRiders = (itemExtraRiders + availableRiders.filter { r ->
                 if (r.id == "rider-rage" && rageApplied) return@filter false
                 when (r.appliesTo) {
                     "damage", "weapon_damage", "attack_roll", "attack_and_save", "d20_test" -> true
@@ -3493,10 +3714,11 @@ object GameEngine {
                     "heavy_weapon_damage" -> isHeavy
                     else -> false
                 }
-            }.toTypedArray()
+            }).toTypedArray()
 
             val weaponTriggers = buildList {
                 activeMastery?.let { add("Mastery: $it") }
+                itemExtraRiders.forEach { r -> add("Item Bonus: ${r.dice} ${r.damageType}") }
                 if (useCha) add("Pact of the Blade (Using CHA)")
                 if (hasGwfStyle && (isTwoHanded || !item.versatileDice.isNullOrBlank())) add("Style: Great Weapon Fighting (Min 3 on Dice)")
                 if (rageApplied) add("Rage Active (+$rageBonusValue STR Melee Dmg)")
@@ -3764,6 +3986,52 @@ object GameEngine {
                         freeCastAvailable = freeCastAvail,
                         grantSlotId = grantSlot?.slotId,
                         breakdown = breakdownStr
+                    )
+                )
+            }
+        }
+
+        // 4. Item-Granted Spells (Wands, Staves, Rings, Boots with mechanics.grantedSpells)
+        val spellById = catalog.spells.associateBy { it.id }
+        inventory.filter {
+            it.equipped && (!it.item.requiresAttunement || it.isAttuned) &&
+                it.isIdentified && !(it.item.mechanics?.grantedSpells.isNullOrEmpty())
+        }.forEach { inv ->
+            val itemName = inv.item.trueName ?: inv.item.name
+            val currCharges = inv.currentUses ?: inv.item.uses ?: inv.item.usesMax ?: 0
+            val maxCharges = inv.item.usesMax
+            inv.item.mechanics?.grantedSpells?.forEach { gs ->
+                val sp = spellById[gs.spellId]
+                val spellName = gs.spellName ?: sp?.name ?: gs.spellId
+                val mech = sp?.mechanics
+                val firstDmg = mech?.damage?.firstOrNull()
+                val spellDc = primarySpellStat?.saveDC ?: (8 + pb + 3)
+                val spellToHit = primarySpellStat?.attackBonus ?: (pb + 3)
+                val chargeTag = if (maxCharges != null && maxCharges > 0) " [$currCharges/$maxCharges chg]" else ""
+                actions.add(
+                    ResolvedAttackAction(
+                        id = "item-spell-${inv.item.id}-${gs.spellId}",
+                        name = "$spellName ($itemName)$chargeTag",
+                        actionCategory = "spell",
+                        castingTime = sp?.castingTime ?: "1 Action",
+                        range = sp?.range ?: "60 ft.",
+                        isProficient = true,
+                        attackAbility = primarySpellStat?.ability ?: "INT",
+                        toHitBonus = if (mech?.actionType == "attack") spellToHit else null,
+                        saveAbility = mech?.saveAbility,
+                        saveDC = if (mech?.saveAbility != null) spellDc else null,
+                        saveHalfDamage = mech?.saveHalfDamage ?: false,
+                        baseDamageDice = firstDmg?.dice,
+                        damageBonus = firstDmg?.flatBonus ?: 0,
+                        damageType = firstDmg?.type,
+                        healingDice = mech?.healing?.dice,
+                        healingBonus = mech?.healing?.flatBonus ?: 0,
+                        spellLevel = gs.castAtLevel ?: sp?.level ?: 1,
+                        isConcentration = sp?.isConcentration ?: false,
+                        isRitual = false,
+                        activeTriggers = arrayOf("Magic Item: $itemName (Cost: ${gs.chargeCost} charge${if (gs.chargeCost == 1) "" else "s"})"),
+                        freeCastAvailable = true,
+                        breakdown = "Cast via $itemName • Cost: ${gs.chargeCost} charge${if (gs.chargeCost == 1) "" else "s"}$chargeTag"
                     )
                 )
             }
