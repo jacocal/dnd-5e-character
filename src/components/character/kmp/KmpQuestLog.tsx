@@ -47,8 +47,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useKmpCharacter } from "./KmpCharacterProvider";
-import { A2UiRenderer, A2UiSurfacePayload } from "@/components/a2ui/A2UiRenderer";
-import { loadSavedLlmConfig } from "@/components/copilot/LlmSettingsModal";
+import { useAgUiChat } from "@/components/copilot/useAgUiChat";
+import { AgUiTurnList } from "@/components/copilot/AgUiTurnList";
 
 export const QUEST_CATEGORIES: Record<string, { label: string; badgeClass: string }> = {
     main: {
@@ -793,6 +793,7 @@ export function KmpQuestLog({
 
 /**
  * Embedded AG-UI Streaming Co-Pilot Panel for Quest Strategy & Session Note Objective Extraction.
+ * Powered by centralized useAgUiChat + AgUiTurnList (shared with Player & DM Co-Pilot sidebars).
  */
 function EmbeddedQuestAgUiPanel({
     characterId,
@@ -813,98 +814,82 @@ function EmbeddedQuestAgUiPanel({
     onAddQuestLog?: (questId: number, content: string) => void;
     onCreateExtractedQuest?: (questData: any) => void;
 }) {
+    const { state } = useKmpCharacter();
     const [rawNotes, setRawNotes] = useState("");
     const [customPrompt, setCustomPrompt] = useState("");
-    const [isStreaming, setIsStreaming] = useState(false);
-    const [toolCalls, setToolCalls] = useState<string[]>([]);
-    const [assistantText, setAssistantText] = useState("");
-    const [surfaces, setSurfaces] = useState<A2UiSurfacePayload[]>([]);
 
-    const runQuestAgUi = async (mode: "quest_advisor" | "quest_extractor", promptOverride?: string) => {
+    const {
+        turns,
+        isStreaming,
+        sendMessage,
+        clearTurns,
+        markSurfaceUsed,
+        dismissSurface
+    } = useAgUiChat({
+        endpoint: "/api/ag-ui/chat",
+        idPrefix: "quest",
+        errorLabel: "AG-UI Quest Co-Pilot error",
+        resetKey: quest?.id ?? "all"
+    });
+
+    const knownEntities = useMemo(
+        () => ({
+            spells: (state?.resolvedSpells || []).map((s: any) => s.spell?.name || s.name).filter(Boolean),
+            items: (state?.resolvedItems || []).map((inv: any) => inv.item?.trueName || inv.item?.name).filter(Boolean)
+        }),
+        [state?.resolvedSpells, state?.resolvedItems]
+    );
+
+    useEffect(() => {
+        setRawNotes("");
+        setCustomPrompt("");
+    }, [quest?.id]);
+
+    const runQuestAgUi = (
+        mode?: "quest_advisor" | "quest_extractor",
+        promptOverride?: string
+    ) => {
         if (isStreaming) return;
-        const llmConfig = loadSavedLlmConfig();
         const promptText =
-            promptOverride ||
+            promptOverride?.trim() ||
             (mode === "quest_extractor"
-                ? `Extract a structured D&D 5e quest with objectives and skill checks from these session notes:\n${rawNotes}`
+                ? `Extract a structured D&D 5e quest with objectives and skill checks from these session notes:\n${rawNotes.trim()}`
                 : quest
                 ? `Analyze my quest '${quest.title}' and recommend the best skill checks, utility spells, and tactical sub-objectives.`
                 : "Analyze my active quests and recommend the best skill checks, spells, and next objectives.");
-
-        setIsStreaming(true);
-        setToolCalls([]);
-        setAssistantText("");
-        setSurfaces([]);
-
-        try {
-            const response = await fetch("/api/ag-ui/chat", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    ...(llmConfig.apiKey ? { "X-LLM-Api-Key": llmConfig.apiKey } : {})
-                },
-                body: JSON.stringify({
-                    characterId,
-                    questId: quest?.id ?? null,
-                    rawQuestNotes: rawNotes.trim() || null,
-                    requestedHelper: mode,
-                    llmConfig,
-                    messages: [{ role: "user", content: promptText }]
-                })
-            });
-
-            if (!response.ok || !response.body) {
-                throw new Error(`HTTP ${response.status}`);
-            }
-
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = "";
-
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-
-                const blocks = buffer.split("\n\n");
-                buffer = blocks.pop() || "";
-
-                for (const block of blocks) {
-                    const dataLine = block.split("\n").find((l) => l.startsWith("data: "));
-                    if (!dataLine) continue;
-                    try {
-                        const evt = JSON.parse(dataLine.slice(6));
-                        if (evt.type === "TOOL_CALL_START" && evt.toolCallName) {
-                            setToolCalls((prev) => [...prev, evt.toolCallName]);
-                        } else if (evt.type === "CUSTOM" && evt.name === "a2ui_surface" && evt.value) {
-                            setSurfaces((prev) => [...prev, evt.value as A2UiSurfacePayload]);
-                        } else if (evt.type === "TEXT_MESSAGE_CONTENT" && evt.delta) {
-                            setAssistantText((prev) => prev + evt.delta);
-                        } else if (evt.type === "RUN_ERROR") {
-                            setAssistantText(`Error: ${evt.message}`);
-                        }
-                    } catch {
-                        // ignore partial chunk
-                    }
-                }
-            }
-        } catch (e: any) {
-            setAssistantText(`AG-UI Quest Co-Pilot error: ${e.message}`);
-        } finally {
-            setIsStreaming(false);
-        }
+        if (!promptText) return;
+        if (promptOverride) setCustomPrompt("");
+        void sendMessage(promptText, {
+            characterId,
+            questId: quest?.id ?? null,
+            rawQuestNotes: mode === "quest_extractor" ? rawNotes.trim() || null : null,
+            requestedHelper: mode ?? null
+        });
     };
 
     return (
         <div className="p-3.5 rounded-xl bg-slate-950 border border-indigo-500/40 text-slate-100 space-y-3 shadow-md">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2">
-                    <Bot className="w-4 h-4 text-amber-400" />
-                    <span className="text-xs font-bold uppercase tracking-wider text-amber-200">
-                        {quest ? `AG-UI Quest Strategy: ${quest.title}` : "AG-UI Note-to-Quest Extractor & Strategy Co-Pilot"}
+                <div className="flex items-center gap-2 min-w-0">
+                    <Bot className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-amber-200 truncate">
+                        {quest ? `Quest Strategy: ${quest.title}` : "Note-to-Quest Extractor & Strategy Co-Pilot"}
                     </span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
+                    {turns.length > 0 && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={isStreaming}
+                            className="h-7 px-2 text-[11px] text-slate-400 hover:text-white"
+                            onClick={clearTurns}
+                            title="Clear quest chat"
+                        >
+                            <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                    )}
                     <Button
                         size="sm"
                         disabled={isStreaming}
@@ -912,7 +897,7 @@ function EmbeddedQuestAgUiPanel({
                         onClick={() => runQuestAgUi("quest_advisor")}
                     >
                         <Sparkles className="w-3 h-3" />
-                        {quest ? "Analyze Quest Strategy" : "Analyze Active Quests"}
+                        {quest ? "Analyze Quest" : "Analyze Active Quests"}
                     </Button>
                 </div>
             </div>
@@ -927,18 +912,18 @@ function EmbeddedQuestAgUiPanel({
                             ? "Optional: Paste new DM session notes, clues, or rumors here to extract sub-objectives and skill checks for this quest..."
                             : "Paste DM briefing or raw session notes (e.g. 'Lord Neverember offered 300 GP and 500 XP to investigate the Crypt of the Sunless Citadel, disarm the runic ward, and recover the Dawn Relic')..."
                     }
-                    className="min-h-[68px] text-xs bg-slate-900 border-slate-800 text-slate-100 placeholder:text-slate-500"
+                    className="min-h-[68px] text-base sm:text-xs bg-slate-900 border-slate-800 text-slate-100 placeholder:text-slate-500"
                 />
                 <div className="flex items-center gap-2">
                     <Input
                         value={customPrompt}
                         onChange={(e) => setCustomPrompt(e.target.value)}
-                        placeholder="Or ask a specific tactical question about this quest..."
-                        className="h-7 text-xs bg-slate-900 border-slate-800 text-slate-100"
+                        placeholder="Ask a tactical or follow-up question about this quest..."
+                        className="h-9 sm:h-8 text-base sm:text-xs bg-slate-900 border-slate-800 text-slate-100"
                         onKeyDown={(e) => {
                             if (e.key === "Enter" && customPrompt.trim()) {
                                 e.preventDefault();
-                                runQuestAgUi("quest_advisor", customPrompt.trim());
+                                runQuestAgUi(undefined, customPrompt.trim());
                             }
                         }}
                     />
@@ -946,7 +931,7 @@ function EmbeddedQuestAgUiPanel({
                         <Button
                             size="sm"
                             disabled={isStreaming}
-                            className="h-7 text-[11px] px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white shrink-0"
+                            className="h-9 sm:h-8 text-[11px] px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white shrink-0"
                             onClick={() => runQuestAgUi("quest_extractor")}
                         >
                             Extract Objectives
@@ -957,8 +942,8 @@ function EmbeddedQuestAgUiPanel({
                             size="sm"
                             disabled={isStreaming}
                             variant="outline"
-                            className="h-7 text-[11px] px-2.5 border-slate-700 text-slate-200 shrink-0"
-                            onClick={() => runQuestAgUi("quest_advisor", customPrompt.trim())}
+                            className="h-9 sm:h-8 text-[11px] px-2.5 border-slate-700 text-slate-200 shrink-0"
+                            onClick={() => runQuestAgUi(undefined, customPrompt.trim())}
                         >
                             Ask
                         </Button>
@@ -966,47 +951,23 @@ function EmbeddedQuestAgUiPanel({
                 </div>
             </div>
 
-            {isStreaming && (
-                <div className="flex items-center gap-2 text-xs text-amber-400 animate-pulse py-1">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Streaming AG-UI Quest Analysis &amp; A2UI Strategy Surface...</span>
-                </div>
-            )}
-
-            {toolCalls.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                    {toolCalls.map((tc, idx) => (
-                        <span
-                            key={idx}
-                            className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-amber-300 font-mono"
-                        >
-                            <Wrench className="w-2.5 h-2.5 text-amber-400" />
-                            {tc}()
-                        </span>
-                    ))}
-                </div>
-            )}
-
-            {surfaces.length > 0 && (
-                <div className="space-y-2.5">
-                    {surfaces.map((surface) => (
-                        <A2UiRenderer
-                            key={surface.surfaceId}
-                            surface={surface}
-                            onOpenRollComposer={onOpenRollComposer}
-                            onQuickSimulatedRoll={onQuickSimulatedRoll}
-                            onLearnAndPrepareSpell={onLearnAndPrepareSpell}
-                            onAddQuestObjective={onAddQuestObjective}
-                            onAddQuestLog={onAddQuestLog}
-                            onCreateExtractedQuest={onCreateExtractedQuest}
-                        />
-                    ))}
-                </div>
-            )}
-
-            {assistantText && (
-                <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">
-                    {assistantText}
+            {(turns.length > 0 || isStreaming) && (
+                <div className="space-y-3 pt-1 max-h-[420px] overflow-y-auto pr-1">
+                    <AgUiTurnList
+                        turns={turns}
+                        isStreaming={isStreaming}
+                        streamingLabel="Thinking & analyzing quest context..."
+                        accent="amber"
+                        entities={knownEntities}
+                        onDismissSurface={dismissSurface}
+                        onMarkSurfaceUsed={markSurfaceUsed}
+                        onOpenRollComposer={onOpenRollComposer}
+                        onQuickSimulatedRoll={onQuickSimulatedRoll}
+                        onLearnAndPrepareSpell={onLearnAndPrepareSpell}
+                        onAddQuestObjective={onAddQuestObjective}
+                        onAddQuestLog={onAddQuestLog}
+                        onCreateExtractedQuest={onCreateExtractedQuest}
+                    />
                 </div>
             )}
         </div>

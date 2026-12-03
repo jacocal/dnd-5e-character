@@ -115,6 +115,34 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
         return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed else "http://$trimmed"
     }
 
+    suspend fun getLanDefaultLlmConfig(): JsonObject {
+        val envBaseUrl = System.getenv("OLLAMA_BASE_URL")?.trim()?.takeIf { it.isNotBlank() }
+            ?: System.getenv("DEFAULT_LLM_BASE_URL")?.trim()?.takeIf { it.isNotBlank() }
+            ?: "http://localhost:11434"
+        val cleanUrl = normalizeBaseUrl(envBaseUrl)
+        val envModel = System.getenv("OLLAMA_MODEL")?.trim()?.takeIf { it.isNotBlank() }
+            ?: System.getenv("DEFAULT_LLM_MODEL")?.trim()?.takeIf { it.isNotBlank() }
+
+        val discovered = discoverModels("ollama", cleanUrl, null)
+        val nonEmbedModels = discovered.models.filter { !it.contains("embed", ignoreCase = true) }
+        val preferredLocal = nonEmbedModels.firstOrNull { !it.endsWith(":cloud", ignoreCase = true) }
+            ?: nonEmbedModels.firstOrNull()
+        val chosenModel = when {
+            envModel != null && (!discovered.reachable || discovered.models.isEmpty() || envModel in discovered.models) -> envModel
+            preferredLocal != null -> preferredLocal
+            else -> envModel ?: "qwen3.5:0.8b"
+        }
+
+        return buildJsonObject {
+            put("provider", "ollama")
+            put("baseUrl", cleanUrl)
+            put("model", chosenModel)
+            put("reachable", discovered.reachable)
+            put("discoveredModels", buildJsonArray { discovered.models.forEach { add(it) } })
+            discovered.error?.let { put("error", it) }
+        }
+    }
+
     suspend fun discoverModels(provider: String, baseUrl: String, apiKey: String?): DiscoveredModelsResponse {
         val cleanUrl = normalizeBaseUrl(baseUrl)
         return try {
@@ -129,6 +157,36 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
                         it.jsonObject["name"]?.jsonPrimitive?.contentOrNull
                     } ?: emptyList()
                     DiscoveredModelsResponse(provider, cleanUrl, true, models)
+                }
+                "ollama-cloud" -> {
+                    val cloudUrl = if (cleanUrl.contains("localhost") || cleanUrl.contains("127.0.0.1")) {
+                        "https://ollama.com"
+                    } else {
+                        cleanUrl.removeSuffix("/api").removeSuffix("/v1")
+                    }
+                    val response = httpClient.get("$cloudUrl/api/tags") {
+                        if (!apiKey.isNullOrBlank()) {
+                            header(HttpHeaders.Authorization, "Bearer $apiKey")
+                        }
+                    }
+                    if (response.status.isSuccess()) {
+                        val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
+                        val models = body["models"]?.jsonArray?.mapNotNull {
+                            it.jsonObject["name"]?.jsonPrimitive?.contentOrNull
+                                ?: it.jsonObject["model"]?.jsonPrimitive?.contentOrNull
+                        } ?: emptyList()
+                        if (models.isNotEmpty()) {
+                            return DiscoveredModelsResponse(provider, cloudUrl, true, models)
+                        }
+                    }
+                    // Fallback curated Ollama Cloud models if /api/tags is restricted or empty
+                    DiscoveredModelsResponse(
+                        provider = provider,
+                        baseUrl = cloudUrl,
+                        reachable = !apiKey.isNullOrBlank(),
+                        models = listOf("gpt-oss:120b", "gpt-oss:20b", "qwen3-coder:480b", "deepseek-v3.1:671b", "gemma3:27b"),
+                        error = if (apiKey.isNullOrBlank()) "Enter your Ollama Cloud API key from ollama.com/settings/keys" else null
+                    )
                 }
                 "openai-compatible", "lmstudio", "vllm", "llamacpp" -> {
                     val modelsEndpoint = if (cleanUrl.endsWith("/v1")) "$cleanUrl/models" else "$cleanUrl/v1/models"
@@ -773,27 +831,27 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
         }
 
         val providerLower = request.llmConfig.provider.lowercase()
-        val supportsNativeTools = providerLower in setOf("ollama", "openai-compatible", "lmstudio", "vllm", "llamacpp", "openai", "openrouter")
+        val supportsNativeTools = providerLower in setOf("ollama", "ollama-cloud", "openai-compatible", "lmstudio", "vllm", "llamacpp", "openai", "openrouter")
 
         var llmResult = LlmCallResult()
 
         // Path A: Explicit Quick-Helper Button or Quest Note Extraction requested by the UI
-        if (!request.requestedHelper.isNullOrBlank() || !request.rawQuestNotes.isNullOrBlank() || request.questId != null) {
+        if (!request.requestedHelper.isNullOrBlank() || !request.rawQuestNotes.isNullOrBlank()) {
             val explicitTool = when {
                 request.requestedHelper == "tactical_advisor" -> "show_tactical_advisor"
                 request.requestedHelper == "stat_breakdown" -> "show_stat_breakdown"
                 request.requestedHelper == "spell_prep" -> "show_spell_prep_advisor"
-                request.requestedHelper in listOf("quest_advisor", "quest_extractor") || !request.rawQuestNotes.isNullOrBlank() || request.questId != null -> "show_quest_advisor"
+                request.requestedHelper in listOf("quest_advisor", "quest_extractor") || !request.rawQuestNotes.isNullOrBlank() -> "show_quest_advisor"
                 else -> null
             }
             if (explicitTool != null) {
                 runNamedTool(explicitTool, buildJsonObject { put("targetAc", targetAc) })
             }
-            val systemPrompt = buildSystemPrompt(sheet, targetAc, surfacesToEmit, executedToolSummaries)
+            val systemPrompt = buildSystemPrompt(sheet, targetAc, surfacesToEmit, executedToolSummaries, focusedQuestId = request.questId)
             llmResult = tryCallLlm(request.llmConfig, systemPrompt, request.messages)
         } else if (supportsNativeTools) {
             // Path B: True Model-Driven Tool Calling — the LLM reads the user's message first and decides which (if any) A2UI card tools to invoke!
-            val baseSystemPrompt = buildSystemPrompt(sheet, targetAc, emptyList(), emptyList(), allowToolCalling = true)
+            val baseSystemPrompt = buildSystemPrompt(sheet, targetAc, emptyList(), emptyList(), allowToolCalling = true, focusedQuestId = request.questId)
             val agentResult = runToolCallingLlmLoop(
                 config = request.llmConfig,
                 systemPrompt = baseSystemPrompt,
@@ -804,7 +862,7 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
             llmResult = agentResult
         } else {
             // Path C: Providers without tool loop configured (Gemini / Anthropic) — direct grounded answer
-            val systemPrompt = buildSystemPrompt(sheet, targetAc, surfacesToEmit, executedToolSummaries)
+            val systemPrompt = buildSystemPrompt(sheet, targetAc, surfacesToEmit, executedToolSummaries, focusedQuestId = request.questId)
             llmResult = tryCallLlm(request.llmConfig, systemPrompt, request.messages)
         }
 
@@ -1463,11 +1521,13 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
     ): LlmCallResult {
         val cleanUrl = normalizeBaseUrl(config.baseUrl)
         val provider = config.provider.lowercase()
-        val isOllama = provider == "ollama"
+        val isLocalOllama = provider == "ollama"
+        val isOllamaCloud = provider == "ollama-cloud"
+        val isOllama = isLocalOllama || isOllamaCloud
 
         return try {
-            var modelToUse = config.model.trim().ifBlank { "qwen3.5:0.8b" }
-            if (isOllama) {
+            var modelToUse = config.model.trim().ifBlank { if (isOllamaCloud) "gpt-oss:120b" else "qwen3.5:0.8b" }
+            if (isLocalOllama) {
                 val discovered = discoverModels("ollama", cleanUrl, null)
                 if (discovered.reachable && discovered.models.isNotEmpty() && modelToUse !in discovered.models) {
                     modelToUse = discovered.models.firstOrNull {
@@ -1476,12 +1536,19 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
                         !it.contains("embed", ignoreCase = true)
                     } ?: discovered.models.first()
                 }
-            } else if (provider in listOf("openai", "openrouter") && config.apiKey.isNullOrBlank()) {
+            } else if (provider in listOf("ollama-cloud", "openai", "openrouter") && config.apiKey.isNullOrBlank()) {
                 return LlmCallResult(error = "No API key configured for ${config.provider}.")
+            }
+
+            val cloudOllamaBase = if (cleanUrl.contains("localhost") || cleanUrl.contains("127.0.0.1")) {
+                "https://ollama.com"
+            } else {
+                cleanUrl.removeSuffix("/api").removeSuffix("/v1")
             }
 
             val endpoint = when (provider) {
                 "ollama" -> "$cleanUrl/api/chat"
+                "ollama-cloud" -> "$cloudOllamaBase/api/chat"
                 "openai" -> "https://api.openai.com/v1/chat/completions"
                 "openrouter" -> "https://openrouter.ai/api/v1/chat/completions"
                 else -> if (cleanUrl.endsWith("/v1")) "$cleanUrl/chat/completions" else "$cleanUrl/v1/chat/completions"
@@ -1503,7 +1570,7 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
                 val reqBody = buildJsonObject {
                     put("model", modelToUse)
                     put("stream", false)
-                    if (isOllama) {
+                    if (isLocalOllama) {
                         put("think", false)
                         put("options", buildJsonObject {
                             put("num_ctx", 8192)
@@ -1518,7 +1585,7 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
                 }
                 val resp = httpClient.post(endpoint) {
                     contentType(ContentType.Application.Json)
-                    if (!isOllama && !config.apiKey.isNullOrBlank()) {
+                    if (!isLocalOllama && !config.apiKey.isNullOrBlank()) {
                         header(HttpHeaders.Authorization, "Bearer ${config.apiKey}")
                     }
                     setBody(reqBody.toString())
@@ -1543,7 +1610,11 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
             } ?: return LlmCallResult(error = "Malformed LLM message response")
 
             val toolCalls = firstMsg["tool_calls"]?.jsonArray
-            val prefix = if (isOllama) "*(Connected to Local Ollama model `$modelToUse` at `$cleanUrl` — 0 paid cloud tokens)*\n\n" else ""
+            val prefix = when {
+                isLocalOllama -> "*(Connected to Local Ollama model `$modelToUse` at `$cleanUrl` — 0 paid cloud tokens)*\n\n"
+                isOllamaCloud -> "*(Connected to Ollama Cloud model `$modelToUse`)*\n\n"
+                else -> ""
+            }
 
             if (toolCalls == null || toolCalls.isEmpty()) {
                 val directText = firstMsg["content"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -1606,7 +1677,8 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
         targetAc: Int,
         surfaces: List<A2UiSurfacePayload>,
         toolSummaries: List<String> = emptyList(),
-        allowToolCalling: Boolean = false
+        allowToolCalling: Boolean = false,
+        focusedQuestId: Int? = null
     ): String {
         val abilitiesSummary = sheet.abilityScores.joinToString(", ") {
             "${it.ability.uppercase()} ${it.effectiveValue} (${if (it.modifier >= 0) "+${it.modifier}" else "${it.modifier}"})"
@@ -1724,11 +1796,29 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
         } catch (_: Exception) {
             "Battle map unavailable."
         }
-        val questsSummary = (sheet.character.quests ?: emptyArray())
-            .filter { it.status == "active" || it.isTracked }
+        val allQuests = sheet.character.quests ?: emptyArray()
+        val focusedQuest = focusedQuestId?.let { qid -> allQuests.find { it.id == qid } }
+        val focusedQuestSummary = focusedQuest?.let { q ->
+            val objs = q.objectives.sortedBy { it.order }.joinToString("\n") { o ->
+                "  - ${if (o.isCompleted) "[DONE]" else "[OPEN]"} ${o.description}"
+            }
+            val recentLogs = q.logs.take(8).joinToString("\n") { l -> "  - ${l.content}" }
+            buildString {
+                appendLine("FOCUSED QUEST CURRENTLY OPEN BY THE PLAYER:")
+                appendLine("- Title: ${q.title} [${q.category.uppercase()} | Status: ${q.status}]")
+                appendLine("- Giver: ${q.giver ?: "Unknown"} | Location: ${q.location ?: "Unknown"} | Rewards: +${q.rewardXp} XP / +${q.rewardGp} GP${q.rewardNotes?.let { " ($it)" } ?: ""}")
+                if (!q.description.isNullOrBlank()) appendLine("- Description: ${q.description}")
+                if (objs.isNotBlank()) appendLine("- Objectives:\n$objs")
+                if (recentLogs.isNotBlank()) appendLine("- Player Chronicle Notes & Clues:\n$recentLogs")
+            }.trim()
+        }
+        val questsSummary = allQuests
+            .filter { it.status == "active" || it.isTracked || it.id == focusedQuestId }
             .joinToString("\n") { q ->
                 val objs = q.objectives.joinToString("; ") { o -> "${if (o.isCompleted) "[x]" else "[ ]"} ${o.description}" }
-                "- [${q.category.uppercase()}] ${q.title} (Giver: ${q.giver ?: "Unknown"}, Location: ${q.location ?: "Unknown"}, Rewards: +${q.rewardXp} XP / +${q.rewardGp} GP) | Objectives: $objs"
+                val descSnip = q.description?.replace(Regex("\\s+"), " ")?.take(160)?.let { " | Brief: $it" } ?: ""
+                val logsSnip = q.logs.take(3).takeIf { it.isNotEmpty() }?.joinToString("; ") { l -> l.content.take(90) }?.let { " | Notes: $it" } ?: ""
+                "- [${q.category.uppercase()}] ${q.title} (Giver: ${q.giver ?: "Unknown"}, Location: ${q.location ?: "Unknown"}, Rewards: +${q.rewardXp} XP / +${q.rewardGp} GP)$descSnip | Objectives: $objs$logsSnip"
             }
         val primaryClass = sheet.character.classes?.firstOrNull()
         val primarySpellStat = sheet.spellcastingStats.firstOrNull()
@@ -1756,6 +1846,7 @@ ${equippedGearSummary.ifBlank { "None." }}
 
 ACTIVE & TRACKED QUESTS:
 ${questsSummary.ifBlank { "No active quests." }}
+${if (!focusedQuestSummary.isNullOrBlank()) "\n$focusedQuestSummary" else ""}
 
 LIVE BATTLE MAP & ENEMY DISTANCES:
 $mapDistancesSummary
@@ -1786,26 +1877,39 @@ STRICT GROUNDING RULES:
         val cleanUrl = normalizeBaseUrl(config.baseUrl)
         return try {
             when (config.provider.lowercase()) {
-                "ollama" -> {
-                    var modelToUse = config.model.trim().ifBlank { "qwen3.5:0.8b" }
-                    val discovered = discoverModels("ollama", cleanUrl, null)
-                    if (discovered.reachable && discovered.models.isNotEmpty() && modelToUse !in discovered.models) {
-                        // Prefer a pure local non-embedding, non-cloud model first if available
-                        modelToUse = discovered.models.firstOrNull {
-                            !it.contains("embed", ignoreCase = true) && !it.endsWith(":cloud", ignoreCase = true)
-                        } ?: discovered.models.firstOrNull {
-                            !it.contains("embed", ignoreCase = true)
-                        } ?: discovered.models.first()
+                "ollama", "ollama-cloud" -> {
+                    val isCloud = config.provider.lowercase() == "ollama-cloud"
+                    if (isCloud && config.apiKey.isNullOrBlank()) {
+                        return LlmCallResult(error = "No Ollama Cloud API key configured.")
+                    }
+                    val targetBase = if (isCloud) {
+                        if (cleanUrl.contains("localhost") || cleanUrl.contains("127.0.0.1")) "https://ollama.com"
+                        else cleanUrl.removeSuffix("/api").removeSuffix("/v1")
+                    } else cleanUrl
+
+                    var modelToUse = config.model.trim().ifBlank { if (isCloud) "gpt-oss:120b" else "qwen3.5:0.8b" }
+                    if (!isCloud) {
+                        val discovered = discoverModels("ollama", cleanUrl, null)
+                        if (discovered.reachable && discovered.models.isNotEmpty() && modelToUse !in discovered.models) {
+                            // Prefer a pure local non-embedding, non-cloud model first if available
+                            modelToUse = discovered.models.firstOrNull {
+                                !it.contains("embed", ignoreCase = true) && !it.endsWith(":cloud", ignoreCase = true)
+                            } ?: discovered.models.firstOrNull {
+                                !it.contains("embed", ignoreCase = true)
+                            } ?: discovered.models.first()
+                        }
                     }
                     val reqBody = buildJsonObject {
                         put("model", modelToUse)
                         put("stream", false)
-                        put("think", false)
-                        put("options", buildJsonObject {
-                            put("num_ctx", 8192)
-                            put("num_predict", maxTokens)
-                            put("temperature", 0.35)
-                        })
+                        if (!isCloud) {
+                            put("think", false)
+                            put("options", buildJsonObject {
+                                put("num_ctx", 8192)
+                                put("num_predict", maxTokens)
+                                put("temperature", 0.35)
+                            })
+                        }
                         put("messages", buildJsonArray {
                             add(buildJsonObject {
                                 put("role", "system")
@@ -1819,20 +1923,24 @@ STRICT GROUNDING RULES:
                             }
                         })
                     }
-                    val resp = httpClient.post("$cleanUrl/api/chat") {
+                    val resp = httpClient.post("$targetBase/api/chat") {
                         contentType(ContentType.Application.Json)
+                        if (isCloud && !config.apiKey.isNullOrBlank()) {
+                            header(HttpHeaders.Authorization, "Bearer ${config.apiKey}")
+                        }
                         setBody(reqBody.toString())
                     }
                     val rawBody = resp.bodyAsText()
                     if (!resp.status.isSuccess()) {
-                        return LlmCallResult(error = "Ollama HTTP ${resp.status.value}: ${rawBody.take(160)}")
+                        return LlmCallResult(error = "${if (isCloud) "Ollama Cloud" else "Ollama"} HTTP ${resp.status.value}: ${rawBody.take(160)}")
                     }
                     val obj = json.parseToJsonElement(rawBody).jsonObject
                     val msgObj = obj["message"]?.jsonObject
                     val content = msgObj?.get("content")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                         ?: msgObj?.get("thinking")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                     if (content != null) {
-                        LlmCallResult(text = "*(Connected to Local Ollama model `$modelToUse` at `$cleanUrl` — 0 paid cloud tokens)*\n\n$content")
+                        val banner = if (isCloud) "*(Connected to Ollama Cloud model `$modelToUse`)*" else "*(Connected to Local Ollama model `$modelToUse` at `$cleanUrl` — 0 paid cloud tokens)*"
+                        LlmCallResult(text = "$banner\n\n$content")
                     } else {
                         LlmCallResult(error = "Ollama returned an empty message for model `$modelToUse`.")
                     }
@@ -2088,7 +2196,7 @@ STRICT GROUNDING RULES:
 
         val helper = request.requestedHelper?.trim()?.lowercase()
         val providerLower = request.llmConfig.provider.lowercase()
-        val supportsNativeTools = providerLower in setOf("ollama", "openai-compatible", "lmstudio", "vllm", "llamacpp", "openai", "openrouter")
+        val supportsNativeTools = providerLower in setOf("ollama", "ollama-cloud", "openai-compatible", "lmstudio", "vllm", "llamacpp", "openai", "openrouter")
 
         var llmResult = LlmCallResult()
 

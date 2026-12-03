@@ -12,6 +12,7 @@ import { KmpInventoryList } from "@/components/character/kmp/KmpInventoryList";
 import { KmpAttacksList } from "@/components/character/kmp/KmpAttacksList";
 import { KmpFeaturesTab } from "@/components/character/kmp/KmpFeaturesTab";
 import { KmpQuestLog, PinnedQuestHudBanner } from "@/components/character/kmp/KmpQuestLog";
+import { KmpTurnCheatSheet } from "@/components/character/kmp/KmpTurnCheatSheet";
 import { KmpResourceList } from "@/components/character/kmp/KmpResourceList";
 import { KmpSkillsPanel } from "@/components/character/kmp/KmpSkillsPanel";
 import { KmpActiveEffectsPanel } from "@/components/character/kmp/KmpActiveEffectsPanel";
@@ -313,6 +314,7 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                             externalOpenQuestId={openQuestIdFromHud}
                             onClearExternalOpenQuestId={() => setOpenQuestIdFromHud(null)}
                         />
+                        <KmpTurnCheatSheet />
                         <KmpLevelUpFlow classes={classes} />
                     </div>
                 </div>
@@ -336,44 +338,78 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                 )}
 
                 {/* Mobile-Only Compact Vitals Pill Bar (Allows collapsing/expanding the tall Vitals Dock on phones) */}
-                <div className="lg:hidden flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
-                    <div className="flex items-center gap-3 text-xs font-mono font-bold flex-wrap">
-                        <span className="flex items-center gap-1 text-red-600 dark:text-red-400">
-                            <Heart className="w-3.5 h-3.5 fill-current" />
-                            {character.hpCurrent}/{character.hpMax}
-                            {character.tempHp > 0 ? ` (+${character.tempHp})` : ""}
-                        </span>
-                        <span className="flex items-center gap-1 text-blue-600 dark:text-blue-400">
-                            <Shield className="w-3.5 h-3.5" />
-                            AC {state?.resolvedCombatStats?.armorClass ?? character.armorClass ?? 10}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() =>
-                                executeInstantRoll({
-                                    rollType: "initiative",
-                                    targetId: "initiative",
-                                    label: "Initiative Roll"
-                                })
-                            }
-                            className="flex items-center gap-0.5 text-indigo-600 dark:text-indigo-400"
-                        >
-                            ⚡ Init{" "}
-                            {(state?.resolvedCombatStats?.initiative ?? 0) >= 0
-                                ? `+${state?.resolvedCombatStats?.initiative ?? 0}`
-                                : state?.resolvedCombatStats?.initiative ?? 0}
-                        </button>
-                    </div>
+                {(() => {
+                    const concentratingEntry = (state?.resolvedSpells || []).find((s: any) => s.isConcentrating);
+                    const concSpellName = concentratingEntry?.spell?.name || sheet?.concentrationSpellName;
+                    return (
+                        <div className="lg:hidden space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+                                <div className="flex items-center gap-3 text-xs font-mono font-bold flex-wrap">
+                                    <span className="flex items-center gap-1 text-red-600 dark:text-red-400">
+                                        <Heart className="w-3.5 h-3.5 fill-current" />
+                                        {character.hpCurrent}/{character.hpMax}
+                                        {character.tempHp > 0 ? ` (+${character.tempHp})` : ""}
+                                    </span>
+                                    <span className="flex items-center gap-1 text-blue-600 dark:text-blue-400">
+                                        <Shield className="w-3.5 h-3.5" />
+                                        AC {state?.resolvedCombatStats?.armorClass ?? character.armorClass ?? 10}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            executeInstantRoll({
+                                                rollType: "initiative",
+                                                targetId: "initiative",
+                                                label: "Initiative Roll"
+                                            })
+                                        }
+                                        className="flex items-center gap-0.5 text-indigo-600 dark:text-indigo-400"
+                                    >
+                                        ⚡ Init{" "}
+                                        {(state?.resolvedCombatStats?.initiative ?? 0) >= 0
+                                            ? `+${state?.resolvedCombatStats?.initiative ?? 0}`
+                                            : state?.resolvedCombatStats?.initiative ?? 0}
+                                    </button>
+                                </div>
 
-                    <button
-                        type="button"
-                        onClick={() => setMobileVitalsExpanded(!mobileVitalsExpanded)}
-                        className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800"
-                    >
-                        <span>{mobileVitalsExpanded ? "Hide Vitals" : "Vitals & Rests"}</span>
-                        {mobileVitalsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                    </button>
-                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setMobileVitalsExpanded(!mobileVitalsExpanded)}
+                                    className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0"
+                                >
+                                    <span>{mobileVitalsExpanded ? "Hide Vitals" : "Vitals & Rests"}</span>
+                                    {mobileVitalsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                </button>
+                            </div>
+
+                            {concSpellName && (
+                                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-300/70 dark:border-purple-700/60 text-xs">
+                                    <div className="flex items-center gap-1.5 min-w-0 text-purple-800 dark:text-purple-200">
+                                        <Sparkles className="w-3.5 h-3.5 text-purple-500 shrink-0 animate-pulse" />
+                                        <span className="truncate">
+                                            Concentrating: <strong>{concSpellName}</strong>
+                                        </span>
+                                    </div>
+                                    {concentratingEntry?.spell && (
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                vm?.setConcentration(
+                                                    concentratingEntry.spell.id,
+                                                    concentratingEntry.spell.name
+                                                )
+                                            }
+                                            className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold text-purple-700 dark:text-purple-200 bg-purple-200/60 dark:bg-purple-900/60 hover:bg-purple-300/60 dark:hover:bg-purple-800 shrink-0"
+                                        >
+                                            <X className="w-3 h-3" />
+                                            Drop
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    );
+                })()}
 
                 {/* Top Vitals & XP Dock (Always Visible on Desktop, Collapsible on Mobile) */}
                 <div

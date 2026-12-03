@@ -512,6 +512,11 @@ fun main() {
             }
 
             // ==================== AG-UI & A2UI Co-Pilot Endpoints ====================
+            get("/api/ag-ui/defaults") {
+                val defaults = coPilotService.getLanDefaultLlmConfig()
+                call.respond(defaults)
+            }
+
             get("/api/ag-ui/models") {
                 val provider = call.request.queryParameters["provider"] ?: "ollama"
                 val baseUrl = call.request.queryParameters["baseUrl"] ?: "http://localhost:11434"
