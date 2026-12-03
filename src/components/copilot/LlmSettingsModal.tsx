@@ -146,14 +146,14 @@ export function LlmSettingsModal({
                 <Button
                     variant="ghost"
                     size="sm"
-                    className="h-7 px-2 text-xs text-slate-300 hover:text-white hover:bg-slate-800 gap-1.5"
-                    title="Configure Local Network LLM or BYOK Cloud Key"
+                    className="h-8 sm:h-7 px-2 text-xs text-slate-300 hover:text-white hover:bg-slate-800 gap-1.5"
+                    title={`LLM Settings (${config.provider}: ${config.model})`}
                 >
-                    <Settings2 className="w-3.5 h-3.5 text-indigo-400" />
-                    <span className="truncate max-w-[110px]">{config.provider}: {config.model}</span>
+                    <Settings2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-indigo-400 shrink-0" />
+                    <span className="hidden sm:inline truncate max-w-[110px]">{config.provider}: {config.model}</span>
                 </Button>
             </DialogTrigger>
-            <DialogContent usePortal={false} className="sm:max-w-md bg-slate-950 border-slate-800 text-slate-100">
+            <DialogContent usePortal={false} className="sm:max-w-md max-h-[88dvh] overflow-y-auto bg-slate-950 border-slate-800 text-slate-100">
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2 text-base">
                         <Settings2 className="w-4 h-4 text-indigo-400" />
@@ -193,7 +193,7 @@ export function LlmSettingsModal({
                                     value={draft.baseUrl}
                                     onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
                                     placeholder="http://192.168.1.50:11434"
-                                    className="bg-slate-900 border-slate-700 text-slate-100 font-mono text-xs"
+                                    className="bg-slate-900 border-slate-700 text-slate-100 font-mono text-base sm:text-xs"
                                 />
                                 <Button
                                     type="button"
@@ -223,7 +223,7 @@ export function LlmSettingsModal({
                                     value={draft.apiKey || ""}
                                     onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
                                     placeholder="sk-... or AIza..."
-                                    className="bg-slate-900 border-slate-700 text-slate-100 font-mono text-xs"
+                                    className="bg-slate-900 border-slate-700 text-slate-100 font-mono text-base sm:text-xs"
                                 />
                                 <Button
                                     type="button"

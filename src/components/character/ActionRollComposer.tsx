@@ -226,7 +226,7 @@ export function ActionRollComposer({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-lg bg-slate-950 border-slate-800 text-slate-100 max-h-[90vh] overflow-y-auto">
+            <DialogContent className="sm:max-w-lg bg-slate-950 border-slate-800 text-slate-100 max-h-[90dvh] overflow-y-auto">
                 <DialogHeader className="border-b border-slate-800 pb-3">
                     <div className="flex items-center justify-between pr-6">
                         <DialogTitle className="flex items-center gap-2 text-base font-bold text-white">
@@ -288,7 +288,7 @@ export function ActionRollComposer({
                                 value={customDiceFormula}
                                 onChange={(e) => setCustomDiceFormula(e.target.value)}
                                 placeholder="e.g. 2d6+3, 1d20+5, 8d6"
-                                className="h-8 bg-slate-950 border-indigo-500/40 text-white font-mono text-xs"
+                                className="h-9 sm:h-8 bg-slate-950 border-indigo-500/40 text-white font-mono text-base sm:text-xs"
                             />
                         </div>
                     )}
@@ -343,10 +343,11 @@ export function ActionRollComposer({
                             </Label>
                             <Input
                                 type="number"
+                                inputMode="numeric"
                                 value={targetAcOrDc}
                                 onChange={(e) => setTargetAcOrDc(e.target.value)}
                                 placeholder={matchedAction?.saveDC ? `DC ${matchedAction.saveDC}` : "Optional"}
-                                className="h-8 bg-slate-900 border-slate-700 text-slate-100 font-mono text-xs"
+                                className="h-9 sm:h-8 bg-slate-900 border-slate-700 text-slate-100 font-mono text-base sm:text-xs"
                             />
                         </div>
                     </div>
@@ -565,21 +566,23 @@ export function ActionRollComposer({
                                     <div className="flex gap-2">
                                         <Input
                                             type="number"
+                                            inputMode="numeric"
                                             min={1}
                                             max={20}
                                             value={physD20First}
                                             onChange={(e) => setPhysD20First(e.target.value)}
-                                            className="bg-slate-950 border-amber-500/40 text-white font-mono"
+                                            className="bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
                                             placeholder="d20 #1"
                                         />
                                         {advantageMode !== "NORMAL" && (
                                             <Input
                                                 type="number"
+                                                inputMode="numeric"
                                                 min={1}
                                                 max={20}
                                                 value={physD20Second}
                                                 onChange={(e) => setPhysD20Second(e.target.value)}
-                                                className="bg-slate-950 border-amber-500/40 text-white font-mono"
+                                                className="bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
                                                 placeholder="d20 #2"
                                             />
                                         )}
@@ -594,7 +597,7 @@ export function ActionRollComposer({
                                         <Input
                                             value={physDamageRaw}
                                             onChange={(e) => setPhysDamageRaw(e.target.value)}
-                                            className="bg-slate-950 border-amber-500/40 text-white font-mono"
+                                            className="bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
                                             placeholder="e.g. 6, 4, 5"
                                         />
                                     </div>

@@ -171,6 +171,7 @@ export function KmpHPCounter({ className }: KmpHPCounterProps) {
                 <div className="flex flex-wrap gap-1.5 items-center">
                     <input
                         type="number"
+                        inputMode="numeric"
                         min={1}
                         value={amountInput}
                         placeholder="1"
@@ -182,7 +183,7 @@ export function KmpHPCounter({ className }: KmpHPCounterProps) {
                                 setAmountInput(String(parsedAmount));
                             }
                         }}
-                        className="w-14 h-9 px-2 text-center bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md font-bold text-sm"
+                        className="w-14 h-9 px-2 text-center bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md font-bold text-base sm:text-sm"
                     />
                     <select
                         value={damageType}

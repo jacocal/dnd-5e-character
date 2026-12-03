@@ -210,14 +210,17 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                                 </h1>
                                 <Badge
                                     variant="secondary"
-                                    className="text-[9px] sm:text-[10px] h-4 sm:h-5 px-1.5 font-bold uppercase tracking-wider truncate max-w-[160px] sm:max-w-none"
+                                    className="hidden xs:inline-flex sm:inline-flex text-[9px] sm:text-[10px] h-4 sm:h-5 px-1.5 font-bold uppercase tracking-wider truncate max-w-[140px] sm:max-w-none"
                                 >
                                     {classString}
                                 </Badge>
                             </div>
-                            <p className="text-[11px] text-slate-500 truncate hidden sm:block mt-0.5">
-                                {character.raceEntry?.name || character.raceId} • {character.background?.name || "Adventurer"}
-                                {character.alignment ? ` • ${character.alignment}` : ""}
+                            <p className="text-[10px] sm:text-[11px] text-slate-500 truncate mt-0.5">
+                                <span className="sm:hidden">{classString}</span>
+                                <span className="hidden sm:inline">
+                                    {character.raceEntry?.name || character.raceId} • {character.background?.name || "Adventurer"}
+                                    {character.alignment ? ` • ${character.alignment}` : ""}
+                                </span>
                             </p>
                         </div>
                     </div>
@@ -562,7 +565,7 @@ function KmpPageContent({ characterId }: { characterId: number }) {
             {/* Mobile & Tablet Fixed Bottom 6-Tab Thumb Navigation Bar (<1024px) */}
             <nav
                 aria-label="Mobile Character Sheet Navigation"
-                className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 shadow-[0_-4px_16px_rgba(0,0,0,0.12)] px-1 py-1"
+                className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 shadow-[0_-4px_16px_rgba(0,0,0,0.12)] px-1 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
             >
                 <div className="grid grid-cols-6 gap-0.5 max-w-lg mx-auto">
                     {[
