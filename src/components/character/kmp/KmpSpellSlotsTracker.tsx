@@ -78,25 +78,31 @@ export function KmpSpellSlotsTracker() {
 
                             return (
                                 <div key={lvl} className="flex flex-col items-center">
-                                    <div className="flex gap-1 mb-1">
+                                    <div className="flex gap-1.5 sm:gap-1 mb-1">
                                         {Array.from({ length: total }).map((_, i) => {
                                             const isChecked = i < used;
 
                                             return (
                                                 <button
                                                     key={i}
+                                                    type="button"
                                                     onClick={() => {
                                                         if (isChecked) handleRestoreResult(lvl);
                                                         else handleConsumeResult(lvl);
                                                     }}
-                                                    className={cn(
-                                                        "w-3 h-3 rounded-full border transition-all",
-                                                        isChecked
-                                                            ? "bg-slate-300 dark:bg-slate-700 border-slate-400" // Used (Dimmed)
-                                                            : "bg-indigo-500 border-indigo-600 shadow-sm hover:scale-110" // Available (Bright)
-                                                    )}
+                                                    className="p-1.5 -m-1 sm:p-0.5 sm:-m-0.5 inline-flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                                                     title={isChecked ? "Recover Slot" : "Use Slot"}
-                                                />
+                                                    aria-label={`Level ${lvl} spell slot ${i + 1}: ${isChecked ? "used, tap to recover" : "available, tap to spend"}`}
+                                                >
+                                                    <span
+                                                        className={cn(
+                                                            "w-4 h-4 sm:w-3 sm:h-3 rounded-full border transition-all block",
+                                                            isChecked
+                                                                ? "bg-slate-300 dark:bg-slate-700 border-slate-400" // Used (Dimmed)
+                                                                : "bg-indigo-500 border-indigo-600 shadow-sm hover:scale-110" // Available (Bright)
+                                                        )}
+                                                    />
+                                                </button>
                                             );
                                         })}
                                     </div>

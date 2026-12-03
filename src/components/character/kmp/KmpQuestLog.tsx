@@ -442,35 +442,35 @@ export function KmpQuestLog({
                 className="w-full sm:max-w-xl md:max-w-2xl flex flex-col p-0 bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800"
             >
                 {/* Header & Campaign Telemetry */}
-                <SheetHeader className="p-4 pb-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                    <div className="flex items-center justify-between gap-2 pr-6 flex-wrap">
-                        <div className="flex items-center gap-2.5">
-                            <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-500">
-                                <Compass className="w-5 h-5" />
+                <SheetHeader className="p-3 sm:p-4 pb-2.5 sm:pb-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-0 text-left">
+                    <div className="flex items-center justify-between gap-2 pr-8 flex-wrap">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <div className="p-1.5 sm:p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-500 shrink-0">
+                                <Compass className="w-4 h-4 sm:w-5 sm:h-5" />
                             </div>
-                            <div>
-                                <SheetTitle className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                                    Quest Log &amp; Campaign Journal
+                            <div className="min-w-0">
+                                <SheetTitle className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+                                    <span className="truncate">Quest Log &amp; Journal</span>
                                     <Badge
                                         variant="outline"
-                                        className="text-[9px] border-amber-500/40 text-amber-600 dark:text-amber-300"
+                                        className="hidden sm:inline-flex text-[9px] border-amber-500/40 text-amber-600 dark:text-amber-300 shrink-0"
                                     >
                                         AG-UI + A2UI
                                     </Badge>
                                 </SheetTitle>
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    {stats.activeCount} Active • {stats.trackedCount} Pinned on HUD • {stats.doneObj}/{stats.totalObj} Objectives Done
+                                <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                    {stats.activeCount} Active • {stats.trackedCount} Pinned • {stats.doneObj}/{stats.totalObj} Done
                                 </p>
                             </div>
                         </div>
 
                         {!isCreating && !selectedQuest && (
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 w-full sm:w-auto pt-1 sm:pt-0">
                                 <Button
                                     size="sm"
                                     variant={showAiExtractor ? "default" : "outline"}
                                     className={cn(
-                                        "h-8 text-xs gap-1.5",
+                                        "h-8 text-xs gap-1.5 flex-1 sm:flex-initial",
                                         showAiExtractor
                                             ? "bg-indigo-600 hover:bg-indigo-500 text-white"
                                             : "border-indigo-500/40 text-indigo-600 dark:text-indigo-300"
@@ -478,11 +478,11 @@ export function KmpQuestLog({
                                     onClick={() => setShowAiExtractor(!showAiExtractor)}
                                 >
                                     <Bot size={14} />
-                                    <span>AI Quest Co-Pilot</span>
+                                    <span>AI Co-Pilot</span>
                                 </Button>
                                 <Button
                                     size="sm"
-                                    className="h-8 text-xs gap-1 bg-amber-600 hover:bg-amber-500 text-white"
+                                    className="h-8 text-xs gap-1 bg-amber-600 hover:bg-amber-500 text-white flex-1 sm:flex-initial"
                                     onClick={() => {
                                         setShowAiExtractor(false);
                                         setIsCreating(true);

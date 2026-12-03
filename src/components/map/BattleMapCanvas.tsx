@@ -315,6 +315,15 @@ export function BattleMapCanvas({
 
     const svgRef = useRef<SVGSVGElement | null>(null);
     const containerRef = useRef<HTMLDivElement | null>(null);
+    const activeTouchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+    const pinchStartRef = useRef<{
+        dist: number;
+        midX: number;
+        midY: number;
+        startPxPerFoot: number;
+        startX: number;
+        startY: number;
+    } | null>(null);
 
     // 1. Connect to Real-Time Battle Map SSE Stream (/api/engine/battlemap/stream)
     useEffect(() => {
@@ -845,8 +854,34 @@ export function BattleMapCanvas({
         });
     }, [myPlayerToken, selectedToken, pxPerFoot]);
 
-    // Pointer Handlers for Canvas
+    // Pointer Handlers for Canvas (including two-finger touch pinch-to-zoom & pan on mobile)
     const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+        if (e.pointerType === "touch") {
+            activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (activeTouchPointersRef.current.size === 2) {
+                const pts = Array.from(activeTouchPointersRef.current.values());
+                const rect = containerRef.current?.getBoundingClientRect();
+                if (rect) {
+                    const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+                    const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+                    const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+                    pinchStartRef.current = {
+                        dist: Math.max(10, dist),
+                        midX,
+                        midY,
+                        startPxPerFoot: viewport.pxPerFoot,
+                        startX: viewport.x,
+                        startY: viewport.y
+                    };
+                }
+                setIsPanning(null);
+                setActiveDragTool(null);
+                setDraggingToken(null);
+                setDraggingElement(null);
+                return;
+            }
+        }
+
         if (activeTool === "pan" || e.button === 1) {
             setIsPanning({
                 startClientX: e.clientX,
@@ -947,6 +982,30 @@ export function BattleMapCanvas({
     };
 
     const handleCanvasPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+        if (e.pointerType === "touch" && activeTouchPointersRef.current.has(e.pointerId)) {
+            activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (activeTouchPointersRef.current.size === 2 && pinchStartRef.current) {
+                const pts = Array.from(activeTouchPointersRef.current.values());
+                const rect = containerRef.current?.getBoundingClientRect();
+                if (rect) {
+                    const newDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+                    const newMidX = (pts[0].x + pts[1].x) / 2 - rect.left;
+                    const newMidY = (pts[0].y + pts[1].y) / 2 - rect.top;
+                    const ps = pinchStartRef.current;
+                    const scaleFactor = newDist / ps.dist;
+                    const nextPx = Math.max(2, Math.min(22, Math.round(ps.startPxPerFoot * scaleFactor * 100) / 100));
+                    const mapXFt = (ps.midX - ps.startX) / ps.startPxPerFoot;
+                    const mapYFt = (ps.midY - ps.startY) / ps.startPxPerFoot;
+                    setViewport({
+                        pxPerFoot: nextPx,
+                        x: newMidX - mapXFt * nextPx,
+                        y: newMidY - mapYFt * nextPx
+                    });
+                }
+                return;
+            }
+        }
+
         if (isPanning) {
             setPanOffset({
                 x: isPanning.origPanX + (e.clientX - isPanning.startClientX),
@@ -991,7 +1050,15 @@ export function BattleMapCanvas({
         }
     };
 
-    const handleCanvasPointerUp = () => {
+    const handleCanvasPointerUp = (e?: React.PointerEvent<SVGSVGElement>) => {
+        if (e && e.pointerType === "touch") {
+            activeTouchPointersRef.current.delete(e.pointerId);
+            if (activeTouchPointersRef.current.size < 2 && pinchStartRef.current) {
+                pinchStartRef.current = null;
+                return;
+            }
+        }
+
         if (isPanning) {
             setIsPanning(null);
             return;
@@ -2437,6 +2504,7 @@ export function BattleMapCanvas({
                     onPointerDown={handleCanvasPointerDown}
                     onPointerMove={handleCanvasPointerMove}
                     onPointerUp={handleCanvasPointerUp}
+                    onPointerCancel={handleCanvasPointerUp}
                     className={cn(
                         "w-full h-full touch-none",
                         activeTool === "pan" || isPanning

@@ -46,7 +46,7 @@ export function QuestLogPanel({ characterId, quests }: QuestLogPanelProps) {
                     Quest Log
                 </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-[400px] sm:w-[540px] flex flex-col p-0">
+            <SheetContent side="left" className="w-full sm:max-w-[540px] flex flex-col p-0">
                 <SheetHeader className="p-6 pb-2 border-b">
                     <div className="flex items-center justify-between">
                         <SheetTitle>Quest Log</SheetTitle>
