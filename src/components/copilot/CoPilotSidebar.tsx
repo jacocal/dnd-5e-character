@@ -12,29 +12,13 @@ import {
     Swords,
     Shield,
     BookOpen,
-    Loader2,
-    Wrench,
     Compass,
-    X,
     Trash2
 } from "lucide-react";
-import { A2UiRenderer, A2UiSurfacePayload } from "@/components/a2ui/A2UiRenderer";
-import { CoPilotMarkdown, CoPilotEntityHints } from "./CoPilotMarkdown";
-import {
-    LlmSettingsModal,
-    LlmConnectionConfig,
-    DEFAULT_LLM_CONFIG,
-    loadSavedLlmConfig
-} from "./LlmSettingsModal";
-
-interface ChatTurn {
-    id: string;
-    role: "user" | "assistant";
-    content: string;
-    toolCalls?: string[];
-    surfaces?: A2UiSurfacePayload[];
-    usedSurfaceIds?: string[];
-}
+import { CoPilotEntityHints } from "./CoPilotMarkdown";
+import { LlmSettingsModal } from "./LlmSettingsModal";
+import { useAgUiChat } from "./useAgUiChat";
+import { AgUiTurnList } from "./AgUiTurnList";
 
 interface CoPilotSidebarProps {
     characterId: number;
@@ -60,20 +44,28 @@ export function CoPilotSidebar({
     onCreateExtractedQuest
 }: CoPilotSidebarProps) {
     const [open, setOpen] = useState(false);
-    const [llmConfig, setLlmConfig] = useState<LlmConnectionConfig>(DEFAULT_LLM_CONFIG);
     const [targetAcInput, setTargetAcInput] = useState<string>("15");
     const targetAc = (() => {
         const n = parseInt(targetAcInput, 10);
         return Number.isFinite(n) ? Math.max(5, Math.min(30, n)) : 15;
     })();
     const [input, setInput] = useState("");
-    const [isStreaming, setIsStreaming] = useState(false);
-    const [turns, setTurns] = useState<ChatTurn[]>([]);
     const scrollRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        setLlmConfig(loadSavedLlmConfig());
-    }, []);
+    const {
+        llmConfig,
+        setLlmConfig,
+        turns,
+        isStreaming,
+        sendMessage,
+        clearTurns,
+        markSurfaceUsed,
+        dismissSurface
+    } = useAgUiChat({
+        endpoint: "/api/ag-ui/chat",
+        idPrefix: "player",
+        errorLabel: "Co-Pilot connection error"
+    });
 
     useEffect(() => {
         if (scrollRef.current) {
@@ -81,139 +73,14 @@ export function CoPilotSidebar({
         }
     }, [turns, isStreaming]);
 
-    const markSurfaceUsed = (turnId: string, surfaceId: string) => {
-        setTurns((prev) =>
-            prev.map((t) => {
-                if (t.id !== turnId) return t;
-                const existing = t.usedSurfaceIds || [];
-                if (existing.includes(surfaceId)) return t;
-                return { ...t, usedSurfaceIds: [...existing, surfaceId] };
-            })
-        );
-    };
-
-    const dismissSurface = (turnId: string, surfaceId: string) => {
-        setTurns((prev) =>
-            prev.map((t) =>
-                t.id === turnId
-                    ? { ...t, surfaces: (t.surfaces || []).filter((s) => s.surfaceId !== surfaceId) }
-                    : t
-            )
-        );
-    };
-
-    const sendQuery = async (promptText: string, requestedHelper?: string) => {
+    const sendQuery = (promptText: string, requestedHelper?: string) => {
         if (!promptText.trim() || isStreaming) return;
-
-        // Clean up any unused A2UI action boxes from previous turns so they disappear once the conversation moves on
-        const prunedHistory = turns.map((t) => {
-            if (t.role !== "assistant" || !t.surfaces || t.surfaces.length === 0) return t;
-            const used = new Set(t.usedSurfaceIds || []);
-            return {
-                ...t,
-                surfaces: t.surfaces.filter((s) => used.has(s.surfaceId))
-            };
-        });
-
-        const userTurn: ChatTurn = {
-            id: `user-${Date.now()}`,
-            role: "user",
-            content: promptText.trim()
-        };
-        const assistantTurnId = `assistant-${Date.now() + 1}`;
-        const initialAssistantTurn: ChatTurn = {
-            id: assistantTurnId,
-            role: "assistant",
-            content: "",
-            toolCalls: [],
-            surfaces: [],
-            usedSurfaceIds: []
-        };
-
-        const updatedHistory = [...prunedHistory, userTurn];
-        setTurns([...updatedHistory, initialAssistantTurn]);
         setInput("");
-        setIsStreaming(true);
-
-        try {
-            const response = await fetch("/api/ag-ui/chat", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    ...(llmConfig.apiKey ? { "X-LLM-Api-Key": llmConfig.apiKey } : {})
-                },
-                body: JSON.stringify({
-                    characterId,
-                    targetAc,
-                    requestedHelper,
-                    llmConfig,
-                    messages: updatedHistory.map((t) => ({
-                        role: t.role,
-                        content: t.content
-                    }))
-                })
-            });
-
-            if (!response.ok || !response.body) {
-                throw new Error(`HTTP ${response.status}`);
-            }
-
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = "";
-
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-
-                const lines = buffer.split("\n\n");
-                buffer = lines.pop() || "";
-
-                for (const block of lines) {
-                    const dataLine = block
-                        .split("\n")
-                        .find((l) => l.startsWith("data: "));
-                    if (!dataLine) continue;
-
-                    try {
-                        const evt = JSON.parse(dataLine.slice(6));
-                        setTurns((prev) =>
-                            prev.map((turn) => {
-                                if (turn.id !== assistantTurnId) return turn;
-                                if (evt.type === "TOOL_CALL_START") {
-                                    const nextTools = [...(turn.toolCalls || []), evt.toolCallName];
-                                    return { ...turn, toolCalls: nextTools };
-                                }
-                                if (evt.type === "CUSTOM" && evt.name === "a2ui_surface" && evt.value) {
-                                    const nextSurfaces = [...(turn.surfaces || []), evt.value as A2UiSurfacePayload];
-                                    return { ...turn, surfaces: nextSurfaces };
-                                }
-                                if (evt.type === "TEXT_MESSAGE_CONTENT" && evt.delta) {
-                                    return { ...turn, content: turn.content + evt.delta };
-                                }
-                                if (evt.type === "RUN_ERROR") {
-                                    return { ...turn, content: `Error: ${evt.message}` };
-                                }
-                                return turn;
-                            })
-                        );
-                    } catch {
-                        // Ignore malformed chunk
-                    }
-                }
-            }
-        } catch (err: any) {
-            setTurns((prev) =>
-                prev.map((turn) =>
-                    turn.id === assistantTurnId
-                        ? { ...turn, content: `Co-Pilot connection error: ${err.message}` }
-                        : turn
-                )
-            );
-        } finally {
-            setIsStreaming(false);
-        }
+        void sendMessage(promptText, {
+            characterId,
+            targetAc,
+            requestedHelper
+        });
     };
 
     return (
@@ -259,7 +126,7 @@ export function CoPilotSidebar({
                                     variant="ghost"
                                     size="sm"
                                     className="h-8 sm:h-7 px-2 text-[11px] text-slate-400 hover:text-white"
-                                    onClick={() => setTurns([])}
+                                    onClick={clearTurns}
                                     title="Clear conversation"
                                 >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -400,110 +267,24 @@ export function CoPilotSidebar({
                         </div>
                     )}
 
-                    {turns.map((turn) => (
-                        <div key={turn.id} className="space-y-2.5">
-                            {turn.role === "user" ? (
-                                <div className="flex justify-end">
-                                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-3.5 py-2 bg-indigo-600 text-white text-xs leading-relaxed">
-                                        {turn.content}
-                                    </div>
-                                </div>
-                            ) : (
-                                <div className="space-y-2.5">
-                                    {/* AG-UI Tool Call Pills */}
-                                    {turn.toolCalls && turn.toolCalls.length > 0 && (
-                                        <div className="flex flex-wrap gap-1.5">
-                                            {turn.toolCalls.map((tc, i) => (
-                                                <span
-                                                    key={i}
-                                                    className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-mono"
-                                                >
-                                                    <Wrench className="w-2.5 h-2.5 text-indigo-400" />
-                                                    {tc}()
-                                                </span>
-                                            ))}
-                                        </div>
-                                    )}
-
-                                    {/* Streamed Assistant Rich Markdown with D&D Entity Pills */}
-                                    {turn.content && (
-                                        <div className="rounded-2xl rounded-tl-sm p-3.5 bg-slate-900/95 border border-slate-800 shadow-sm">
-                                            <CoPilotMarkdown content={turn.content} entities={knownEntities} />
-                                        </div>
-                                    )}
-
-                                    {/* A2UI Declarative Helper Surfaces (Auto-cleared on next message if unused, or dismissible with ×) */}
-                                    {turn.surfaces && turn.surfaces.length > 0 && (
-                                        <div className="space-y-2.5">
-                                            {turn.surfaces.map((surface) => (
-                                                <div key={surface.surfaceId} className="relative group/a2ui">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => dismissSurface(turn.id, surface.surfaceId)}
-                                                        title="Dismiss action card"
-                                                        className="absolute top-2 right-2 z-10 p-1 rounded-md bg-slate-950/80 border border-slate-700/80 text-slate-400 hover:text-white hover:bg-slate-800 opacity-75 hover:opacity-100 transition-opacity"
-                                                    >
-                                                        <X className="w-3 h-3" />
-                                                    </button>
-                                                    <A2UiRenderer
-                                                        surface={surface}
-                                                        onOpenRollComposer={(req) => {
-                                                            markSurfaceUsed(turn.id, surface.surfaceId);
-                                                            setOpen(false);
-                                                            onOpenRollComposer(req);
-                                                        }}
-                                                        onQuickSimulatedRoll={(req) => {
-                                                            markSurfaceUsed(turn.id, surface.surfaceId);
-                                                            onQuickSimulatedRoll(req);
-                                                        }}
-                                                        onLearnAndPrepareSpell={
-                                                            onLearnAndPrepareSpell
-                                                                ? (spellId) => {
-                                                                      markSurfaceUsed(turn.id, surface.surfaceId);
-                                                                      onLearnAndPrepareSpell(spellId);
-                                                                  }
-                                                                : undefined
-                                                        }
-                                                        onAddQuestObjective={
-                                                            onAddQuestObjective
-                                                                ? (qId, desc) => {
-                                                                      markSurfaceUsed(turn.id, surface.surfaceId);
-                                                                      onAddQuestObjective(qId, desc);
-                                                                  }
-                                                                : undefined
-                                                        }
-                                                        onAddQuestLog={
-                                                            onAddQuestLog
-                                                                ? (qId, content) => {
-                                                                      markSurfaceUsed(turn.id, surface.surfaceId);
-                                                                      onAddQuestLog(qId, content);
-                                                                  }
-                                                                : undefined
-                                                        }
-                                                        onCreateExtractedQuest={
-                                                            onCreateExtractedQuest
-                                                                ? (qData) => {
-                                                                      markSurfaceUsed(turn.id, surface.surfaceId);
-                                                                      onCreateExtractedQuest(qData);
-                                                                  }
-                                                                : undefined
-                                                        }
-                                                    />
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-                        </div>
-                    ))}
-
-                    {isStreaming && (
-                        <div className="flex items-center gap-2 text-xs text-indigo-400 animate-pulse">
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            <span>Koog Co-Pilot is analyzing sheet & simulating dice outcomes...</span>
-                        </div>
-                    )}
+                    <AgUiTurnList
+                        turns={turns}
+                        isStreaming={isStreaming}
+                        streamingLabel="Koog Co-Pilot is analyzing sheet & simulating dice outcomes..."
+                        accent="indigo"
+                        entities={knownEntities}
+                        onDismissSurface={dismissSurface}
+                        onMarkSurfaceUsed={markSurfaceUsed}
+                        onOpenRollComposer={(req) => {
+                            setOpen(false);
+                            onOpenRollComposer(req);
+                        }}
+                        onQuickSimulatedRoll={onQuickSimulatedRoll}
+                        onLearnAndPrepareSpell={onLearnAndPrepareSpell}
+                        onAddQuestObjective={onAddQuestObjective}
+                        onAddQuestLog={onAddQuestLog}
+                        onCreateExtractedQuest={onCreateExtractedQuest}
+                    />
                 </div>
 
                 {/* Input Bar */}

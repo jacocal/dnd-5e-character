@@ -12,32 +12,15 @@ import {
     Store,
     FlaskConical,
     Skull,
-    Loader2,
-    Wrench,
     Sparkles,
-    X,
     Trash2,
     Users,
     ScrollText,
     Swords
 } from "lucide-react";
-import { A2UiRenderer, A2UiSurfacePayload } from "@/components/a2ui/A2UiRenderer";
-import { CoPilotMarkdown } from "./CoPilotMarkdown";
-import {
-    LlmSettingsModal,
-    LlmConnectionConfig,
-    DEFAULT_LLM_CONFIG,
-    loadSavedLlmConfig
-} from "./LlmSettingsModal";
-
-interface DmChatTurn {
-    id: string;
-    role: "user" | "assistant";
-    content: string;
-    toolCalls?: string[];
-    surfaces?: A2UiSurfacePayload[];
-    usedSurfaceIds?: string[];
-}
+import { LlmSettingsModal } from "./LlmSettingsModal";
+import { useAgUiChat } from "./useAgUiChat";
+import { AgUiTurnList } from "./AgUiTurnList";
 
 interface DmCoPilotSidebarProps {
     players: Array<{ id: number; name: string; level?: number; classSummary?: string }>;
@@ -67,11 +50,8 @@ export function DmCoPilotSidebar({
     onDispatchDmQuest
 }: DmCoPilotSidebarProps) {
     const [open, setOpen] = useState(false);
-    const [llmConfig, setLlmConfig] = useState<LlmConnectionConfig>(DEFAULT_LLM_CONFIG);
     const [itemCount, setItemCount] = useState<number>(5);
     const [input, setInput] = useState("");
-    const [isStreaming, setIsStreaming] = useState(false);
-    const [turns, setTurns] = useState<DmChatTurn[]>([]);
     const scrollRef = useRef<HTMLDivElement>(null);
 
     const avgLevel =
@@ -79,9 +59,20 @@ export function DmCoPilotSidebar({
             ? Math.max(1, Math.round(players.reduce((acc, p) => acc + (p.level || 1), 0) / players.length))
             : 3;
 
-    useEffect(() => {
-        setLlmConfig(loadSavedLlmConfig());
-    }, []);
+    const {
+        llmConfig,
+        setLlmConfig,
+        turns,
+        isStreaming,
+        sendMessage,
+        clearTurns,
+        markSurfaceUsed,
+        dismissSurface
+    } = useAgUiChat({
+        endpoint: "/api/ag-ui/dm/chat",
+        idPrefix: "dm",
+        errorLabel: "DM Prep Co-Pilot connection error"
+    });
 
     useEffect(() => {
         if (scrollRef.current) {
@@ -89,113 +80,14 @@ export function DmCoPilotSidebar({
         }
     }, [turns, isStreaming]);
 
-    const sendDmQuery = async (promptText: string, requestedHelper?: string) => {
+    const sendDmQuery = (promptText: string, requestedHelper?: string) => {
         if (!promptText.trim() || isStreaming) return;
-
-        // Auto-clear unused A2UI cards from earlier turns when sending a new prompt
-        const prunedHistory = turns.map((t) => {
-            if (t.role !== "assistant" || !t.surfaces || t.surfaces.length === 0) return t;
-            const used = new Set(t.usedSurfaceIds || []);
-            return { ...t, surfaces: t.surfaces.filter((s) => used.has(s.surfaceId)) };
-        });
-
-        const userTurn: DmChatTurn = {
-            id: `dm-user-${Date.now()}`,
-            role: "user",
-            content: promptText.trim()
-        };
-        const assistantTurnId = `dm-assistant-${Date.now() + 1}`;
-        const initialAssistantTurn: DmChatTurn = {
-            id: assistantTurnId,
-            role: "assistant",
-            content: "",
-            toolCalls: [],
-            surfaces: [],
-            usedSurfaceIds: []
-        };
-
-        const updatedHistory = [...prunedHistory, userTurn];
-        setTurns([...updatedHistory, initialAssistantTurn]);
         setInput("");
-        setIsStreaming(true);
-
-        try {
-            const response = await fetch("/api/ag-ui/dm/chat", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    ...(llmConfig.apiKey ? { "X-LLM-Api-Key": llmConfig.apiKey } : {})
-                },
-                body: JSON.stringify({
-                    partyLevel: avgLevel,
-                    requestedHelper,
-                    itemCount,
-                    llmConfig,
-                    messages: updatedHistory.map((t) => ({
-                        role: t.role,
-                        content: t.content
-                    }))
-                })
-            });
-
-            if (!response.ok || !response.body) {
-                throw new Error(`HTTP ${response.status}`);
-            }
-
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = "";
-
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-
-                const lines = buffer.split("\n\n");
-                buffer = lines.pop() || "";
-
-                for (const block of lines) {
-                    const dataLine = block.split("\n").find((l) => l.startsWith("data: "));
-                    if (!dataLine) continue;
-                    try {
-                        const evt = JSON.parse(dataLine.slice(6));
-                        setTurns((prev) =>
-                            prev.map((turn) => {
-                                if (turn.id !== assistantTurnId) return turn;
-                                if (evt.type === "TOOL_CALL_START") {
-                                    return { ...turn, toolCalls: [...(turn.toolCalls || []), evt.toolCallName] };
-                                }
-                                if (evt.type === "CUSTOM" && evt.name === "a2ui_surface" && evt.value) {
-                                    return {
-                                        ...turn,
-                                        surfaces: [...(turn.surfaces || []), evt.value as A2UiSurfacePayload]
-                                    };
-                                }
-                                if (evt.type === "TEXT_MESSAGE_CONTENT" && evt.delta) {
-                                    return { ...turn, content: turn.content + evt.delta };
-                                }
-                                if (evt.type === "RUN_ERROR") {
-                                    return { ...turn, content: `Error: ${evt.message}` };
-                                }
-                                return turn;
-                            })
-                        );
-                    } catch {
-                        // ignore malformed SSE chunk
-                    }
-                }
-            }
-        } catch (err: any) {
-            setTurns((prev) =>
-                prev.map((turn) =>
-                    turn.id === assistantTurnId
-                        ? { ...turn, content: `DM Forge connection error: ${err.message}` }
-                        : turn
-                )
-            );
-        } finally {
-            setIsStreaming(false);
-        }
+        void sendMessage(promptText, {
+            partyLevel: avgLevel,
+            requestedHelper,
+            itemCount
+        });
     };
 
     return (
@@ -239,7 +131,7 @@ export function DmCoPilotSidebar({
                                     variant="ghost"
                                     size="sm"
                                     className="h-8 sm:h-7 px-2 text-[11px] text-slate-400 hover:text-white"
-                                    onClick={() => setTurns([])}
+                                    onClick={clearTurns}
                                     title="Clear conversation"
                                 >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -455,114 +347,17 @@ export function DmCoPilotSidebar({
                         </div>
                     )}
 
-                    {turns.map((turn) => (
-                        <div key={turn.id} className="space-y-2.5">
-                            {turn.role === "user" ? (
-                                <div className="flex justify-end">
-                                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-3.5 py-2 bg-amber-600 text-white text-xs">
-                                        {turn.content}
-                                    </div>
-                                </div>
-                            ) : (
-                                <div className="space-y-2.5">
-                                    {turn.toolCalls && turn.toolCalls.length > 0 && (
-                                        <div className="flex flex-wrap gap-1.5">
-                                            {turn.toolCalls.map((tc, i) => (
-                                                <span
-                                                    key={i}
-                                                    className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-mono"
-                                                >
-                                                    <Wrench className="w-2.5 h-2.5 text-amber-400" />
-                                                    {tc}()
-                                                </span>
-                                            ))}
-                                        </div>
-                                    )}
-
-                                    {turn.content && (
-                                        <div className="rounded-2xl rounded-tl-sm p-3.5 bg-slate-900/95 border border-slate-800 shadow-sm">
-                                            <CoPilotMarkdown content={turn.content} />
-                                        </div>
-                                    )}
-
-                                    {turn.surfaces && turn.surfaces.length > 0 && (
-                                        <div className="space-y-2.5">
-                                            {turn.surfaces.map((surface) => (
-                                                <div key={surface.surfaceId} className="relative">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            setTurns((prev) =>
-                                                                prev.map((t) =>
-                                                                    t.id === turn.id
-                                                                        ? {
-                                                                              ...t,
-                                                                              surfaces: (t.surfaces || []).filter(
-                                                                                  (s) => s.surfaceId !== surface.surfaceId
-                                                                              )
-                                                                          }
-                                                                        : t
-                                                                )
-                                                            )
-                                                        }
-                                                        title="Dismiss forge card"
-                                                        className="absolute top-2 right-2 z-10 p-1 rounded-md bg-slate-950/80 border border-slate-700/80 text-slate-400 hover:text-white hover:bg-slate-800"
-                                                    >
-                                                        <X className="w-3 h-3" />
-                                                    </button>
-                                                    <A2UiRenderer
-                                                        surface={surface}
-                                                        dmPlayers={players}
-                                                        onCommitBulkItems={async (items, ids, isId) => {
-                                                            setTurns((prev) =>
-                                                                prev.map((t) =>
-                                                                    t.id === turn.id
-                                                                        ? {
-                                                                              ...t,
-                                                                              usedSurfaceIds: [
-                                                                                  ...(t.usedSurfaceIds || []),
-                                                                                  surface.surfaceId
-                                                                              ]
-                                                                          }
-                                                                        : t
-                                                                )
-                                                            );
-                                                            return onCommitBulkItems(items, ids, isId);
-                                                        }}
-                                                        onDispatchDmQuest={async (targetIds, questData) => {
-                                                            setTurns((prev) =>
-                                                                prev.map((t) =>
-                                                                    t.id === turn.id
-                                                                        ? {
-                                                                              ...t,
-                                                                              usedSurfaceIds: [
-                                                                                  ...(t.usedSurfaceIds || []),
-                                                                                  surface.surfaceId
-                                                                              ]
-                                                                          }
-                                                                        : t
-                                                                )
-                                                            );
-                                                            if (onDispatchDmQuest) {
-                                                                await onDispatchDmQuest(targetIds, questData);
-                                                            }
-                                                        }}
-                                                    />
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-                        </div>
-                    ))}
-
-                    {isStreaming && (
-                        <div className="flex items-center gap-2 text-xs text-amber-400 animate-pulse">
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            <span>Thinking &amp; running DM Prep tools...</span>
-                        </div>
-                    )}
+                    <AgUiTurnList
+                        turns={turns}
+                        isStreaming={isStreaming}
+                        streamingLabel="Thinking & running DM Prep tools..."
+                        accent="amber"
+                        onDismissSurface={dismissSurface}
+                        onMarkSurfaceUsed={markSurfaceUsed}
+                        dmPlayers={players}
+                        onCommitBulkItems={onCommitBulkItems}
+                        onDispatchDmQuest={onDispatchDmQuest}
+                    />
                 </div>
 
                 {/* DM Prompt Bar */}

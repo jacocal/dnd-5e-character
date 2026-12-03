@@ -47,6 +47,16 @@ class PostgresRepository(databaseUrl: String) {
             password = pass
             driverClassName = "org.postgresql.Driver"
             maximumPoolSize = 10
+            minimumIdle = 1
+            connectionTimeout = 8_000
+            validationTimeout = 3_000
+            idleTimeout = 120_000
+            keepaliveTime = 60_000
+            maxLifetime = 300_000
+            connectionTestQuery = "SELECT 1"
+            addDataSourceProperty("connectTimeout", "5")
+            addDataSourceProperty("socketTimeout", "15")
+            addDataSourceProperty("tcpKeepAlive", "true")
         }
         dataSource = HikariDataSource(config)
     }

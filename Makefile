@@ -13,7 +13,7 @@ YELLOW := \033[0;33m
 RED := \033[0;31m
 NC := \033[0m
 
-.PHONY: all check check-docker check-node check-env setup install db-start db-stop db-reset db-push db-seed db-dev-start db-dev-stop db-dev-push db-dev-seed db-dev-reset dev dev-isolated build start clean help shared-build
+.PHONY: all check check-docker check-node check-env setup install db-start db-stop db-reset db-push db-seed db-dev-start db-dev-stop db-dev-push db-dev-seed db-dev-reset dev dev-isolated dev-stop server-restart build start clean help shared-build
 
 DEV_DATABASE_URL := postgres://postgres:postgres@localhost:5434/dnd_character_dev_db
 
@@ -172,17 +172,23 @@ db-dev-reset:
 	@(docker compose -f docker-compose.dev.yml up -d 2>/dev/null || docker-compose -f docker-compose.dev.yml up -d)
 	@echo "$(GREEN)✓ Isolated dev database reset$(NC)"
 
-## dev-isolated: Start Ktor (:8081) + Next.js (:3000) pointed at the isolated dev database (port 5434)
+## dev-isolated: Start Ktor (:8081) + Next.js (:3000) pointed at the isolated dev database (port 5434) with clean Ctrl+C teardown
 dev-isolated: db-dev-start
 	@echo "Ensuring Kotlin/Ktor backend distribution is built..."
 	@if [ ! -f server/build/install/server/bin/server ]; then \
 		JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./gradlew :server:installDist --no-daemon; \
 	fi
-	@echo "Starting Kotlin/Ktor backend against isolated dev DB (5434)..."
-	@pkill -f "server/build/install/server" 2>/dev/null || true
-	@DATABASE_URL=$(DEV_DATABASE_URL) JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./server/build/install/server/bin/server > /tmp/dnd-ktor-dev-server.log 2>&1 &
-	@echo "Starting Next.js dev server against isolated dev DB (5434)..."
-	@DATABASE_URL=$(DEV_DATABASE_URL) npm run dev
+	@echo "Starting Kotlin/Ktor backend (:8081) + Next.js (:3000) against isolated dev DB (5434)..."
+	@bash -c ' \
+		set -a; [ -f .env ] && source .env; set +a; \
+		export DATABASE_URL="$(DEV_DATABASE_URL)"; \
+		pkill -f "server/build/install/server" 2>/dev/null || true; \
+		sleep 0.5; \
+		JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./server/build/install/server/bin/server > /tmp/dnd-ktor-dev-server.log 2>&1 & \
+		KTOR_PID=$$!; \
+		trap "echo \"Stopping Ktor ($$KTOR_PID)...\"; kill $$KTOR_PID 2>/dev/null || true" EXIT INT TERM; \
+		npm run dev \
+	'
 
 # ============================================================================
 # KOTLIN SHARED MODULE
@@ -204,18 +210,40 @@ server:
 # DEVELOPMENT & BUILD
 # ============================================================================
 
-## dev: Start the development server (Ktor backend on :8081 + Next.js on :3000)
+## dev: Start the development server (Ktor backend on :8081 + Next.js on :3000) with clean Ctrl+C teardown
 dev:
 	@echo "Ensuring Kotlin/Ktor backend distribution is built..."
 	@if [ ! -f server/build/install/server/bin/server ]; then \
 		JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./gradlew :server:installDist --no-daemon; \
 	fi
-	@if ! lsof -i :8081 > /dev/null 2>&1; then \
-		echo "Starting Kotlin/Ktor backend server on port 8081..."; \
+	@echo "Starting Kotlin/Ktor backend (:8081) + Next.js (:3000) using .env..."
+	@bash -c ' \
+		set -a; [ -f .env ] && source .env; set +a; \
+		pkill -f "server/build/install/server" 2>/dev/null || true; \
+		sleep 0.5; \
 		JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./server/build/install/server/bin/server > /tmp/dnd-ktor-server.log 2>&1 & \
-	fi
-	@echo "Starting Next.js development server on port 3000..."
-	@npm run dev
+		KTOR_PID=$$!; \
+		trap "echo \"Stopping Ktor ($$KTOR_PID)...\"; kill $$KTOR_PID 2>/dev/null || true" EXIT INT TERM; \
+		npm run dev \
+	'
+
+## dev-stop: Stop any running background Ktor backend server on port 8081
+dev-stop:
+	@echo "Stopping Kotlin/Ktor backend server..."
+	@pkill -f "server/build/install/server" 2>/dev/null || true
+	@echo "$(GREEN)✓ Ktor backend stopped$(NC)"
+
+## server-restart: Rebuild Ktor distribution and restart background Ktor server on port 8081
+server-restart:
+	@echo "Rebuilding and restarting Kotlin/Ktor backend server..."
+	@JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./gradlew :server:installDist --no-daemon
+	@bash -c ' \
+		set -a; [ -f .env ] && source .env; set +a; \
+		pkill -f "server/build/install/server" 2>/dev/null || true; \
+		sleep 0.5; \
+		JAVA_HOME=/opt/homebrew/opt/openjdk@21 nohup ./server/build/install/server/bin/server > /tmp/dnd-ktor-server.log 2>&1 < /dev/null & \
+	'
+	@echo "$(GREEN)✓ Ktor backend restarted (log: /tmp/dnd-ktor-server.log)$(NC)"
 
 ## build: Build the production application
 build: check

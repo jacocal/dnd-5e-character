@@ -21,7 +21,7 @@ import {
 import { Settings2, RefreshCw, CheckCircle2, AlertCircle, Server, Cloud } from "lucide-react";
 
 export interface LlmConnectionConfig {
-    provider: "ollama" | "openai-compatible" | "gemini" | "openai" | "anthropic" | "openrouter";
+    provider: "ollama" | "ollama-cloud" | "openai-compatible" | "gemini" | "openai" | "anthropic" | "openrouter";
     baseUrl: string;
     model: string;
     apiKey?: string;
@@ -35,6 +35,7 @@ export const DEFAULT_LLM_CONFIG: LlmConnectionConfig = {
 };
 
 const STORAGE_KEY = "dnd_copilot_llm_config_v2";
+export const LLM_CONFIG_CHANGED_EVENT = "dnd-copilot-llm-config-changed";
 
 export function loadSavedLlmConfig(): LlmConnectionConfig {
     if (typeof window === "undefined") return DEFAULT_LLM_CONFIG;
@@ -47,9 +48,55 @@ export function loadSavedLlmConfig(): LlmConnectionConfig {
     }
 }
 
+export async function fetchServerDefaultLlmConfig(): Promise<{
+    config: LlmConnectionConfig;
+    discoveredModels: string[];
+    reachable: boolean;
+}> {
+    try {
+        const resp = await fetch("/api/ag-ui/defaults");
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        return {
+            config: {
+                provider: "ollama",
+                baseUrl: data.baseUrl || DEFAULT_LLM_CONFIG.baseUrl,
+                model: data.model || DEFAULT_LLM_CONFIG.model,
+                apiKey: "",
+            },
+            discoveredModels: Array.isArray(data.discoveredModels) ? data.discoveredModels : [],
+            reachable: !!data.reachable,
+        };
+    } catch {
+        return { config: DEFAULT_LLM_CONFIG, discoveredModels: [], reachable: false };
+    }
+}
+
+export async function loadEffectiveLlmConfig(): Promise<LlmConnectionConfig> {
+    if (typeof window !== "undefined") {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+            try {
+                return { ...DEFAULT_LLM_CONFIG, ...JSON.parse(raw) };
+            } catch {
+                // fall through to server defaults
+            }
+        }
+    }
+    const { config } = await fetchServerDefaultLlmConfig();
+    return config;
+}
+
 export function saveLlmConfig(cfg: LlmConnectionConfig) {
     if (typeof window === "undefined") return;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+    window.dispatchEvent(new CustomEvent(LLM_CONFIG_CHANGED_EVENT, { detail: cfg }));
+}
+
+export function clearSavedLlmConfig() {
+    if (typeof window === "undefined") return;
+    localStorage.removeItem(STORAGE_KEY);
+    window.dispatchEvent(new CustomEvent(LLM_CONFIG_CHANGED_EVENT));
 }
 
 export function LlmSettingsModal({
@@ -63,15 +110,48 @@ export function LlmSettingsModal({
     const [draft, setDraft] = useState<LlmConnectionConfig>(config);
     const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
     const [discovering, setDiscovering] = useState(false);
+    const [useCustomCloudModel, setUseCustomCloudModel] = useState(false);
     const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
     useEffect(() => {
         setDraft(config);
     }, [config]);
 
+    // Auto-discover available models when opening the modal in Local LAN mode
+    useEffect(() => {
+        if (!open) return;
+        const isLan = draft.provider === "ollama" || draft.provider === "openai-compatible";
+        if (!isLan || discoveredModels.length > 0) return;
+        let cancelled = false;
+        setDiscovering(true);
+        const params = new URLSearchParams({
+            provider: draft.provider,
+            baseUrl: draft.baseUrl,
+        });
+        fetch(`/api/ag-ui/models?${params.toString()}`)
+            .then((r) => r.json())
+            .then((data) => {
+                if (cancelled) return;
+                if (data.reachable && Array.isArray(data.models) && data.models.length > 0) {
+                    setDiscoveredModels(data.models);
+                    setDraft((prev) =>
+                        data.models.includes(prev.model) ? prev : { ...prev, model: data.models[0] }
+                    );
+                }
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (!cancelled) setDiscovering(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [open, draft.provider, draft.baseUrl]);
+
     const handleProviderChange = (provider: LlmConnectionConfig["provider"]) => {
         const defaultUrls: Record<string, string> = {
             ollama: "http://localhost:11434",
+            "ollama-cloud": "https://ollama.com",
             "openai-compatible": "http://localhost:1234/v1",
             gemini: "https://generativelanguage.googleapis.com",
             openai: "https://api.openai.com/v1",
@@ -80,12 +160,15 @@ export function LlmSettingsModal({
         };
         const defaultModels: Record<string, string> = {
             ollama: "qwen3.5:0.8b",
+            "ollama-cloud": "gpt-oss:120b",
             "openai-compatible": "local-model",
             gemini: "gemini-2.5-flash",
             openai: "gpt-4o-mini",
             anthropic: "claude-3-7-sonnet-latest",
             openrouter: "anthropic/claude-3.7-sonnet",
         };
+        setDiscoveredModels([]);
+        setUseCustomCloudModel(false);
         setDraft((prev) => ({
             ...prev,
             provider,
@@ -93,6 +176,26 @@ export function LlmSettingsModal({
             model: defaultModels[provider] || prev.model,
         }));
         setStatusMsg(null);
+    };
+
+    const handleResetLanDefault = async () => {
+        setDiscovering(true);
+        setStatusMsg(null);
+        try {
+            clearSavedLlmConfig();
+            const { config: lanCfg, discoveredModels: found, reachable } = await fetchServerDefaultLlmConfig();
+            setDraft(lanCfg);
+            setDiscoveredModels(found);
+            onChange(lanCfg);
+            setStatusMsg({
+                ok: reachable,
+                text: reachable
+                    ? `Loaded LAN default (${lanCfg.baseUrl}) • Found ${found.length} model(s).`
+                    : `Loaded .env LAN default (${lanCfg.baseUrl}) — server currently unreachable.`,
+            });
+        } finally {
+            setDiscovering(false);
+        }
     };
 
     const handleDiscover = async () => {
@@ -172,8 +275,9 @@ export function LlmSettingsModal({
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent className="z-[70] bg-slate-900 border-slate-700 text-slate-100">
-                                <SelectItem value="ollama">Local Network — Ollama (LAN / Localhost)</SelectItem>
+                                <SelectItem value="ollama">Local Network — Ollama (LAN / .env Default)</SelectItem>
                                 <SelectItem value="openai-compatible">Local Network — LM Studio / vLLM / llama.cpp</SelectItem>
+                                <SelectItem value="ollama-cloud">Cloud BYOK — Ollama Cloud (ollama.com)</SelectItem>
                                 <SelectItem value="gemini">Cloud BYOK — Google Gemini</SelectItem>
                                 <SelectItem value="openai">Cloud BYOK — OpenAI</SelectItem>
                                 <SelectItem value="anthropic">Cloud BYOK — Anthropic Claude</SelectItem>
@@ -240,14 +344,25 @@ export function LlmSettingsModal({
                     )}
 
                     <div className="space-y-1.5">
-                        <Label className="text-slate-300">Model Name</Label>
-                        {discoveredModels.length > 0 ? (
+                        <div className="flex items-center justify-between">
+                            <Label className="text-slate-300">Model Name</Label>
+                            {!isLocalLan && discoveredModels.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setUseCustomCloudModel((v) => !v)}
+                                    className="text-[10px] text-indigo-400 hover:text-indigo-300 underline"
+                                >
+                                    {useCustomCloudModel ? "Pick from list" : "Type custom model"}
+                                </button>
+                            )}
+                        </div>
+                        {discoveredModels.length > 0 && (isLocalLan || !useCustomCloudModel) ? (
                             <Select
-                                value={draft.model}
+                                value={discoveredModels.includes(draft.model) ? draft.model : discoveredModels[0]}
                                 onValueChange={(v) => setDraft({ ...draft, model: v })}
                             >
                                 <SelectTrigger className="bg-slate-900 border-slate-700 text-slate-100">
-                                    <SelectValue />
+                                    <SelectValue placeholder="Pick a discovered model..." />
                                 </SelectTrigger>
                                 <SelectContent className="z-[70] bg-slate-900 border-slate-700 text-slate-100">
                                     {discoveredModels.map((m) => (
@@ -261,8 +376,8 @@ export function LlmSettingsModal({
                             <Input
                                 value={draft.model}
                                 onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-                                placeholder="llama3.1:8b or gemini-2.5-flash"
-                                className="bg-slate-900 border-slate-700 text-slate-100 font-mono text-xs"
+                                placeholder={draft.provider === "ollama-cloud" ? "gpt-oss:120b or qwen3-coder:480b" : "qwen3.5:4b or gemini-2.5-flash"}
+                                className="bg-slate-900 border-slate-700 text-slate-100 font-mono text-base sm:text-xs"
                             />
                         )}
                     </div>
@@ -284,24 +399,36 @@ export function LlmSettingsModal({
                         </div>
                     )}
 
-                    <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800 flex-wrap">
                         <Button
                             type="button"
-                            variant="ghost"
+                            variant="outline"
                             size="sm"
-                            onClick={() => setOpen(false)}
-                            className="text-slate-400"
+                            onClick={handleResetLanDefault}
+                            disabled={discovering}
+                            className="border-slate-700 bg-slate-900 text-slate-300 hover:text-white text-[11px]"
                         >
-                            Cancel
+                            Use LAN Default
                         </Button>
-                        <Button
-                            type="button"
-                            size="sm"
-                            onClick={handleSave}
-                            className="bg-indigo-600 hover:bg-indigo-500 text-white"
-                        >
-                            Save Connection
-                        </Button>
+                        <div className="flex gap-2 ml-auto">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setOpen(false)}
+                                className="text-slate-400"
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={handleSave}
+                                className="bg-indigo-600 hover:bg-indigo-500 text-white"
+                            >
+                                Save Connection
+                            </Button>
+                        </div>
                     </div>
                 </div>
             </DialogContent>

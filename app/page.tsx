@@ -16,8 +16,35 @@ import { Badge } from "@/components/ui/badge";
 import { getAllCharacters } from "@/db/queries";
 import { DeleteCharacterButton } from "./DeleteCharacterButton";
 
+export const dynamic = "force-dynamic";
+
+async function fetchResolvedKmpSheets(): Promise<Map<number, any>> {
+    const ktorPort = process.env.KTOR_PORT || "8081";
+    const ktorUrl = process.env.KTOR_INTERNAL_URL || `http://127.0.0.1:${ktorPort}`;
+    try {
+        const resp = await fetch(`${ktorUrl}/api/engine/characters`, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(3000)
+        });
+        if (!resp.ok) return new Map();
+        const sheets: any[] = await resp.json();
+        const map = new Map<number, any>();
+        for (const sh of sheets || []) {
+            if (sh?.character?.id != null) {
+                map.set(sh.character.id, sh);
+            }
+        }
+        return map;
+    } catch {
+        return new Map();
+    }
+}
+
 export default async function Home() {
-    const characters = await getAllCharacters();
+    const [characters, resolvedSheetById] = await Promise.all([
+        getAllCharacters(),
+        fetchResolvedKmpSheets()
+    ]);
 
     return (
         <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col justify-between p-4 sm:p-8">
@@ -99,6 +126,7 @@ export default async function Home() {
                 ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {characters.map((char: any) => {
+                            const resolvedSheet = resolvedSheetById.get(char.id);
                             const classLabels = (char.classes || []).map((c: any) => {
                                 const cName = c.class?.name || c.classId || "Adventurer";
                                 const sName = c.subclass?.name ? ` (${c.subclass.name})` : "";
@@ -107,18 +135,27 @@ export default async function Home() {
                             const classText = classLabels.length > 0 ? classLabels.join(" / ") : `Lvl ${char.level} Adventurer`;
                             const raceName = char.raceEntry?.name || char.raceId || "Unknown Lineage";
                             const bgName = char.background?.name || char.backgroundId || "Adventurer";
-                            const hpPct = char.hpMax > 0 ? Math.min(100, Math.max(0, Math.round((char.hpCurrent / char.hpMax) * 100))) : 100;
+                            const effectiveHpMax = resolvedSheet?.character?.hpMax ?? char.hpMax;
+                            const effectiveHpCurrent = resolvedSheet?.character?.hpCurrent ?? char.hpCurrent;
+                            const effectiveTempHp = resolvedSheet?.character?.tempHp ?? char.tempHp;
+                            const hpPct = effectiveHpMax > 0 ? Math.min(100, Math.max(0, Math.round((effectiveHpCurrent / effectiveHpMax) * 100))) : 100;
                             const dexMod = Math.floor(((char.dex || 10) - 10) / 2);
-                            const approxAc = char.armorClass || 10 + dexMod;
+                            const resolvedAc = resolvedSheet?.combatStats?.armorClass ?? (char.armorClass || 10 + dexMod);
+                            const acBreakdown = resolvedSheet?.combatStats?.armorClassBreakdown || (char.armorClass ? "Manual AC" : `10 + ${dexMod} (DEX)`);
 
+                            const resolvedAbilities: any[] = resolvedSheet?.abilityScores || [];
                             const stats = [
-                                { k: "STR", v: char.str },
-                                { k: "DEX", v: char.dex },
-                                { k: "CON", v: char.con },
-                                { k: "INT", v: char.int },
-                                { k: "WIS", v: char.wis },
-                                { k: "CHA", v: char.cha }
-                            ];
+                                { k: "STR", key: "str", v: char.str },
+                                { k: "DEX", key: "dex", v: char.dex },
+                                { k: "CON", key: "con", v: char.con },
+                                { k: "INT", key: "int", v: char.int },
+                                { k: "WIS", key: "wis", v: char.wis },
+                                { k: "CHA", key: "cha", v: char.cha }
+                            ].map((st) => {
+                                const resolved = resolvedAbilities.find((a) => a.ability?.toLowerCase() === st.key);
+                                const mod = resolved?.modifier ?? Math.floor(((st.v || 10) - 10) / 2);
+                                return { k: st.k, mod };
+                            });
 
                             return (
                                 <div
@@ -155,10 +192,13 @@ export default async function Home() {
 
                                             {/* Quick Vitals Badges */}
                                             <div className="flex items-center gap-2 shrink-0">
-                                                <div className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center">
+                                                <div
+                                                    title={acBreakdown}
+                                                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center"
+                                                >
                                                     <div className="text-[9px] font-bold uppercase text-slate-400">AC</div>
                                                     <div className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">
-                                                        {approxAc}
+                                                        {resolvedAc}
                                                     </div>
                                                 </div>
                                             </div>
@@ -172,8 +212,8 @@ export default async function Home() {
                                                     Hit Points
                                                 </span>
                                                 <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                                                    {char.hpCurrent} / {char.hpMax} HP
-                                                    {char.tempHp > 0 ? ` (+${char.tempHp} Temp)` : ""}
+                                                    {effectiveHpCurrent} / {effectiveHpMax} HP
+                                                    {effectiveTempHp > 0 ? ` (+${effectiveTempHp} Temp)` : ""}
                                                 </span>
                                             </div>
                                             <div className="h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
@@ -192,20 +232,17 @@ export default async function Home() {
 
                                         {/* 6 Ability Score Mini-Pills */}
                                         <div className="grid grid-cols-6 gap-1.5 pt-1">
-                                            {stats.map((st) => {
-                                                const mod = Math.floor(((st.v || 10) - 10) / 2);
-                                                return (
-                                                    <div
-                                                        key={st.k}
-                                                        className="py-1 px-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800 text-center"
-                                                    >
-                                                        <div className="text-[9px] font-bold text-slate-400">{st.k}</div>
-                                                        <div className="text-xs font-bold font-mono text-slate-800 dark:text-slate-200">
-                                                            {mod >= 0 ? `+${mod}` : mod}
-                                                        </div>
+                                            {stats.map((st) => (
+                                                <div
+                                                    key={st.k}
+                                                    className="py-1 px-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800 text-center"
+                                                >
+                                                    <div className="text-[9px] font-bold text-slate-400">{st.k}</div>
+                                                    <div className="text-xs font-bold font-mono text-slate-800 dark:text-slate-200">
+                                                        {st.mod >= 0 ? `+${st.mod}` : st.mod}
                                                     </div>
-                                                );
-                                            })}
+                                                </div>
+                                            ))}
                                         </div>
                                     </Link>
 
