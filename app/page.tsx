@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { getAllCharacters } from "@/db/queries";
 import { DeleteCharacterButton } from "./DeleteCharacterButton";
+import { ImportCharacterButton } from "@/components/character/ImportCharacterButton";
 
 export const dynamic = "force-dynamic";
 
@@ -77,6 +78,7 @@ export default async function Home() {
                                 Create Hero
                             </Button>
                         </Link>
+                        <ImportCharacterButton />
                         <Link href="/map">
                             <Button variant="outline" className="gap-2 font-semibold border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
                                 <Compass size={15} className="text-emerald-500" />

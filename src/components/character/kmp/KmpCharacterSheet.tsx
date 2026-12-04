@@ -29,6 +29,12 @@ import { KmpLevelUpFlow } from "@/components/character/kmp/KmpLevelUpFlow";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger
+} from "@/components/ui/dropdown-menu";
+import {
     ArrowLeft,
     Moon,
     Sun,
@@ -46,7 +52,10 @@ import {
     ChevronUp,
     Heart,
     Shield,
-    Compass
+    Compass,
+    Download,
+    Printer,
+    FileJson
 } from "lucide-react";
 import Link from "next/link";
 import { fetchClasses } from "@/app/actions";
@@ -315,6 +324,44 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                             onClearExternalOpenQuestId={() => setOpenQuestIdFromHud(null)}
                         />
                         <KmpTurnCheatSheet />
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-8 gap-1 text-xs"
+                                    title="Export Character (Print / Save as PDF or JSON Backup)"
+                                >
+                                    <Download size={14} className="text-emerald-500" />
+                                    <span className="hidden sm:inline">Export</span>
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-52">
+                                <DropdownMenuItem
+                                    className="cursor-pointer gap-2 text-xs"
+                                    onSelect={() => {
+                                        window.open(`/character/${characterId}/print`, "_blank", "noopener,noreferrer");
+                                    }}
+                                >
+                                    <Printer className="w-3.5 h-3.5 text-indigo-500" />
+                                    Print / Save as PDF
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    className="cursor-pointer gap-2 text-xs"
+                                    onSelect={() => {
+                                        const a = document.createElement("a");
+                                        a.href = `/api/engine/characters/${characterId}/export`;
+                                        a.download = "";
+                                        document.body.appendChild(a);
+                                        a.click();
+                                        document.body.removeChild(a);
+                                    }}
+                                >
+                                    <FileJson className="w-3.5 h-3.5 text-emerald-500" />
+                                    Download JSON Backup
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                         <KmpLevelUpFlow classes={classes} />
                     </div>
                 </div>
