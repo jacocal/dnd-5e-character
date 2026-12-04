@@ -2316,36 +2316,48 @@ export function BattleMapCanvas({
 
                         {role === "dm" && (
                             <>
-                                {/* DM Controller Assignment Dropdown */}
-                                <div className="flex items-center gap-1 mr-1">
-                                    <span className="text-[10px] font-bold uppercase text-slate-400">
-                                        Control:
-                                    </span>
-                                    <Select
-                                        value={String(selectedToken.characterId ?? 0)}
-                                        onValueChange={(val) => {
-                                            const num = parseInt(val, 10) || 0;
-                                            sendMapCommand({
-                                                type: "ASSIGN_TOKEN_CONTROLLER",
-                                                tokenId: selectedToken.id,
-                                                intValue: num
-                                            });
-                                        }}
+                                {/* DM Controller Assignment Dropdown (Locked on canonical player hero tokens; assignable on companions/NPCs/enemies) */}
+                                {selectedToken.tokenType === "player" && selectedToken.id.startsWith("char-") ? (
+                                    <div
+                                        className="flex items-center gap-1 mr-1 px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-300"
+                                        title="Player hero tokens stay bound to their character sheet (DM can always move any token)"
                                     >
-                                        <SelectTrigger className="h-6 text-[10px] w-36 bg-slate-950 border-slate-700 text-slate-200">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent className="bg-slate-900 border-slate-700 text-slate-100">
-                                            <SelectItem value="0">DM Only</SelectItem>
-                                            <SelectItem value="-1">All Players (Shared)</SelectItem>
-                                            {partyCharacters.map((pc) => (
-                                                <SelectItem key={pc.id} value={String(pc.id)}>
-                                                    {pc.name} (#{pc.id})
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                </div>
+                                        <span className="font-bold uppercase text-slate-500">Hero:</span>
+                                        <span className="font-semibold text-indigo-300 truncate max-w-[120px]">
+                                            {selectedToken.name}
+                                        </span>
+                                    </div>
+                                ) : (
+                                    <div className="flex items-center gap-1 mr-1">
+                                        <span className="text-[10px] font-bold uppercase text-slate-400">
+                                            Control:
+                                        </span>
+                                        <Select
+                                            value={String(selectedToken.characterId ?? 0)}
+                                            onValueChange={(val) => {
+                                                const num = parseInt(val, 10) || 0;
+                                                sendMapCommand({
+                                                    type: "ASSIGN_TOKEN_CONTROLLER",
+                                                    tokenId: selectedToken.id,
+                                                    intValue: num
+                                                });
+                                            }}
+                                        >
+                                            <SelectTrigger className="h-6 text-[10px] w-36 bg-slate-950 border-slate-700 text-slate-200">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent className="bg-slate-900 border-slate-700 text-slate-100">
+                                                <SelectItem value="0">DM Only</SelectItem>
+                                                <SelectItem value="-1">All Players (Shared)</SelectItem>
+                                                {partyCharacters.map((pc) => (
+                                                    <SelectItem key={pc.id} value={String(pc.id)}>
+                                                        {pc.name} (#{pc.id})
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                )}
 
                                 <Button
                                     size="sm"
