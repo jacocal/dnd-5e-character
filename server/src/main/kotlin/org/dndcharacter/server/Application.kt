@@ -17,8 +17,14 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import org.dndcharacter.server.ai.AgUiChatRequest
 import org.dndcharacter.server.ai.DmAgUiChatRequest
@@ -27,6 +33,32 @@ import org.dndcharacter.server.db.PostgresRepository
 import org.dndcharacter.shared.engine.GameEngine
 import org.dndcharacter.shared.engine.RollResolver
 import org.dndcharacter.shared.model.*
+
+@Serializable
+data class CharacterExportSummary(
+    val armorClass: Int,
+    val initiative: Int,
+    val speed: Int,
+    val proficiencyBonus: Int,
+    val passivePerception: Int,
+    val classSummary: String
+)
+
+@Serializable
+data class CharacterExportBundle(
+    val schemaVersion: String = "dnd5e-character-export-v1",
+    val exportedAt: String,
+    val app: String = "dnd-5e-character-kmp",
+    val character: Character,
+    val resolvedSummary: CharacterExportSummary
+)
+
+@Serializable
+data class CharacterImportResponse(
+    val importedId: Int,
+    val sheet: ResolvedCharacterSheet,
+    val warnings: List<String> = emptyList()
+)
 
 @Serializable
 data class CreateCharacterRequest(
@@ -307,6 +339,91 @@ fun main() {
                 }
                 val sheet = GameEngine.resolve(synced, catalog)
                 call.respond(sheet)
+            }
+
+            get("/api/engine/characters/{id}/export") {
+                val id = call.parameters["id"]?.toIntOrNull()
+                if (id == null) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid character ID"))
+                    return@get
+                }
+                val catalog = repo.getRulesCatalog()
+                val raw = repo.getCharacter(id)
+                if (raw == null) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("error" to "Character not found"))
+                    return@get
+                }
+                val synced = GameEngine.syncAutoGrantedSpells(raw, catalog)
+                val sheet = GameEngine.resolve(synced, catalog)
+                val ch = sheet.character
+                val classSummary = (ch.classes ?: emptyArray()).joinToString(" / ") { c ->
+                    val cName = c.className ?: c.classId
+                    val sub = c.subclassName?.let { " ($it)" } ?: ""
+                    "Lvl ${c.level} $cName$sub"
+                }.ifBlank { "Lvl ${ch.level} Adventurer" }
+                val bundle = CharacterExportBundle(
+                    exportedAt = Instant.now().toString(),
+                    character = ch.copy(events = emptyArray()),
+                    resolvedSummary = CharacterExportSummary(
+                        armorClass = sheet.combatStats.armorClass,
+                        initiative = sheet.combatStats.initiative,
+                        speed = sheet.combatStats.speed,
+                        proficiencyBonus = sheet.combatStats.proficiencyBonus,
+                        passivePerception = sheet.combatStats.passivePerception,
+                        classSummary = classSummary
+                    )
+                )
+                val slug = ch.name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "character-$id" }
+                val filename = "$slug-lvl${ch.level}.dnd5e.json"
+                val prettyJson = Json {
+                    prettyPrint = true
+                    encodeDefaults = true
+                    ignoreUnknownKeys = true
+                }
+                call.response.header(
+                    HttpHeaders.ContentDisposition,
+                    ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, filename).toString()
+                )
+                call.respondText(prettyJson.encodeToString(bundle), ContentType.Application.Json, HttpStatusCode.OK)
+            }
+
+            post("/api/engine/characters/import") {
+                val rawBody = call.receiveText()
+                if (rawBody.isBlank()) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Empty import payload"))
+                    return@post
+                }
+                val lenientJson = Json {
+                    ignoreUnknownKeys = true
+                    isLenient = true
+                    coerceInputValues = true
+                }
+                try {
+                    val root = lenientJson.parseToJsonElement(rawBody).jsonObject
+                    val nameOverride = call.request.queryParameters["name"]?.trim()?.takeIf { it.isNotBlank() }
+                        ?: root["nameOverride"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    val charElement = when {
+                        root["bundle"] is JsonObject && root["bundle"]!!.jsonObject["character"] != null ->
+                            root["bundle"]!!.jsonObject["character"]!!
+                        root["character"] != null -> root["character"]!!
+                        else -> root
+                    }
+                    val draft = lenientJson.decodeFromJsonElement<Character>(charElement)
+                    val (sheet, warnings) = repo.importCharacter(draft, nameOverride)
+                    call.respond(
+                        HttpStatusCode.Created,
+                        CharacterImportResponse(
+                            importedId = sheet.character.id,
+                            sheet = sheet,
+                            warnings = warnings
+                        )
+                    )
+                } catch (e: Exception) {
+                    call.respond(
+                        HttpStatusCode.BadRequest,
+                        mapOf("error" to "Invalid character JSON: ${e.message ?: "Failed to parse"}")
+                    )
+                }
             }
 
             delete("/api/engine/characters/{id}") {

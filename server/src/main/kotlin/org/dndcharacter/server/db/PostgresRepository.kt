@@ -2040,9 +2040,10 @@ class PostgresRepository(databaseUrl: String) {
             id = newId,
             classes = draft.classes?.map { it.copy(characterId = newId) }?.toTypedArray(),
             spells = draft.spells?.map { it.copy(characterId = newId) }?.toTypedArray(),
-            inventory = draft.inventory?.map { it.copy(characterId = newId) }?.toTypedArray(),
+            inventory = draft.inventory?.map { it.copy(id = 0, characterId = newId) }?.toTypedArray(),
+            conditions = draft.conditions?.map { it.copy(characterId = newId) }?.toTypedArray(),
             resources = draft.resources?.map { it.copy(characterId = newId) }?.toTypedArray(),
-            languages = draft.languages?.map { it.copy(characterId = newId) }?.toTypedArray()
+            languages = draft.languages?.map { it.copy(id = 0, characterId = newId) }?.toTypedArray()
         )
         val synced = GameEngine.syncAutoGrantedSpells(withId, getRulesCatalog())
         val resolved = GameEngine.resolve(synced, getRulesCatalog())
@@ -2062,6 +2063,181 @@ class PostgresRepository(databaseUrl: String) {
             )
         )
         return saved.character
+    }
+
+    /**
+     * Imports a full Character snapshot (from a portable JSON export bundle) as a brand-new
+     * character row without touching any existing characters. Gracefully filters out any
+     * missing catalog references (e.g., homebrew items/spells not present in this DB) and
+     * returns non-fatal warnings alongside the freshly resolved sheet.
+     */
+    fun importCharacter(rawDraft: Character, nameOverride: String? = null): Pair<ResolvedCharacterSheet, List<String>> {
+        val catalog = getRulesCatalog()
+        val warnings = mutableListOf<String>()
+
+        val validRaceIds = catalog.races.map { it.id }.toSet()
+        val validBgIds = catalog.backgrounds.map { it.id }.toSet()
+        val validClassIds = catalog.classes.map { it.id }.toSet()
+        val validSubclassIds = catalog.subclasses.map { it.id }.toSet()
+        val validSpellIds = catalog.spells.map { it.id }.toSet()
+        val validItemIds = catalog.items.map { it.id }.toSet()
+        val validCondIds = catalog.conditions.map { it.id }.toSet()
+        val validResIds = catalog.resources.map { it.id }.toSet()
+        val validLangIds = catalog.languages.map { it.id }.toSet()
+
+        val finalName = (nameOverride?.trim()?.takeIf { it.isNotBlank() } ?: rawDraft.name.trim().ifBlank { "Imported Hero" })
+        val safeRaceId = if (validRaceIds.isEmpty() || validRaceIds.contains(rawDraft.raceId)) {
+            rawDraft.raceId
+        } else {
+            warnings.add("Unknown species '${rawDraft.raceId}' — defaulted to 'human'.")
+            "human"
+        }
+        val safeBgId = rawDraft.backgroundId?.takeIf { it.isNotBlank() }?.let { bgId ->
+            if (validBgIds.isEmpty() || validBgIds.contains(bgId)) bgId
+            else {
+                warnings.add("Unknown background '$bgId' — cleared on import.")
+                null
+            }
+        }
+
+        val safeClasses = (rawDraft.classes ?: emptyArray()).mapNotNull { cls ->
+            if (validClassIds.isNotEmpty() && !validClassIds.contains(cls.classId)) {
+                warnings.add("Skipped unknown class '${cls.classId}'.")
+                null
+            } else {
+                val safeSub = cls.subclassId?.takeIf { it.isNotBlank() }?.let { sid ->
+                    if (validSubclassIds.isEmpty() || validSubclassIds.contains(sid)) sid
+                    else {
+                        warnings.add("Cleared unknown subclass '$sid' on class '${cls.classId}'.")
+                        null
+                    }
+                }
+                cls.copy(characterId = 0, subclassId = safeSub, level = cls.level.coerceIn(1, 20))
+            }
+        }.toTypedArray()
+
+        val safeSpells = (rawDraft.spells ?: emptyArray()).mapNotNull { sp ->
+            if (validSpellIds.isNotEmpty() && !validSpellIds.contains(sp.spellId)) {
+                warnings.add("Skipped missing spell '${sp.spellName ?: sp.spellId}' (not in catalog).")
+                null
+            } else {
+                sp.copy(characterId = 0, spell = null)
+            }
+        }.toTypedArray()
+
+        val safeInventory = (rawDraft.inventory ?: emptyArray()).mapNotNull { inv ->
+            if (validItemIds.isNotEmpty() && !validItemIds.contains(inv.itemId)) {
+                warnings.add("Skipped missing item '${inv.itemName ?: inv.itemId}' (not in catalog).")
+                null
+            } else {
+                inv.copy(id = 0, characterId = 0, item = null)
+            }
+        }.toTypedArray()
+
+        val safeConditions = (rawDraft.conditions ?: emptyArray()).mapNotNull { c ->
+            if (validCondIds.isNotEmpty() && !validCondIds.contains(c.conditionId)) null
+            else c.copy(characterId = 0, condition = null)
+        }.toTypedArray()
+
+        val safeResources = (rawDraft.resources ?: emptyArray()).mapNotNull { r ->
+            if (validResIds.isNotEmpty() && !validResIds.contains(r.resourceId)) null
+            else r.copy(characterId = 0, resource = null)
+        }.toTypedArray()
+
+        val safeLanguages = (rawDraft.languages ?: emptyArray()).mapNotNull { l ->
+            if (validLangIds.isNotEmpty() && !validLangIds.contains(l.languageId)) null
+            else l.copy(id = 0, characterId = 0)
+        }.toTypedArray()
+
+        val computedLevel = safeClasses.sumOf { it.level }.takeIf { it > 0 } ?: rawDraft.level.coerceIn(1, 20)
+        val sanitized = rawDraft.copy(
+            id = 0,
+            name = finalName,
+            raceId = safeRaceId,
+            backgroundId = safeBgId,
+            level = computedLevel,
+            classes = safeClasses,
+            spells = safeSpells,
+            inventory = safeInventory,
+            conditions = safeConditions,
+            resources = safeResources,
+            languages = safeLanguages,
+            raceEntry = null,
+            background = null,
+            quests = null,
+            events = null
+        )
+
+        val created = createCharacter(sanitized)
+
+        // Restore exported Quests (with Objectives & Logs) under the new character ID
+        val importedQuests = rawDraft.quests ?: emptyArray()
+        if (importedQuests.isNotEmpty()) {
+            dataSource.connection.use { conn ->
+                importedQuests.forEach { q ->
+                    var newQuestId: Int? = null
+                    conn.prepareStatement(
+                        """
+                        INSERT INTO quests (
+                            character_id, title, description, status, is_tracked,
+                            category, giver, location, reward_xp, reward_gp, reward_notes, rewards_claimed
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        RETURNING id
+                        """.trimIndent()
+                    ).use { ps ->
+                        ps.setInt(1, created.id)
+                        ps.setString(2, q.title.ifBlank { "Imported Quest" })
+                        ps.setString(3, q.description)
+                        ps.setString(4, q.status.ifBlank { "active" })
+                        ps.setBoolean(5, q.isTracked)
+                        ps.setString(6, q.category.ifBlank { "main" })
+                        ps.setString(7, q.giver)
+                        ps.setString(8, q.location)
+                        ps.setInt(9, q.rewardXp)
+                        ps.setInt(10, q.rewardGp)
+                        ps.setString(11, q.rewardNotes)
+                        ps.setBoolean(12, q.rewardsClaimed)
+                        ps.executeQuery().use { rs ->
+                            if (rs.next()) newQuestId = rs.getInt("id")
+                        }
+                    }
+                    if (newQuestId != null) {
+                        if (q.objectives.isNotEmpty()) {
+                            conn.prepareStatement(
+                                "INSERT INTO quest_objectives (quest_id, description, is_completed, \"order\") VALUES (?, ?, ?, ?)"
+                            ).use { ops ->
+                                q.objectives.forEachIndexed { idx, obj ->
+                                    ops.setInt(1, newQuestId!!)
+                                    ops.setString(2, obj.description)
+                                    ops.setBoolean(3, obj.isCompleted)
+                                    ops.setInt(4, obj.order.takeIf { it > 0 } ?: idx)
+                                    ops.addBatch()
+                                }
+                                ops.executeBatch()
+                            }
+                        }
+                        if (q.logs.isNotEmpty()) {
+                            conn.prepareStatement(
+                                "INSERT INTO quest_logs (quest_id, content) VALUES (?, ?)"
+                            ).use { lps ->
+                                q.logs.forEach { log ->
+                                    if (log.content.isNotBlank()) {
+                                        lps.setInt(1, newQuestId!!)
+                                        lps.setString(2, log.content)
+                                        lps.addBatch()
+                                    }
+                                }
+                                lps.executeBatch()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val reloaded = getCharacter(created.id) ?: created
+        val finalSheet = GameEngine.resolve(reloaded, catalog)
+        return finalSheet to warnings
     }
 
     fun deleteCharacter(id: Int): Boolean {
