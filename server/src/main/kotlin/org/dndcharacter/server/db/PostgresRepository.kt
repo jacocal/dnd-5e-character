@@ -1271,7 +1271,7 @@ class PostgresRepository(databaseUrl: String) {
                         cp = ?, sp = ?, ep = ?, gp = ?, pp = ?,
                         manual_proficiencies = ?::jsonb, proficiencies = ?::jsonb,
                         feats = ?::jsonb, traits = ?::jsonb, active_modifiers = ?::jsonb,
-                        ability_point_pool = ?, size = ?, appearance = ?, backstory = ?, notes = ?,
+                        ability_point_pool = ?, size = ?, appearance = ?, backstory = ?, notes = ?, image_url = ?,
                         updated_at = NOW()
                     WHERE id = ?
                     """.trimIndent()
@@ -1321,7 +1321,8 @@ class PostgresRepository(databaseUrl: String) {
                     ps.setString(43, char.appearance)
                     ps.setString(44, char.backstory)
                     ps.setString(45, char.notes)
-                    ps.setInt(46, char.id)
+                    ps.setString(46, char.imageUrl)
+                    ps.setInt(47, char.id)
                     ps.executeUpdate()
                 }
 
@@ -2309,7 +2310,8 @@ class PostgresRepository(databaseUrl: String) {
                                         ac = charSheet.combatStats.armorClass,
                                         initiativeMod = charSheet.combatStats.initiative,
                                         state = liveState,
-                                        conditions = conds
+                                        conditions = conds,
+                                        imageUrl = c.imageUrl
                                     )
                                 } else tk
                             }.toTypedArray()

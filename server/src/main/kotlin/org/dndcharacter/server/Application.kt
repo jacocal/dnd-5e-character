@@ -106,6 +106,7 @@ fun main() {
     val repo = PostgresRepository(databaseUrl = databaseUrl)
     val coPilotService = KoogCoPilotService(repo)
     val battleMapFlow = MutableSharedFlow<BattleMapStatePayload>(replay = 1, extraBufferCapacity = 64)
+    val characterUpdateFlow = MutableSharedFlow<ResolvedCharacterSheet>(extraBufferCapacity = 64)
     val connectedMapClients = AtomicInteger(0)
     var latestMapPing: BattleMapPing? = null
     val json = Json {
@@ -309,6 +310,7 @@ fun main() {
 
                 val created = repo.createCharacter(draft)
                 val finalSheet = GameEngine.resolve(created, catalog)
+                characterUpdateFlow.tryEmit(finalSheet)
                 call.respond(HttpStatusCode.Created, finalSheet)
             }
 
@@ -410,6 +412,7 @@ fun main() {
                     }
                     val draft = lenientJson.decodeFromJsonElement<Character>(charElement)
                     val (sheet, warnings) = repo.importCharacter(draft, nameOverride)
+                    characterUpdateFlow.tryEmit(sheet)
                     call.respond(
                         HttpStatusCode.Created,
                         CharacterImportResponse(
@@ -454,6 +457,7 @@ fun main() {
                 if (command.type.uppercase() in questCommands) {
                     val updatedSheet = repo.handleQuestCommand(id, command)
                         ?: return@post call.respond(HttpStatusCode.NotFound, mapOf("error" to "Character not found"))
+                    characterUpdateFlow.tryEmit(updatedSheet)
                     call.respond(EngineResult(character = updatedSheet.character, sheet = updatedSheet))
                     return@post
                 }
@@ -465,8 +469,11 @@ fun main() {
                 }
                 val result = GameEngine.dispatch(current, catalog, command)
                 val persisted = repo.saveEngineResult(result)
+                characterUpdateFlow.tryEmit(persisted.sheet)
+
                 // If the player rolled Initiative on their Character Sheet, automatically sync their Initiative score to their Battle Map token and broadcast!
                 val rollOut = persisted.lastRollOutcome
+                val cmdTypeUpper = command.type.uppercase()
                 if (rollOut != null && rollOut.rollType.equals("initiative", ignoreCase = true) && rollOut.totalD20Result != null) {
                     val updatedMap = repo.handleBattleMapCommand(
                         command = BattleMapCommand(
@@ -479,8 +486,53 @@ fun main() {
                         latestPing = latestMapPing
                     )
                     battleMapFlow.tryEmit(updatedMap)
+                } else if (connectedMapClients.get() > 0 && cmdTypeUpper in setOf(
+                        "UPDATE_AVATAR", "TAKE_DAMAGE", "HEAL", "SET_TEMP_HP",
+                        "LONG_REST", "SHORT_REST", "ADD_CONDITION", "REMOVE_CONDITION",
+                        "TOGGLE_EQUIP", "DROP_CONCENTRATION", "EXECUTE_ROLL", "LEVEL_UP"
+                    )
+                ) {
+                    // Broadcast live token HP/AC/Condition/Avatar updates to connected Battle Map clients
+                    val freshMap = repo.getBattleMapState(
+                        connectedClients = connectedMapClients.get().coerceAtLeast(1),
+                        latestPing = latestMapPing
+                    )
+                    battleMapFlow.tryEmit(freshMap)
                 }
                 call.respond(persisted)
+            }
+
+            // Real-Time SSE stream for a single Character Sheet (DM grants XP/Gold/Items/Rest/Quests appear live with zero refresh!)
+            get("/api/engine/characters/{id}/stream") {
+                val id = call.parameters["id"]?.toIntOrNull()
+                if (id == null) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid character ID"))
+                    return@get
+                }
+                call.response.cacheControl(CacheControl.NoCache(null))
+                call.response.header("X-Accel-Buffering", "no")
+                call.respondTextWriter(contentType = ContentType.Text.EventStream) {
+                    write(": connected char-$id\n\n")
+                    flush()
+                    val heartbeatJob = launch {
+                        while (isActive) {
+                            delay(15_000)
+                            write(": heartbeat\n\n")
+                            flush()
+                        }
+                    }
+                    try {
+                        characterUpdateFlow.collect { updatedSheet ->
+                            if (updatedSheet.character.id == id) {
+                                write("event: sheet_update\n")
+                                write("data: ${json.encodeToString(updatedSheet)}\n\n")
+                                flush()
+                            }
+                        }
+                    } finally {
+                        heartbeatJob.cancel()
+                    }
+                }
             }
 
             post("/api/engine/characters/{id}/roll-preview") {
@@ -505,6 +557,32 @@ fun main() {
             get("/api/engine/dm/players") {
                 val players = repo.getAllCharacters()
                 call.respond(players)
+            }
+
+            // Real-Time SSE stream for DM Command Center (live HP, XP, GP, Conditions, Avatar updates from all players!)
+            get("/api/engine/dm/players/stream") {
+                call.response.cacheControl(CacheControl.NoCache(null))
+                call.response.header("X-Accel-Buffering", "no")
+                call.respondTextWriter(contentType = ContentType.Text.EventStream) {
+                    write(": connected dm-players\n\n")
+                    flush()
+                    val heartbeatJob = launch {
+                        while (isActive) {
+                            delay(15_000)
+                            write(": heartbeat\n\n")
+                            flush()
+                        }
+                    }
+                    try {
+                        characterUpdateFlow.collect { updatedSheet ->
+                            write("event: player_update\n")
+                            write("data: ${json.encodeToString(updatedSheet)}\n\n")
+                            flush()
+                        }
+                    } finally {
+                        heartbeatJob.cancel()
+                    }
+                }
             }
 
             post("/api/engine/dm/items") {
@@ -537,7 +615,8 @@ fun main() {
                             lastResult = res
                         }
                         if (lastResult != null) {
-                            repo.saveEngineResult(lastResult)
+                            val saved = repo.saveEngineResult(lastResult)
+                            characterUpdateFlow.tryEmit(saved.sheet)
                             assignedCount++
                         }
                     }
@@ -560,6 +639,12 @@ fun main() {
             post("/api/engine/dm/alignment") {
                 val req = call.receive<UpdateAlignmentRequest>()
                 val ok = repo.updateAlignment(req.characterId, req.alignment)
+                if (ok) {
+                    val refreshed = repo.getCharacter(req.characterId)
+                    if (refreshed != null) {
+                        characterUpdateFlow.tryEmit(GameEngine.resolve(refreshed, repo.getRulesCatalog()))
+                    }
+                }
                 call.respond(mapOf("success" to ok))
             }
 

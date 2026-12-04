@@ -31,7 +31,8 @@ data class BattleMapToken(
     val speedFt: Int = 30,
     val ac: Int = 12,
     val initiativeMod: Int = 0,
-    val initiativeRoll: Int? = null
+    val initiativeRoll: Int? = null,
+    val imageUrl: String? = null
 )
 
 @Serializable

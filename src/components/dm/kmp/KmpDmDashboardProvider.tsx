@@ -12,6 +12,35 @@ interface KmpDmDashboardContextType {
 
 const KmpDmDashboardContext = createContext<KmpDmDashboardContextType | undefined>(undefined);
 
+function mapSheetToDmPlayer(sheet: any) {
+    return {
+        id: sheet.character.id,
+        name: sheet.character.name,
+        imageUrl: sheet.character.imageUrl || null,
+        raceName: sheet.character.raceEntry?.name || sheet.character.raceId,
+        alignment: sheet.character.alignment || "Neutral",
+        level: sheet.character.level,
+        xp: sheet.character.xp ?? 0,
+        gp: sheet.character.gp ?? 0,
+        hpCurrent: sheet.character.hpCurrent,
+        hpMax: sheet.character.hpMax,
+        tempHp: sheet.character.tempHp ?? 0,
+        inspiration: !!sheet.character.inspiration,
+        exhaustion: sheet.character.exhaustion ?? 0,
+        armorClass: sheet.combatStats?.armorClass ?? 10,
+        initiative: sheet.combatStats?.initiative ?? 0,
+        speed: sheet.combatStats?.speed ?? 30,
+        passivePerception: sheet.combatStats?.passivePerception ?? 10,
+        concentrationSpellName: sheet.concentrationSpellName,
+        activeConditions: (sheet.activeConditions || []).map((c: any) => c.condition),
+        quests: sheet.character.quests || [],
+        recentEvents: (sheet.character.events || []).slice(0, 4),
+        classSummary: (sheet.character.classes || [])
+            .map((c: any) => `${c.className || c.classId} ${c.level}`)
+            .join(" / ")
+    };
+}
+
 export function KmpDmDashboardProvider({ children }: { children: React.ReactNode }) {
     const [players, setPlayers] = useState<any[]>([]);
     const [catalogItems, setCatalogItems] = useState<any[]>([]);
@@ -36,31 +65,7 @@ export function KmpDmDashboardProvider({ children }: { children: React.ReactNode
                 const rules = await rulesResp.json();
                 setCatalogItems(rules.items || []);
             }
-            const mapped = (sheets || []).map((sheet: any) => ({
-                id: sheet.character.id,
-                name: sheet.character.name,
-                raceName: sheet.character.raceEntry?.name || sheet.character.raceId,
-                alignment: sheet.character.alignment || "Neutral",
-                level: sheet.character.level,
-                xp: sheet.character.xp ?? 0,
-                gp: sheet.character.gp ?? 0,
-                hpCurrent: sheet.character.hpCurrent,
-                hpMax: sheet.character.hpMax,
-                tempHp: sheet.character.tempHp ?? 0,
-                inspiration: !!sheet.character.inspiration,
-                exhaustion: sheet.character.exhaustion ?? 0,
-                armorClass: sheet.combatStats?.armorClass ?? 10,
-                initiative: sheet.combatStats?.initiative ?? 0,
-                speed: sheet.combatStats?.speed ?? 30,
-                passivePerception: sheet.combatStats?.passivePerception ?? 10,
-                concentrationSpellName: sheet.concentrationSpellName,
-                activeConditions: (sheet.activeConditions || []).map((c: any) => c.condition),
-                quests: sheet.character.quests || [],
-                recentEvents: (sheet.character.events || []).slice(0, 4),
-                classSummary: (sheet.character.classes || [])
-                    .map((c: any) => `${c.className || c.classId} ${c.level}`)
-                    .join(" / ")
-            }));
+            const mapped = (sheets || []).map(mapSheetToDmPlayer);
             setPlayers(mapped);
         } catch (err: any) {
             console.error("[KmpDmDashboardProvider] Error:", err);
@@ -73,6 +78,33 @@ export function KmpDmDashboardProvider({ children }: { children: React.ReactNode
     useEffect(() => {
         loadPlayers();
     }, [loadPlayers]);
+
+    // Real-Time LAN SSE Subscription: keep DM Command Center synced live whenever any player acts or DM broadcasts
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const es = new EventSource("/api/engine/dm/players/stream");
+        const handlePlayerUpdate = (ev: MessageEvent) => {
+            try {
+                const updatedSheet = JSON.parse(ev.data);
+                if (!updatedSheet?.character?.id) return;
+                const mapped = mapSheetToDmPlayer(updatedSheet);
+                setPlayers((prev) => {
+                    const exists = prev.some((p) => p.id === mapped.id);
+                    if (exists) {
+                        return prev.map((p) => (p.id === mapped.id ? mapped : p));
+                    }
+                    return [...prev, mapped];
+                });
+            } catch (e) {
+                console.warn("[KmpDmDashboardProvider] Failed to parse player_update:", e);
+            }
+        };
+        es.addEventListener("player_update", handlePlayerUpdate as EventListener);
+        return () => {
+            es.removeEventListener("player_update", handlePlayerUpdate as EventListener);
+            es.close();
+        };
+    }, []);
 
     const dispatchToCharacter = useCallback(async (characterId: number, command: any) => {
         await fetch(`/api/engine/characters/${characterId}/commands`, {

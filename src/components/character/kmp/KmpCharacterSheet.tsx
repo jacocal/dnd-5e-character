@@ -22,6 +22,7 @@ import { CoPilotSidebar } from "@/components/copilot/CoPilotSidebar";
 import { BattleMapCanvas } from "@/components/map/BattleMapCanvas";
 
 import { BioTab } from "@/components/character/BioTab";
+import { CharacterAvatarEditor } from "@/components/character/CharacterAvatarEditor";
 import { CurrencyTracker } from "@/components/character/CurrencyTracker";
 import { ExperienceBar } from "@/components/character/ExperienceBar";
 import { KmpLevelUpFlow } from "@/components/character/kmp/KmpLevelUpFlow";
@@ -81,7 +82,9 @@ function KmpPageContent({ characterId }: { characterId: number }) {
         lastInstantRequest,
         dismissToastRoll,
         concentrationCheckDc,
-        dismissConcentrationCheck
+        dismissConcentrationCheck,
+        liveUpdateNotice,
+        dismissLiveUpdateNotice
     } = useKmpCharacter();
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -212,6 +215,12 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                                 <ArrowLeft size={18} />
                             </Button>
                         </Link>
+
+                        <CharacterAvatarEditor
+                            characterName={character.name}
+                            imageUrl={character.imageUrl}
+                            onSave={(nextUrl) => vm?.updateAvatar(nextUrl)}
+                        />
 
                         <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
@@ -701,6 +710,37 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                     })}
                 </div>
             </nav>
+
+            {/* Floating Live Table Sync Toast (Triggered when DM sends XP, Gold, Items, Rest, Quests, or Damage/Healing) */}
+            {liveUpdateNotice && (
+                <div className="fixed top-16 right-4 z-50 w-[min(92vw,340px)] animate-in slide-in-from-top-3 fade-in duration-200">
+                    <div className="rounded-xl border border-emerald-500/50 bg-slate-950/95 text-slate-100 shadow-2xl p-3 flex items-start justify-between gap-2.5 backdrop-blur-md">
+                        <div className="flex items-start gap-2 min-w-0">
+                            <Sparkles className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                                    Live Table Sync
+                                </div>
+                                <div className="text-xs font-bold text-white truncate">
+                                    {liveUpdateNotice.title}
+                                </div>
+                                {liveUpdateNotice.summary && (
+                                    <div className="text-[11px] text-slate-300 mt-0.5 break-words">
+                                        {liveUpdateNotice.summary}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={dismissLiveUpdateNotice}
+                            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+                        >
+                            <X className="w-3.5 h-3.5" />
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {/* Floating Non-Blocking Instant Roll Result Toast (Positioned above Bottom Nav on Mobile) */}
             {toastRollOutcome && !composerOpen && (
