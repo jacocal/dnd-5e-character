@@ -606,4 +606,531 @@ class GameEngineTest {
         assertNotNull(grantAfterFreeCast)
         assertTrue(grantAfterFreeCast!!.freeCastUsed)
     }
+
+    @Test
+    fun testManualProficiencyAndMagicWeaponMatching() {
+        val magicLongsword = Item(
+            id = "longsword-plus-1",
+            name = "Longsword +1",
+            type = "Martial Melee Weapon",
+            category = "weapon",
+            damageDice = "1d8",
+            damageType = "slashing",
+            modifiers = arrayOf(
+                Modifier(type = "bonus", target = "attack", value = 1),
+                Modifier(type = "bonus", target = "damage", value = 1)
+            ),
+            tags = arrayOf("weapon:martial", "weapon:melee")
+        )
+        val catalog = RulesCatalog(
+            classes = arrayOf(RuleClass(id = "wizard", name = "Wizard", hitDie = 6, savingThrows = arrayOf("INT", "WIS"), weaponProficiencies = arrayOf("Simple"))),
+            items = arrayOf(magicLongsword)
+        )
+        val wiz = Character(
+            id = 40, name = "Elminster", raceId = "human", level = 5, str = 14, hpCurrent = 28, hpMax = 28, // STR +2, PB +3
+            classes = arrayOf(CharacterClass(characterId = 40, classId = "wizard", level = 5, hitDie = 6)),
+            inventory = arrayOf(
+                CharacterInventoryItem(id = 1, characterId = 40, itemId = "longsword-plus-1", quantity = 1, equipped = true, item = magicLongsword)
+            )
+        )
+        // Before manual proficiency: not proficient with Longsword +1 -> To-Hit = +2 (STR) + 1 (magic) = +3
+        val before = GameEngine.resolve(wiz, catalog)
+        val beforeAtk = before.actions.find { it.id == "longsword-plus-1" }!!
+        assertFalse(beforeAtk.isProficient)
+        assertEquals(3, beforeAtk.toHitBonus)
+
+        // Add manual weapon proficiency "Longsword" -> matches "Longsword +1" -> To-Hit = +2 + 3 (PB) + 1 = +6
+        val added = GameEngine.dispatch(wiz, catalog, GameCommandPayload(type = "ADD_PROFICIENCY", targetId = "weapon", textValue = "Longsword"))
+        val afterAtk = added.sheet.actions.find { it.id == "longsword-plus-1" }!!
+        assertTrue(afterAtk.isProficient)
+        assertEquals(6, afterAtk.toHitBonus)
+
+        // Case-insensitive removal works cleanly
+        val removed = GameEngine.dispatch(added.character, catalog, GameCommandPayload(type = "REMOVE_PROFICIENCY", targetId = "weapon", textValue = "longsword"))
+        assertFalse(removed.sheet.actions.find { it.id == "longsword-plus-1" }!!.isProficient)
+    }
+
+    @Test
+    fun testFeatSpellGrantsAndMechanicalFeats() {
+        val mistyStep = Spell(id = "misty-step", name = "Misty Step", level = 2, school = "Conjuration", castingTime = "1 Bonus Action", range = "Self")
+        val invisibility = Spell(id = "invisibility", name = "Invisibility", level = 2, school = "Illusion", castingTime = "1 Action", range = "Touch")
+        val mageHand = Spell(id = "mage-hand", name = "Mage Hand", level = 0, school = "Conjuration", castingTime = "1 Action", range = "30 ft.")
+        val detectThoughts = Spell(id = "detect-thoughts", name = "Detect Thoughts", level = 2, school = "Divination", castingTime = "1 Action", range = "Self")
+        val fireBolt = Spell(
+            id = "fire-bolt", name = "Fire Bolt", level = 0, school = "Evocation", castingTime = "1 Action", range = "120 ft.",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(
+                actionType = "attack",
+                attackType = "ranged_spell",
+                damage = arrayOf(SpellDamagePart(dice = "1d10", type = "fire")),
+                cantripScaling = mapOf("5" to "2d10")
+            )
+        )
+        val longbow = Item(id = "longbow", name = "Longbow", type = "Martial Ranged Weapon", category = "weapon", damageDice = "1d8", damageType = "piercing", properties = arrayOf("ammunition", "heavy", "two-handed"), tags = arrayOf("weapon:martial", "weapon:ranged"))
+        val greatsword = Item(id = "greatsword", name = "Greatsword", type = "Martial Melee Weapon", category = "weapon", damageDice = "2d6", damageType = "slashing", properties = arrayOf("heavy", "two-handed"), tags = arrayOf("weapon:martial", "weapon:melee"))
+        val scimitar = Item(id = "scimitar", name = "Scimitar", type = "Martial Melee Weapon", category = "weapon", damageDice = "1d6", damageType = "slashing", properties = arrayOf("finesse", "light"), tags = arrayOf("weapon:martial", "weapon:melee"))
+        val catalog = RulesCatalog(
+            classes = arrayOf(RuleClass(id = "fighter", name = "Fighter", hitDie = 10, savingThrows = arrayOf("STR", "CON"), weaponProficiencies = arrayOf("Simple", "Martial"))),
+            feats = arrayOf(
+                RuleFeat(id = "fey-touched", name = "Fey-Touched", description = "", grantedSpells = mapOf("1" to arrayOf("misty-step"))),
+                RuleFeat(id = "shadow-touched", name = "Shadow-Touched", description = "", grantedSpells = mapOf("1" to arrayOf("invisibility"))),
+                RuleFeat(id = "telekinetic", name = "Telekinetic", description = "", grantedSpells = mapOf("1" to arrayOf("mage-hand"))),
+                RuleFeat(id = "telepathic", name = "Telepathic", description = "", grantedSpells = mapOf("1" to arrayOf("detect-thoughts"))),
+                RuleFeat(id = "ritual-caster", name = "Ritual Caster", description = ""),
+                RuleFeat(id = "resilient", name = "Resilient", description = ""),
+                RuleFeat(id = "elemental-adept", name = "Elemental Adept", description = ""),
+                RuleFeat(id = "dual-wielder", name = "Dual Wielder", description = ""),
+                RuleFeat(id = "fighting-style-archery", name = "Archery", description = "", modifiers = arrayOf(Modifier(type = "bonus", target = "ranged_attack", value = 2))),
+                RuleFeat(id = "great-weapon-master", name = "Great Weapon Master", description = "", combatRiders = arrayOf(CombatRider(id = "rider-gwm", name = "GWM", formula = "proficiency", appliesTo = "heavy_weapon_damage")))
+            ),
+            items = arrayOf(longbow, greatsword, scimitar),
+            spells = arrayOf(mistyStep, invisibility, mageHand, detectThoughts, fireBolt)
+        )
+        val hero = Character(
+            id = 41, name = "Aegis", raceId = "human", level = 5, // PB +3
+            str = 16, dex = 16, int = 16, hpCurrent = 45, hpMax = 45, // +3 mods
+            classes = arrayOf(CharacterClass(characterId = 41, classId = "fighter", level = 5, hitDie = 10)),
+            feats = arrayOf(
+                CharacterFeat(id = "fey-touched", name = "Fey-Touched", description = ""),
+                CharacterFeat(id = "shadow-touched", name = "Shadow-Touched", description = ""),
+                CharacterFeat(id = "telekinetic", name = "Telekinetic", description = ""),
+                CharacterFeat(id = "telepathic", name = "Telepathic", description = ""),
+                CharacterFeat(id = "ritual-caster", name = "Ritual Caster", description = ""),
+                CharacterFeat(id = "resilient", name = "Resilient", description = ""),
+                CharacterFeat(id = "elemental-adept", name = "Elemental Adept", description = ""),
+                CharacterFeat(id = "dual-wielder", name = "Dual Wielder", description = ""),
+                CharacterFeat(id = "fighting-style-archery", name = "Archery", description = ""),
+                CharacterFeat(id = "great-weapon-master", name = "Great Weapon Master", description = "")
+            ),
+            proficiencies = CharacterProficiencies(
+                featureChoices = mapOf(
+                    "feat:resilient:save:1" to "resilient-wis",
+                    "feat:elemental-adept:element:1" to "elem-adept-fire"
+                )
+            ),
+            inventory = arrayOf(
+                CharacterInventoryItem(id = 1, characterId = 41, itemId = "longbow", quantity = 1, equipped = true, item = longbow),
+                CharacterInventoryItem(id = 2, characterId = 41, itemId = "greatsword", quantity = 1, equipped = true, item = greatsword),
+                CharacterInventoryItem(id = 3, characterId = 41, itemId = "scimitar", quantity = 2, equipped = true, item = scimitar)
+            ),
+            spells = arrayOf(CharacterSpell(characterId = 41, spellId = "fire-bolt", prepared = true, spell = fireBolt))
+        )
+
+        val resolved = GameEngine.resolve(hero, catalog)
+
+        // 1. Auto-granted feat spells & slots (Fey-Touched Misty Step, Shadow-Touched Invisibility, Telepathic Detect Thoughts, Telekinetic Mage Hand, Ritual Caster PB=3 slots)
+        assertTrue(resolved.spellGrantSlots.any { it.slotId == "feat:fey-touched:misty-step" && it.selectedSpellId == "misty-step" && it.grantsFreeCastPerLongRest })
+        assertTrue(resolved.spellGrantSlots.any { it.slotId == "feat:fey-touched:lvl1:1" && it.spellClassFilter == "school:divination,enchantment" })
+        assertTrue(resolved.spellGrantSlots.any { it.slotId == "feat:shadow-touched:invisibility" && it.selectedSpellId == "invisibility" && it.grantsFreeCastPerLongRest })
+        assertTrue(resolved.spellGrantSlots.any { it.slotId == "feat:telepathic:detect-thoughts" && it.selectedSpellId == "detect-thoughts" && it.grantsFreeCastPerLongRest })
+        assertTrue(resolved.knownSpells.any { it.spell.id == "mage-hand" && it.alwaysPrepared })
+        assertEquals(3, resolved.spellGrantSlots.count { it.sourceId == "ritual-caster" })
+
+        // 2. Resilient grants WIS save proficiency
+        assertTrue(resolved.savingThrows.find { it.ability == "wis" }!!.isProficient)
+
+        // 3. Dual Wielder adds +1 AC while holding 2 one-handed melee weapons (10 + 3 DEX + 1 Dual Wielder = 14)
+        assertEquals(14, resolved.combatStats.armorClass)
+        assertTrue(resolved.combatStats.armorClassBreakdown.contains("Dual Wielder"))
+
+        // 4. Archery feat adds +2 ONCE (DEX +3 + PB +3 + Archery +2 = +8, NOT +10)
+        val bowAtk = resolved.actions.find { it.id == "longbow" }!!
+        assertEquals(8, bowAtk.toHitBonus)
+
+        // 5. GWM adds +PB (+3) to Greatsword damage and excludes duplicate rider-gwm from eligibleRiders
+        val gsAtk = resolved.actions.find { it.id == "greatsword" }!!
+        assertEquals(6, gsAtk.damageBonus) // STR +3 + GWM +3
+        assertFalse(gsAtk.eligibleRiders.any { it.id == "rider-gwm" })
+
+        // 6. Elemental Adept (Fire) upgrades rolled 1s to 2s on Fire Bolt
+        val elemRoll = RollResolver.executeRoll(
+            resolved,
+            RollRequest(rollType = "spell", targetId = "fire-bolt", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(15), physicalDamageRolls = arrayOf(1, 1))
+        )
+        assertEquals(4, elemRoll.totalDamage) // two 1s upgraded to 2s -> 4 damage
+        assertTrue(elemRoll.triggeredEffects.any { it.contains("Elemental Adept") })
+    }
+
+    @Test
+    fun testRogueDaggerNickAndTwoWeaponFighting() {
+        val dagger = Item(
+            id = "dagger",
+            name = "Dagger",
+            type = "Simple Melee Weapon",
+            category = "weapon",
+            damageDice = "1d4",
+            damageType = "piercing",
+            weaponMastery = "Nick",
+            range = "20/60",
+            properties = arrayOf("finesse", "light", "thrown"),
+            tags = arrayOf("weapon:simple", "weapon:melee")
+        )
+        val sneakRider = CombatRider(
+            id = "rider-sneak-attack",
+            name = "Sneak Attack",
+            diceFormula = "sneak_attack_d6",
+            damageType = "weapon",
+            appliesTo = "finesse_or_ranged_damage"
+        )
+        val catalog = RulesCatalog(
+            classes = arrayOf(
+                RuleClass(
+                    id = "rogue",
+                    name = "Rogue",
+                    hitDie = 8,
+                    savingThrows = arrayOf("DEX", "INT"),
+                    weaponProficiencies = arrayOf("Simple", "Martial (Finesse/Light)"),
+                    combatRiders = arrayOf(sneakRider)
+                )
+            ),
+            items = arrayOf(dagger)
+        )
+        val rogue = Character(
+            id = 42, name = "Vex", raceId = "human", level = 3, // PB +2
+            dex = 16, hpCurrent = 24, hpMax = 24, // +3 DEX
+            classes = arrayOf(CharacterClass(characterId = 42, classId = "rogue", level = 3, hitDie = 8)),
+            inventory = arrayOf(
+                CharacterInventoryItem(id = 1, characterId = 42, itemId = "dagger", quantity = 2, equipped = true, item = dagger)
+            )
+        )
+
+        val resolved = GameEngine.resolve(rogue, catalog)
+        val mainDagger = resolved.actions.find { it.id == "dagger" }
+        val nickDagger = resolved.actions.find { it.id == "dagger:nick" }
+        assertNotNull(mainDagger)
+        assertNotNull(nickDagger)
+
+        // Main Dagger: 1 Action, +5 To-Hit (+3 DEX + 2 PB), 1d4+3 Piercing
+        assertEquals("1 Action", mainDagger!!.castingTime)
+        assertEquals(5, mainDagger.toHitBonus)
+        assertEquals(3, mainDagger.damageBonus)
+        assertEquals("Nick", mainDagger.weaponMastery)
+
+        // Nick Extra Attack (without TWF): Part of Attack Action, +5 To-Hit, 1d4+0 Piercing, Sneak Attack eligible!
+        assertEquals("Part of Attack Action (Nick)", nickDagger!!.castingTime)
+        assertEquals(5, nickDagger.toHitBonus)
+        assertEquals(0, nickDagger.damageBonus)
+        assertTrue(nickDagger.eligibleRiders.any { it.id == "rider-sneak-attack" })
+
+        // With Two-Weapon Fighting feat, Nick Extra Attack adds +DEX (+3) to damage!
+        val twfRogue = rogue.copy(feats = arrayOf(CharacterFeat(id = "fighting-style-two-weapon", name = "Two-Weapon Fighting", description = "")))
+        val resolvedTwf = GameEngine.resolve(twfRogue, catalog)
+        val nickTwf = resolvedTwf.actions.find { it.id == "dagger:nick" }!!
+        assertEquals(3, nickTwf.damageBonus)
+    }
+
+    @Test
+    fun testWizardMemorizeSpellSlotAndSpellbookPreservation() {
+        val fireball = Spell(id = "fireball", name = "Fireball", level = 3, school = "Evocation", castingTime = "1 Action", range = "150 ft.", classes = arrayOf("wizard"))
+        val counterspell = Spell(id = "counterspell", name = "Counterspell", level = 3, school = "Abjuration", castingTime = "1 Reaction", range = "60 ft.", classes = arrayOf("wizard"))
+        val shield = Spell(id = "shield", name = "Shield", level = 1, school = "Abjuration", castingTime = "1 Reaction", range = "Self", classes = arrayOf("wizard"))
+        val catalog = RulesCatalog(
+            classes = arrayOf(
+                RuleClass(
+                    id = "wizard", name = "Wizard", hitDie = 6,
+                    savingThrows = arrayOf("INT", "WIS"),
+                    spellcastingAbility = "INT", spellcastingType = "full", spellPrepMode = "spellbook"
+                )
+            ),
+            spells = arrayOf(fireball, counterspell, shield)
+        )
+        val wiz5 = Character(
+            id = 43, name = "Nim", raceId = "gnome", level = 5, int = 18, hpCurrent = 32, hpMax = 32,
+            classes = arrayOf(CharacterClass(characterId = 43, classId = "wizard", level = 5, hitDie = 6)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 43, spellId = "shield", prepared = true, source = "class", spell = shield),
+                CharacterSpell(characterId = 43, spellId = "fireball", prepared = false, source = "class", spell = fireball)
+            )
+        )
+
+        val resolved = GameEngine.resolve(wiz5, catalog)
+        val memSlot = resolved.spellGrantSlots.find { it.slotId == "class:wizard:memorize-spell:1" }
+        assertNotNull(memSlot)
+        assertEquals("wizard:maxlevel:3", memSlot!!.spellClassFilter)
+        assertEquals(-1, memSlot.spellLevel)
+        assertEquals(1, resolved.preparedSpellsCount) // only Shield counts toward daily cap
+
+        // Selecting Fireball into Memorize Spell makes it Always Prepared at 0 preparation cap cost
+        val memorized = GameEngine.dispatch(
+            wiz5, catalog,
+            GameCommandPayload(type = "SELECT_GRANTED_SPELL", targetId = "class:wizard:memorize-spell:1", secondaryId = "fireball")
+        )
+        assertEquals(1, memorized.sheet.preparedSpellsCount) // still 1 (Shield), Fireball is free!
+        assertTrue(memorized.sheet.knownSpells.any { it.spell.id == "fireball" && it.alwaysPrepared && it.prepared })
+        assertEquals("fireball", memorized.sheet.spellGrantSlots.find { it.slotId == "class:wizard:memorize-spell:1" }?.selectedSpellId)
+
+        // Swapping Memorize Spell to Counterspell returns Fireball to the spellbook as an unprepared "class" spell
+        val swapped = GameEngine.dispatch(
+            memorized.character, catalog,
+            GameCommandPayload(type = "SELECT_GRANTED_SPELL", targetId = "class:wizard:memorize-spell:1", secondaryId = "counterspell")
+        )
+        assertEquals(1, swapped.sheet.preparedSpellsCount)
+        assertTrue(swapped.sheet.knownSpells.any { it.spell.id == "counterspell" && it.alwaysPrepared && it.prepared })
+        assertTrue(swapped.sheet.knownSpells.any { it.spell.id == "fireball" && !it.alwaysPrepared && !it.prepared && it.source == "class" })
+    }
+
+    @Test
+    fun testBatch1CoreClassFeatures() {
+        val huntersMark = Spell(id = "hunters-mark", name = "Hunter's Mark", level = 1, school = "Divination", castingTime = "1 Bonus Action", range = "90 ft.", classes = arrayOf("ranger"))
+        val divineSmite = Spell(id = "divine-smite", name = "Divine Smite", level = 1, school = "Evocation", castingTime = "1 Bonus Action", range = "Self", classes = arrayOf("paladin"))
+        val fireball = Spell(id = "fireball", name = "Fireball", level = 3, school = "Evocation", castingTime = "1 Action", range = "150 ft.", classes = arrayOf("wizard"))
+        val catalog = RulesCatalog(
+            classes = arrayOf(
+                RuleClass(id = "wizard", name = "Wizard", hitDie = 6, savingThrows = arrayOf("INT", "WIS"), spellcastingAbility = "INT", spellcastingType = "full", spellPrepMode = "spellbook"),
+                RuleClass(id = "ranger", name = "Ranger", hitDie = 10, savingThrows = arrayOf("STR", "DEX"), spellcastingAbility = "WIS", spellcastingType = "half", spellPrepMode = "prepared"),
+                RuleClass(id = "paladin", name = "Paladin", hitDie = 10, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "CHA", spellcastingType = "half", spellPrepMode = "prepared"),
+                RuleClass(id = "bard", name = "Bard", hitDie = 8, savingThrows = arrayOf("DEX", "CHA"), spellcastingAbility = "CHA", spellcastingType = "full", spellPrepMode = "prepared"),
+                RuleClass(id = "monk", name = "Monk", hitDie = 8, savingThrows = arrayOf("STR", "DEX")),
+                RuleClass(id = "barbarian", name = "Barbarian", hitDie = 12, savingThrows = arrayOf("STR", "CON")),
+                RuleClass(id = "rogue", name = "Rogue", hitDie = 8, savingThrows = arrayOf("DEX", "INT"))
+            ),
+            progression = arrayOf(
+                RuleClassProgression(
+                    classId = "monk", level = 2,
+                    features = arrayOf(RuleClassFeature(id = "unarmored-movement", name = "Unarmored Movement", description = "", level = 2, modifiers = arrayOf(Modifier(type = "bonus", target = "speed", value = 10, condition = "unarmored"))))
+                )
+            ),
+            spells = arrayOf(huntersMark, divineSmite, fireball)
+        )
+
+        // 1. Wizard Lv 2 Scholar grants Expertise on already-proficient Arcana
+        val wiz2 = Character(
+            id = 50, name = "ScholarWiz", raceId = "human", level = 2, int = 16, hpCurrent = 14, hpMax = 14,
+            classes = arrayOf(CharacterClass(characterId = 50, classId = "wizard", level = 2, hitDie = 6)),
+            proficiencies = CharacterProficiencies(
+                skills = mapOf("arcana" to "proficient"),
+                featureChoices = mapOf("class:wizard:scholar:2" to "feat-skill-upgrade:arcana")
+            )
+        )
+        val wizSheet = GameEngine.resolve(wiz2, catalog)
+        assertTrue(wizSheet.featureChoiceSlots.any { it.slotId == "class:wizard:scholar:2" })
+        assertTrue(wizSheet.skills.find { it.key == "arcana" }!!.isExpertise)
+
+        // 2. Ranger Lv 1 Favored Enemy auto-prepares Hunter's Mark at 0 prep cost; Gloom Stalker Lv 7 grants WIS save
+        val ranger7 = Character(
+            id = 51, name = "Strider", raceId = "human", level = 7, wis = 14, hpCurrent = 60, hpMax = 60,
+            classes = arrayOf(CharacterClass(characterId = 51, classId = "ranger", subclassId = "ranger-gloom", level = 7, hitDie = 10))
+        )
+        val rangerSheet = GameEngine.resolve(ranger7, catalog)
+        assertTrue(rangerSheet.knownSpells.any { it.spell.id == "hunters-mark" && it.alwaysPrepared })
+        assertEquals(0, rangerSheet.preparedSpellsCount)
+        assertTrue(rangerSheet.savingThrows.find { it.ability == "wis" }!!.isProficient)
+
+        // 3. Paladin Lv 2 auto-binds Divine Smite with 1/LR Free Cast
+        val pal2 = Character(
+            id = 52, name = "Uther", raceId = "human", level = 2, cha = 14, hpCurrent = 20, hpMax = 20,
+            classes = arrayOf(CharacterClass(characterId = 52, classId = "paladin", level = 2, hitDie = 10))
+        )
+        val palSheet = GameEngine.resolve(pal2, catalog)
+        assertTrue(palSheet.spellGrantSlots.any { it.slotId == "class:paladin:smite:divine-smite" && it.selectedSpellId == "divine-smite" && it.grantsFreeCastPerLongRest })
+
+        // 4. Lore Bard Lv 10 gets Magical Discoveries (2 slots) AND Magical Secrets (Fireball in availableClassSpells)
+        val bard10 = Character(
+            id = 53, name = "Scanlan", raceId = "human", level = 10, cha = 18, hpCurrent = 70, hpMax = 70,
+            classes = arrayOf(CharacterClass(characterId = 53, classId = "bard", subclassId = "bard-lore", level = 10, hitDie = 8))
+        )
+        val bardSheet = GameEngine.resolve(bard10, catalog)
+        assertEquals(2, bardSheet.spellGrantSlots.count { it.slotId.startsWith("class:bard-lore:magical-discoveries:") })
+        assertTrue(bardSheet.availableClassSpells.any { it.id == "fireball" })
+
+        // 5. Monk Lv 14: Unarmored Movement scales to +25 ft. (30 + 25 = 55), Martial Arts BA exists, all 6 saves proficient
+        val monk14 = Character(
+            id = 54, name = "Beau", raceId = "human", level = 14, dex = 18, wis = 16, hpCurrent = 100, hpMax = 100,
+            classes = arrayOf(CharacterClass(characterId = 54, classId = "monk", level = 14, hitDie = 8))
+        )
+        val monkSheet = GameEngine.resolve(monk14, catalog)
+        assertEquals(55, monkSheet.combatStats.speed)
+        assertTrue(monkSheet.actions.any { it.id == "unarmed-strike:martial-arts" && it.castingTime == "1 Bonus Action" })
+        assertTrue(monkSheet.savingThrows.all { it.isProficient })
+
+        // 6. Barbarian Lv 7 Feral Instinct grants Initiative Advantage; Rogue Lv 15 Slippery Mind grants WIS + CHA saves
+        val barb7 = Character(
+            id = 55, name = "Grog", raceId = "human", level = 7, dex = 14, hpCurrent = 75, hpMax = 75,
+            classes = arrayOf(CharacterClass(characterId = 55, classId = "barbarian", level = 7, hitDie = 12))
+        )
+        val initRoll = RollResolver.executeRoll(GameEngine.resolve(barb7, catalog), RollRequest(rollType = "initiative", targetId = "initiative", diceMode = "SIMULATED"))
+        assertEquals("ADVANTAGE", initRoll.advantageMode)
+        assertTrue(initRoll.triggeredEffects.any { it.contains("Feral Instinct") })
+
+        val rogue15 = Character(
+            id = 56, name = "Vax", raceId = "human", level = 15, dex = 20, hpCurrent = 90, hpMax = 90,
+            classes = arrayOf(CharacterClass(characterId = 56, classId = "rogue", level = 15, hitDie = 8))
+        )
+        val rogueSheet = GameEngine.resolve(rogue15, catalog)
+        assertTrue(rogueSheet.savingThrows.find { it.ability == "wis" }!!.isProficient)
+        assertTrue(rogueSheet.savingThrows.find { it.ability == "cha" }!!.isProficient)
+    }
+
+    @Test
+    fun testBatch2SubclassFeaturesAndResistances() {
+        val guidance = Spell(id = "guidance", name = "Guidance", level = 0, school = "Divination", castingTime = "1 Action", range = "Touch")
+        val guidingBolt = Spell(id = "guiding-bolt", name = "Guiding Bolt", level = 1, school = "Evocation", castingTime = "1 Action", range = "120 ft.")
+        val hex = Spell(id = "hex", name = "Hex", level = 1, school = "Enchantment", castingTime = "1 Bonus Action", range = "90 ft.")
+        val longsword = Item(id = "longsword", name = "Longsword", type = "Martial Melee Weapon", category = "weapon", damageDice = "1d8", damageType = "slashing")
+        val catalog = RulesCatalog(
+            classes = arrayOf(
+                RuleClass(id = "druid", name = "Druid", hitDie = 8, savingThrows = arrayOf("INT", "WIS")),
+                RuleClass(id = "warlock", name = "Warlock", hitDie = 8, savingThrows = arrayOf("WIS", "CHA")),
+                RuleClass(id = "monk", name = "Monk", hitDie = 8, savingThrows = arrayOf("STR", "DEX")),
+                RuleClass(id = "rogue", name = "Rogue", hitDie = 8, savingThrows = arrayOf("DEX", "INT")),
+                RuleClass(id = "fighter", name = "Fighter", hitDie = 10, savingThrows = arrayOf("STR", "CON"), weaponProficiencies = arrayOf("Simple", "Martial"))
+            ),
+            items = arrayOf(longsword),
+            spells = arrayOf(guidance, guidingBolt, hex)
+        )
+
+        // Stars Druid Lv 3: Guidance + Guiding Bolt always prepared
+        val stars = Character(
+            id = 60, name = "Keyleth", raceId = "human", level = 3, hpCurrent = 24, hpMax = 24,
+            classes = arrayOf(CharacterClass(characterId = 60, classId = "druid", subclassId = "druid-stars", level = 3, hitDie = 8))
+        )
+        val starsSheet = GameEngine.resolve(stars, catalog)
+        assertTrue(starsSheet.knownSpells.any { it.spell.id == "guidance" && it.alwaysPrepared })
+        assertTrue(starsSheet.knownSpells.any { it.spell.id == "guiding-bolt" && it.alwaysPrepared })
+
+        // GOO Warlock Lv 10: Hex always prepared + Psychic damage halved
+        val goo = Character(
+            id = 61, name = "CthulhuFan", raceId = "human", level = 10, hpCurrent = 70, hpMax = 70,
+            classes = arrayOf(CharacterClass(characterId = 61, classId = "warlock", subclassId = "warlock-greatoldone", level = 10, hitDie = 8))
+        )
+        val gooSheet = GameEngine.resolve(goo, catalog)
+        assertTrue(gooSheet.knownSpells.any { it.spell.id == "hex" && it.alwaysPrepared })
+        val gooHit = GameEngine.dispatch(goo, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "psychic"))
+        assertEquals(60, gooHit.character.hpCurrent) // 20 halved to 10!
+
+        // Fiend Warlock Lv 10 Fiendish Resilience: chosen Cold resistance halves Cold damage
+        val fiend = Character(
+            id = 62, name = "Wyll", raceId = "human", level = 10, hpCurrent = 70, hpMax = 70,
+            classes = arrayOf(CharacterClass(characterId = 62, classId = "warlock", subclassId = "warlock-fiend", level = 10, hitDie = 8)),
+            proficiencies = CharacterProficiencies(featureChoices = mapOf("subclass:warlock-fiend:resilience:10" to "fiend-res:cold"))
+        )
+        val fiendHit = GameEngine.dispatch(fiend, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "cold"))
+        assertEquals(60, fiendHit.character.hpCurrent)
+
+        // Mercy Monk Lv 3 & Assassin Rogue Lv 3 proficiencies
+        val mercy = Character(
+            id = 63, name = "Mercy", raceId = "human", level = 3, hpCurrent = 24, hpMax = 24,
+            classes = arrayOf(CharacterClass(characterId = 63, classId = "monk", subclassId = "monk-mercy", level = 3, hitDie = 8))
+        )
+        val mercySheet = GameEngine.resolve(mercy, catalog)
+        assertTrue(mercySheet.skills.find { it.key == "insight" }!!.isProficient)
+        assertTrue(mercySheet.skills.find { it.key == "medicine" }!!.isProficient)
+        assertTrue(mercySheet.proficiencies.tools.any { it.name == "Herbalism Kit" })
+
+        val assassin = Character(
+            id = 64, name = "Ezio", raceId = "human", level = 3, hpCurrent = 24, hpMax = 24,
+            classes = arrayOf(CharacterClass(characterId = 64, classId = "rogue", subclassId = "rogue-assassin", level = 3, hitDie = 8))
+        )
+        val assassinSheet = GameEngine.resolve(assassin, catalog)
+        assertTrue(assassinSheet.proficiencies.tools.any { it.name == "Disguise Kit" })
+        assertTrue(assassinSheet.proficiencies.tools.any { it.name == "Poisoner's Kit" })
+
+        // Champion Fighter Lv 3 Remarkable Athlete: Athletics Adv, Initiative Adv, Crit movement trigger
+        val champ = Character(
+            id = 65, name = "SirCrit", raceId = "human", level = 3, str = 16, hpCurrent = 30, hpMax = 30,
+            classes = arrayOf(CharacterClass(characterId = 65, classId = "fighter", subclassId = "fighter-champion", level = 3, hitDie = 10)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 65, itemId = "longsword", quantity = 1, equipped = true, item = longsword))
+        )
+        val champSheet = GameEngine.resolve(champ, catalog)
+        assertEquals("ADVANTAGE", champSheet.skills.find { it.key == "athletics" }!!.advantageState)
+        val champInit = RollResolver.executeRoll(champSheet, RollRequest(rollType = "initiative", targetId = "initiative", diceMode = "SIMULATED"))
+        assertEquals("ADVANTAGE", champInit.advantageMode)
+        val champCrit = RollResolver.executeRoll(champSheet, RollRequest(rollType = "weapon_attack", targetId = "longsword", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(19), physicalDamageRolls = arrayOf(5, 6)))
+        assertTrue(champCrit.isCriticalHit)
+        assertTrue(champCrit.triggeredEffects.any { it.contains("Remarkable Athlete") })
+    }
+
+    @Test
+    fun testBatch3SpeciesLineagesDragonbornGoliathAasimar() {
+        val faerieFire = Spell(id = "faerie-fire", name = "Faerie Fire", level = 1, school = "Evocation", castingTime = "1 Action", range = "60 ft.")
+        val darkness = Spell(id = "darkness", name = "Darkness", level = 2, school = "Evocation", castingTime = "1 Action", range = "60 ft.")
+        val drowTrait = RuleTrait(id = "drow-lineage", name = "Drow Lineage", race = "elf-drow", description = "", grantedSpells = mapOf("3" to arrayOf("faerie-fire"), "5" to arrayOf("darkness")))
+        val catalog = RulesCatalog(
+            classes = arrayOf(RuleClass(id = "fighter", name = "Fighter", hitDie = 10, savingThrows = arrayOf("STR", "CON"))),
+            traits = arrayOf(drowTrait),
+            spells = arrayOf(faerieFire, darkness)
+        )
+
+        // 1. Drow Lv 5 gets 1/LR Free Cast slots for Faerie Fire & Darkness
+        val drow = Character(
+            id = 70, name = "Drizzt", raceId = "elf-drow", level = 5, hpCurrent = 40, hpMax = 40,
+            classes = arrayOf(CharacterClass(characterId = 70, classId = "fighter", level = 5, hitDie = 10))
+        )
+        val drowSheet = GameEngine.resolve(drow, catalog)
+        assertTrue(drowSheet.spellGrantSlots.any { it.selectedSpellId == "faerie-fire" && it.grantsFreeCastPerLongRest })
+        assertTrue(drowSheet.spellGrantSlots.any { it.selectedSpellId == "darkness" && it.grantsFreeCastPerLongRest })
+
+        // 2. Dragonborn Lv 5 with chosen Cold ancestry gets Cold Resistance + 2d10 Breath Weapon DEX save action
+        val db = Character(
+            id = 71, name = "Tiberius", raceId = "dragonborn", level = 5, con = 16, hpCurrent = 45, hpMax = 45, // CON +3, PB +3 -> DC 14
+            classes = arrayOf(CharacterClass(characterId = 71, classId = "fighter", level = 5, hitDie = 10)),
+            proficiencies = CharacterProficiencies(featureChoices = mapOf("species:dragonborn:ancestry" to "dragon-ancestry-cold"))
+        )
+        val dbSheet = GameEngine.resolve(db, catalog)
+        val breathAct = dbSheet.actions.find { it.id == "species-breath-weapon" }
+        assertNotNull(breathAct)
+        assertEquals("2d10", breathAct!!.baseDamageDice)
+        assertEquals("cold", breathAct.damageType)
+        assertEquals(14, breathAct.saveDC)
+        val dbColdHit = GameEngine.dispatch(db, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 12, damageType = "cold"))
+        assertEquals(39, dbColdHit.character.hpCurrent) // 12 halved to 6
+        val breathRoll = RollResolver.executeRoll(dbSheet, RollRequest(rollType = "feature", targetId = "species-breath-weapon", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(7, 8)))
+        assertEquals(15, breathRoll.totalDamage)
+        assertTrue(breathRoll.consumedResourceIds.contains("breath-weapon"))
+
+        // 3. Goliath Fire's Burn rider & Aasimar Healing Hands + Celestial Revelation
+        val goliath = Character(
+            id = 72, name = "Kratos", raceId = "goliath", level = 5, hpCurrent = 45, hpMax = 45,
+            classes = arrayOf(CharacterClass(characterId = 72, classId = "fighter", level = 5, hitDie = 10)),
+            proficiencies = CharacterProficiencies(featureChoices = mapOf("species:goliath:giant-ancestry" to "giant-fire"))
+        )
+        assertTrue(GameEngine.resolve(goliath, catalog).availableRiders.any { it.id == "rider-giant-fire" && it.dice == "1d10" })
+
+        val aasimar = Character(
+            id = 73, name = "Yasha", raceId = "aasimar", level = 5, hpCurrent = 45, hpMax = 45, // PB 3
+            classes = arrayOf(CharacterClass(characterId = 73, classId = "fighter", level = 5, hitDie = 10)),
+            proficiencies = CharacterProficiencies(featureChoices = mapOf("species:aasimar:revelation" to "aasimar-shroud"))
+        )
+        val aasSheet = GameEngine.resolve(aasimar, catalog)
+        val hhAct = aasSheet.actions.find { it.id == "species-healing-hands" }
+        assertNotNull(hhAct)
+        assertEquals("3d4", hhAct!!.healingDice)
+        assertTrue(aasSheet.availableRiders.any { it.id == "rider-celestial-revelation" && it.damageType == "necrotic" })
+        val hhRoll = RollResolver.executeRoll(aasSheet, RollRequest(rollType = "feature", targetId = "species-healing-hands", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(3, 4, 2)))
+        assertEquals(9, hhRoll.totalHealing)
+        assertTrue(hhRoll.consumedResourceIds.contains("healing-hands"))
+    }
+
+    @Test
+    fun testBatch4SituationalFeats() {
+        val handCrossbow = Item(
+            id = "hand-crossbow", name = "Hand Crossbow", type = "Martial Ranged Weapon", category = "weapon",
+            damageDice = "1d6", damageType = "piercing", range = "30/120",
+            properties = arrayOf("ammunition", "light", "loading"), tags = arrayOf("weapon:martial", "weapon:ranged")
+        )
+        val catalog = RulesCatalog(
+            classes = arrayOf(RuleClass(id = "fighter", name = "Fighter", hitDie = 10, savingThrows = arrayOf("STR", "CON"), weaponProficiencies = arrayOf("Simple", "Martial"))),
+            items = arrayOf(handCrossbow)
+        )
+        val hero = Character(
+            id = 80, name = "Percy", raceId = "human", level = 5, dex = 18, hpCurrent = 45, hpMax = 45, // DEX +4, PB +3
+            classes = arrayOf(CharacterClass(characterId = 80, classId = "fighter", level = 5, hitDie = 10)),
+            feats = arrayOf(
+                CharacterFeat(id = "crossbow-expert", name = "Crossbow Expert", description = ""),
+                CharacterFeat(id = "shield-master", name = "Shield Master", description = ""),
+                CharacterFeat(id = "defensive-duelist", name = "Defensive Duelist", description = "")
+            ),
+            inventory = arrayOf(
+                CharacterInventoryItem(id = 1, characterId = 80, itemId = "hand-crossbow", quantity = 1, equipped = true, item = handCrossbow)
+            )
+        )
+        val sheet = GameEngine.resolve(hero, catalog)
+        val cbeOffhand = sheet.actions.find { it.id == "hand-crossbow:cbe-offhand" }
+        assertNotNull(cbeOffhand)
+        assertEquals("1 Bonus Action", cbeOffhand!!.castingTime)
+        assertEquals(7, cbeOffhand.toHitBonus) // DEX +4 + PB +3
+        assertEquals(4, cbeOffhand.damageBonus) // full DEX +4 on off-hand per 2024 Crossbow Expert!
+        assertTrue(sheet.activeTriggerMatrix.any { it.id == "feat-shield-master" })
+        assertTrue(sheet.activeTriggerMatrix.any { it.id == "feat-defensive-duelist" })
+    }
 }

@@ -64,7 +64,7 @@ export function CoPilotSidebar({
     } = useAgUiChat({
         endpoint: "/api/ag-ui/chat",
         idPrefix: "player",
-        errorLabel: "Co-Pilot connection error"
+        errorLabel: "Mind Goblin connection error"
     });
 
     useEffect(() => {
@@ -91,8 +91,7 @@ export function CoPilotSidebar({
                     className="h-8 px-2.5 sm:px-3 gap-1.5 text-xs bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-sm"
                 >
                     <Bot className="w-4 h-4 shrink-0" />
-                    <span className="hidden sm:inline">Tactical Co-Pilot</span>
-                    <span className="sm:hidden">Co-Pilot</span>
+                    <span>Mind Goblin</span>
                 </Button>
             </SheetTrigger>
 
@@ -108,7 +107,7 @@ export function CoPilotSidebar({
                             </div>
                             <div className="min-w-0">
                                 <SheetTitle className="text-sm font-bold text-white flex items-center gap-1.5 truncate">
-                                    <span className="truncate">Tactical Co-Pilot</span>
+                                    <span className="truncate">Mind Goblin</span>
                                     <Badge variant="outline" className="hidden sm:inline-flex text-[9px] border-indigo-500/40 text-indigo-300 shrink-0">
                                         AG-UI + A2UI
                                     </Badge>
@@ -270,7 +269,7 @@ export function CoPilotSidebar({
                     <AgUiTurnList
                         turns={turns}
                         isStreaming={isStreaming}
-                        streamingLabel="Koog Co-Pilot is analyzing sheet & simulating dice outcomes..."
+                        streamingLabel="Mind Goblin is analyzing sheet & simulating dice outcomes..."
                         accent="indigo"
                         entities={knownEntities}
                         onDismissSurface={dismissSurface}

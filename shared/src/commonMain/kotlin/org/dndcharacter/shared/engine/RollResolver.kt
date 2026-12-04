@@ -348,15 +348,31 @@ object RollResolver {
                 val activeCondIds = sheet.activeConditions.map { it.condition.id.lowercase() }.toSet()
                 val isInvisible = activeCondIds.contains("invisible")
                 val isSurprisedOrIncap = activeCondIds.any { it in setOf("surprised", "incapacitated", "paralyzed", "stunned", "unconscious", "petrified") }
+                val hasFeralInstinct = (char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0) >= 7
+                val hasRemarkableAthlete = char.classes?.any {
+                    it.classId.equals("fighter", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("champion", ignoreCase = true) == true)
+                } == true
                 val checkAdv = when {
                     request.advantageMode != "NORMAL" -> request.advantageMode
-                    isInit && isInvisible && !isSurprisedOrIncap -> {
-                        triggeredEffects.add("Invisible (2024 PHB): Advantage on Initiative roll!")
-                        "ADVANTAGE"
-                    }
-                    isInit && isSurprisedOrIncap && !isInvisible -> {
+                    isInit && isSurprisedOrIncap && !isInvisible && !hasFeralInstinct && !hasRemarkableAthlete -> {
                         triggeredEffects.add("Surprised / Incapacitated (2024 PHB): Disadvantage on Initiative roll!")
                         "DISADVANTAGE"
+                    }
+                    isInit && isSurprisedOrIncap && (isInvisible || hasFeralInstinct || hasRemarkableAthlete) -> {
+                        triggeredEffects.add("Initiative Advantage & Disadvantage cancel out to a straight roll!")
+                        "NORMAL"
+                    }
+                    isInit && hasFeralInstinct -> {
+                        triggeredEffects.add("Feral Instinct (Barbarian Lv 7+): Advantage on Initiative roll!")
+                        "ADVANTAGE"
+                    }
+                    isInit && hasRemarkableAthlete -> {
+                        triggeredEffects.add("Remarkable Athlete (Champion Fighter Lv 3+): Advantage on Initiative roll!")
+                        "ADVANTAGE"
+                    }
+                    isInit && isInvisible -> {
+                        triggeredEffects.add("Invisible (2024 PHB): Advantage on Initiative roll!")
+                        "ADVANTAGE"
                     }
                     else -> effectiveAdvantage
                 }
@@ -390,10 +406,25 @@ object RollResolver {
                 val action = sheet.actions.find { it.id == request.targetId || it.name.equals(request.targetId, ignoreCase = true) }
                 val title = action?.name ?: request.targetId
                 val hitMod = action?.toHitBonus ?: 0
-                val (d20Rolls, chosenD20) = rollD20(effectiveAdvantage, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
+                val attackAbil = action?.attackAbility ?: "STR"
+                val attackAbilMod = sheet.abilityScores.find { it.ability.equals(attackAbil, ignoreCase = true) }?.modifier ?: 0
+                val isThrownAction = request.targetId.endsWith(":thrown")
+                val isPureRangedWeapon = (action?.properties?.any { it.equals("ammunition", ignoreCase = true) } == true) ||
+                    (action?.name?.lowercase()?.let {
+                        it.contains("bow") || it.contains("crossbow") || it.contains("sling") || it.contains("dart") || it.contains("blowgun")
+                    } == true)
+                val isMeleeAttack = !isThrownAction && !isPureRangedWeapon
+                val weaponAdv = if (request.advantageMode == "NORMAL" && sheet.hasArmorPenalty && (attackAbil == "STR" || attackAbil == "DEX")) {
+                    triggeredEffects.add("Armor Proficiency Penalty: Disadvantage on $attackAbil attack roll while wearing non-proficient armor!")
+                    "DISADVANTAGE"
+                } else effectiveAdvantage
+                val (d20Rolls, chosenD20) = rollD20(weaponAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
                 val isCrit = chosenD20 >= critThreshold
                 if (isCrit && chosenD20 < 20) {
                     triggeredEffects.add("Improved Critical (Champion Fighter): Scored Critical Hit on a $chosenD20!")
+                }
+                if (isCrit && isChampion && (fighterCls?.level ?: 0) >= 3) {
+                    triggeredEffects.add("Remarkable Athlete (Champion Lv 3+): Critical Hit! Immediately move up to half your Speed without provoking Opportunity Attacks.")
                 }
                 if (isCrit && hasGwmFeat) {
                     triggeredEffects.add("Great Weapon Master — Hew (Feat): Critical Hit! You can make 1 Melee Weapon Attack as a Bonus Action!")
@@ -407,7 +438,7 @@ object RollResolver {
                     else -> true
                 }
 
-                // Damage Roll (Weapon + Riders + Savage Attacker + Tavern Brawler + Weapon Masteries)
+                // Damage Roll (Weapon + Riders + Savage Attacker + Tavern Brawler + Piercer + Slasher + Weapon Masteries)
                 val damageParts = mutableListOf<DamageBreakdownPart>()
                 val baseDiceStr = if (request.useVersatileTwoHanded && !action?.versatileDamageDice.isNullOrBlank()) {
                     action?.versatileDamageDice
@@ -440,9 +471,11 @@ object RollResolver {
 
                 // Great Weapon Fighting (2024 Fighting Style): Treat any 1 or 2 on damage dice for a Two-Handed / Versatile (2H) melee weapon as a 3
                 val hasGwfStyle = char.proficiencies?.featureChoices?.values?.any { it == "fs-gwf" } == true ||
-                    char.feats?.any { it.id.contains("great-weapon-fighting", ignoreCase = true) } == true
-                val isTwoHandedMelee = (action?.properties?.any { it.equals("two-handed", ignoreCase = true) } == true || request.useVersatileTwoHanded) &&
-                    (action?.range?.contains("/") != true)
+                    char.feats?.any {
+                        it.id.contains("great-weapon-fighting", ignoreCase = true) ||
+                            it.id.equals("fighting-style-great-weapon", ignoreCase = true)
+                    } == true
+                val isTwoHandedMelee = (action?.properties?.any { it.equals("two-handed", ignoreCase = true) } == true || request.useVersatileTwoHanded) && isMeleeAttack
                 var gwfUpgradedCount = 0
                 val baseRolls: Array<Int> = if (hasGwfStyle && isTwoHandedMelee && baseSpec.sides >= 3) {
                     rawBaseRolls.map { r ->
@@ -462,7 +495,7 @@ object RollResolver {
 
                 val isRaging = sheet.activeConditions.any { it.condition.id.equals("raging", ignoreCase = true) } ||
                     (char.activeModifiers?.any { it.sourceId.equals("rage", ignoreCase = true) } == true)
-                val isMeleeStr = action?.attackAbility == "STR" && (action.range.contains("/") != true)
+                val isMeleeStr = attackAbil == "STR" && isMeleeAttack
                 if (isRaging && isMeleeStr) {
                     val barbLvl = char.classes?.find { it.classId == "barbarian" }?.level ?: 1
                     val rageDmg = if (barbLvl >= 16) 4 else if (barbLvl >= 9) 3 else 2
@@ -483,9 +516,39 @@ object RollResolver {
                     )
                 )
 
+                // Piercer Feat: On a Piercing Critical Hit, roll 1 additional weapon damage die
+                val hasPiercerFeat = char.feats?.any { it.id.equals("piercer", ignoreCase = true) } == true
+                if (hasPiercerFeat && isCrit && baseDmgType.equals("piercing", ignoreCase = true)) {
+                    val extraDie = rollDice(DiceSpec(1, baseSpec.sides), isCritical = false, request.diceMode, physicalQueue).toTypedArray()
+                    val extraSum = extraDie.sum()
+                    damageParts.add(
+                        DamageBreakdownPart(
+                            source = "Piercer (Extra Crit Die)",
+                            diceFormula = "1d${baseSpec.sides}",
+                            rolledValues = extraDie,
+                            flatBonus = 0,
+                            subtotal = extraSum,
+                            damageType = "piercing"
+                        )
+                    )
+                    triggeredEffects.add("Piercer (Feat): Critical Hit with Piercing damage! Added +$extraSum (1d${baseSpec.sides}) extra Piercing damage!")
+                }
+
+                // Slasher Feat: On Slashing Hit / Critical Hit
+                val hasSlasherFeat = char.feats?.any { it.id.equals("slasher", ignoreCase = true) } == true
+                if (hasSlasherFeat && isHit && baseDmgType.equals("slashing", ignoreCase = true)) {
+                    triggeredEffects.add(
+                        if (isCrit) {
+                            "Slasher (Feat): Slashing Critical Hit! Target Speed reduced by 10 ft. AND target has Disadvantage on attack rolls until the start of your next turn."
+                        } else {
+                            "Slasher (Feat): Slashing Hit! Once per turn, reduce target's Speed by 10 ft. until the start of your next turn."
+                        }
+                    )
+                }
+
                 // Paladin Level 11+ Radiant Strikes (+1d8 Radiant on every melee weapon / unarmed hit)
                 val paladinLvl = char.classes?.find { it.classId == "paladin" }?.level ?: 0
-                if (paladinLvl >= 11 && (action?.range?.contains("/") != true)) {
+                if (paladinLvl >= 11 && isMeleeAttack) {
                     val radRolls = rollDice(DiceSpec(1, 8), isCrit, request.diceMode, physicalQueue).toTypedArray()
                     val radSub = radRolls.sum()
                     damageParts.add(
@@ -538,7 +601,7 @@ object RollResolver {
                 val mastery = action?.weaponMastery
                 if (!mastery.isNullOrBlank()) {
                     if (!isHit && mastery.equals("Graze", ignoreCase = true)) {
-                        val grazeDmg = max(1, baseFlat)
+                        val grazeDmg = max(1, attackAbilMod)
                         damageParts.clear()
                         damageParts.add(
                             DamageBreakdownPart(
@@ -550,20 +613,26 @@ object RollResolver {
                                 damageType = baseDmgType
                             )
                         )
-                        triggeredEffects.add("Weapon Mastery — Graze: Even on a miss, dealt $grazeDmg $baseDmgType damage!")
+                        triggeredEffects.add("Weapon Mastery — Graze: Even on a miss, dealt $grazeDmg $baseDmgType damage ($attackAbil mod)!")
                     } else if (isHit) {
                         when (mastery.lowercase()) {
                             "vex" -> triggeredEffects.add("Weapon Mastery — Vex: Hit! You have Advantage on your next attack roll against this target before the end of your next turn.")
                             "topple" -> {
-                                val toppleDc = 8 + sheet.combatStats.proficiencyBonus + baseFlat
+                                val toppleDc = 8 + sheet.combatStats.proficiencyBonus + attackAbilMod
                                 triggeredEffects.add("Weapon Mastery — Topple: Hit! Target must succeed on a DC $toppleDc CON Save or fall Prone.")
                             }
                             "sap" -> triggeredEffects.add("Weapon Mastery — Sap: Hit! Target has Disadvantage on its next attack roll before the start of your next turn.")
                             "push" -> triggeredEffects.add("Weapon Mastery — Push: Hit! You can push the target up to 10 ft. straight away (Large or smaller).")
                             "slow" -> triggeredEffects.add("Weapon Mastery — Slow: Hit! Target's Speed is reduced by 10 ft. until the start of your next turn.")
-                            "nick" -> triggeredEffects.add("Weapon Mastery — Nick: Hit! Make your Light weapon extra attack as part of this Attack action instead of a Bonus Action.")
+                            "nick" -> {
+                                if (request.targetId.endsWith(":nick")) {
+                                    triggeredEffects.add("Weapon Mastery — Nick: Resolved extra Light weapon attack as part of your Attack action (Bonus Action still available!).")
+                                } else {
+                                    triggeredEffects.add("Weapon Mastery — Nick: Hit! Make your Light weapon extra attack as part of this Attack action instead of a Bonus Action (once per turn).")
+                                }
+                            }
                             "cleave" -> triggeredEffects.add("Weapon Mastery — Cleave: Hit! Make a melee attack against a second creature within 5 ft. (weapon dice damage).")
-                            "graze" -> triggeredEffects.add("Weapon Mastery — Graze: Active (deals ${max(1, baseFlat)} damage on missed attacks).")
+                            "graze" -> triggeredEffects.add("Weapon Mastery — Graze: Active (deals ${max(1, attackAbilMod)} $attackAbil mod damage on missed attacks).")
                         }
                     }
                 }
@@ -581,7 +650,7 @@ object RollResolver {
                     targetId = request.targetId,
                     title = "$title Attack",
                     diceMode = request.diceMode,
-                    advantageMode = effectiveAdvantage,
+                    advantageMode = weaponAdv,
                     d20Rolls = d20Rolls,
                     chosenD20 = chosenD20,
                     isCriticalHit = isCrit,
@@ -721,6 +790,27 @@ object RollResolver {
                             }
                             if (extraValues.isNotEmpty()) {
                                 triggeredEffects.add("Sorcerous Burst (Exploding d8s): Rolled 8(s)! Added ${extraValues.size} extra d8 [${extraValues.joinToString("+")}]!")
+                            }
+                        }
+
+                        // Elemental Adept (Feat): Treat rolled 1s on matching elemental spell damage dice as 2s
+                        val elemAdeptElements = char.proficiencies?.featureChoices?.values
+                            ?.filter { it.startsWith("elem-adept-") }
+                            ?.map { it.removePrefix("elem-adept-").lowercase() }
+                            ?.toSet() ?: emptySet()
+                        val matchesElemAdept = elemAdeptElements.contains(dmgPart.type.lowercase())
+                        if (matchesElemAdept && combinedSpec.sides >= 2) {
+                            var upgraded = 0
+                            for (i in initialRolls.indices) {
+                                if (initialRolls[i] == 1) {
+                                    initialRolls[i] = 2
+                                    upgraded++
+                                }
+                            }
+                            if (upgraded > 0) {
+                                triggeredEffects.add("Elemental Adept (${dmgPart.type.replaceFirstChar { it.uppercase() }}): Treated $upgraded rolled 1(s) as 2(s) and ignores Resistance!")
+                            } else {
+                                triggeredEffects.add("Elemental Adept (${dmgPart.type.replaceFirstChar { it.uppercase() }}): Spells ignore Resistance to ${dmgPart.type} damage.")
                             }
                         }
 
@@ -933,6 +1023,67 @@ object RollResolver {
                     triggeredEffects = triggeredEffects.toTypedArray(),
                     detailedFormula = "$formula ($statusLabel)",
                     summary = "Death Saving Throw: $total ($formula) → $statusLabel"
+                )
+            }
+
+            "feature" -> {
+                val action = sheet.actions.find { it.id == request.targetId || it.name.equals(request.targetId, ignoreCase = true) }
+                val title = action?.name ?: request.targetId
+                val damageParts = mutableListOf<DamageBreakdownPart>()
+                var totalHealing = 0
+                val consumedResources = mutableListOf<String>()
+                if (request.targetId == "species-breath-weapon") consumedResources.add("breath-weapon")
+                if (request.targetId == "species-healing-hands") consumedResources.add("healing-hands")
+
+                if (!action?.baseDamageDice.isNullOrBlank()) {
+                    val spec = parseDice(action!!.baseDamageDice)
+                    if (spec != null) {
+                        val rolled = rollDice(spec, isCritical = false, request.diceMode, physicalQueue).toTypedArray()
+                        val flat = action.damageBonus
+                        val sub = max(1, rolled.sum() + flat)
+                        val dType = action.damageType ?: "fire"
+                        damageParts.add(
+                            DamageBreakdownPart(
+                                source = title,
+                                diceFormula = "${spec.count}d${spec.sides}${if (flat != 0) (if (flat > 0) "+$flat" else "$flat") else ""}",
+                                rolledValues = rolled,
+                                flatBonus = flat,
+                                subtotal = sub,
+                                damageType = dType
+                            )
+                        )
+                        if (action.saveAbility != null && action.saveDC != null) {
+                            triggeredEffects.add("$title: Target makes DC ${action.saveDC} ${action.saveAbility} Save (${if (action.saveHalfDamage) "half on success" else "negates on success"}). Rolled $sub $dType damage!")
+                        }
+                    }
+                }
+                if (!action?.healingDice.isNullOrBlank()) {
+                    val hSpec = parseDice(action!!.healingDice)
+                    if (hSpec != null) {
+                        val rolled = rollDice(hSpec, isCritical = false, request.diceMode, physicalQueue).toTypedArray()
+                        totalHealing = max(1, rolled.sum() + action.healingBonus)
+                        triggeredEffects.add("$title: Restored +$totalHealing HP ([${rolled.joinToString("+")}])!")
+                    }
+                }
+                val totalDamage = damageParts.sumOf { it.subtotal }
+                val summary = when {
+                    totalDamage > 0 -> "$title: $totalDamage ${action?.damageType ?: ""} damage${action?.saveDC?.let { " (DC $it ${action.saveAbility} Save)" } ?: ""}"
+                    totalHealing > 0 -> "$title: Restored +$totalHealing HP"
+                    else -> "$title activated!"
+                }
+                return RollOutcome(
+                    rollType = "feature",
+                    targetId = request.targetId,
+                    title = title,
+                    diceMode = request.diceMode,
+                    advantageMode = effectiveAdvantage,
+                    damageParts = damageParts.toTypedArray(),
+                    totalDamage = totalDamage,
+                    totalHealing = totalHealing,
+                    consumedResourceIds = consumedResources.toTypedArray(),
+                    triggeredEffects = triggeredEffects.toTypedArray(),
+                    detailedFormula = summary,
+                    summary = summary
                 )
             }
 

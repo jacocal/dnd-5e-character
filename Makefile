@@ -186,8 +186,19 @@ dev-isolated: db-dev-start
 		sleep 0.5; \
 		JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./server/build/install/server/bin/server > /tmp/dnd-ktor-dev-server.log 2>&1 & \
 		KTOR_PID=$$!; \
-		trap "echo \"Stopping Ktor ($$KTOR_PID)...\"; kill $$KTOR_PID 2>/dev/null || true" EXIT INT TERM; \
-		npm run dev \
+		npm run dev & \
+		NEXT_PID=$$!; \
+		cleanup() { \
+			trap - INT TERM EXIT; \
+			echo ""; echo "Stopping Ktor & Next.js..."; \
+			pkill -f "server/build/install/server" 2>/dev/null || true; \
+			kill $$KTOR_PID $$NEXT_PID 2>/dev/null || true; \
+			sleep 0.5; \
+			kill -9 $$KTOR_PID $$NEXT_PID 2>/dev/null || true; \
+			exit 0; \
+		}; \
+		trap cleanup INT TERM EXIT; \
+		wait $$NEXT_PID \
 	'
 
 # ============================================================================
@@ -223,15 +234,27 @@ dev:
 		sleep 0.5; \
 		JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./server/build/install/server/bin/server > /tmp/dnd-ktor-server.log 2>&1 & \
 		KTOR_PID=$$!; \
-		trap "echo \"Stopping Ktor ($$KTOR_PID)...\"; kill $$KTOR_PID 2>/dev/null || true" EXIT INT TERM; \
-		npm run dev \
+		npm run dev & \
+		NEXT_PID=$$!; \
+		cleanup() { \
+			trap - INT TERM EXIT; \
+			echo ""; echo "Stopping Ktor & Next.js..."; \
+			pkill -f "server/build/install/server" 2>/dev/null || true; \
+			kill $$KTOR_PID $$NEXT_PID 2>/dev/null || true; \
+			sleep 0.5; \
+			kill -9 $$KTOR_PID $$NEXT_PID 2>/dev/null || true; \
+			exit 0; \
+		}; \
+		trap cleanup INT TERM EXIT; \
+		wait $$NEXT_PID \
 	'
 
-## dev-stop: Stop any running background Ktor backend server on port 8081
+## dev-stop: Stop any running Ktor (:8081) and Next.js (:3000) servers
 dev-stop:
-	@echo "Stopping Kotlin/Ktor backend server..."
+	@echo "Stopping Kotlin/Ktor & Next.js servers..."
 	@pkill -f "server/build/install/server" 2>/dev/null || true
-	@echo "$(GREEN)✓ Ktor backend stopped$(NC)"
+	@pkill -f "next-server" 2>/dev/null || true
+	@echo "$(GREEN)✓ Ktor & Next.js stopped$(NC)"
 
 ## server-restart: Rebuild Ktor distribution and restart background Ktor server on port 8081
 server-restart:

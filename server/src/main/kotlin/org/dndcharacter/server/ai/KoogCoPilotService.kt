@@ -1054,9 +1054,49 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
                 })
             })
         })
+        add(searchDndWebToolDefinition())
     }
 
-    private fun executePlayerToolCall(
+    private fun searchDndWebToolDefinition(): JsonObject = buildJsonObject {
+        put("type", "function")
+        put("function", buildJsonObject {
+            put("name", "search_dnd_web")
+            put("description", "Search external D&D 5e (2024 & 2014) sources — D&D Beyond, Open5e, Roll20, and official rules references — when lookup_srd_rule does not have an entry or when the user asks for D&D Beyond / non-SRD spells, feats, subclasses, monsters, or rulings. Read-only, displays no card.")
+            put("parameters", buildJsonObject {
+                put("type", "object")
+                put("properties", buildJsonObject {
+                    put("query", buildJsonObject {
+                        put("type", "string")
+                        put("description", "Search query, e.g. 'Silvery Barbs 5e', '2024 Rogue Nick weapon mastery', 'Hexblade Warlock'")
+                    })
+                    put("source", buildJsonObject {
+                        put("type", "string")
+                        put("enum", buildJsonArray {
+                            add("all")
+                            add("dndbeyond")
+                            add("open5e")
+                        })
+                        put("description", "Preferred source filter ('dndbeyond' scopes web search to dndbeyond.com, 'open5e' queries Open5e 5e database, 'all' combines both)")
+                    })
+                    put("category", buildJsonObject {
+                        put("type", "string")
+                        put("enum", buildJsonArray {
+                            add("any")
+                            add("spell")
+                            add("feat")
+                            add("monster")
+                            add("item")
+                            add("rule")
+                        })
+                        put("description", "Optional D&D content category to narrow structured lookups")
+                    })
+                })
+                put("required", buildJsonArray { add("query") })
+            })
+        })
+    }
+
+    private suspend fun executePlayerToolCall(
         toolName: String,
         args: JsonObject,
         sheet: ResolvedCharacterSheet,
@@ -1112,8 +1152,235 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
             "check_rest_and_recovery" -> {
                 null to checkRestAndRecoveryJson(sheet, catalog)
             }
+            "search_dnd_web" -> {
+                val query = args["query"]?.jsonPrimitive?.contentOrNull?.trim() ?: fallbackUserQuery
+                val source = args["source"]?.jsonPrimitive?.contentOrNull?.lowercase()?.trim() ?: "all"
+                val category = args["category"]?.jsonPrimitive?.contentOrNull?.lowercase()?.trim() ?: "any"
+                null to searchDndWebJson(query, source, category, request.llmConfig)
+            }
             else -> null to """{"error":"Unknown tool: $toolName"}"""
         }
+    }
+
+    private suspend fun searchDndWebJson(
+        rawQuery: String,
+        source: String,
+        category: String,
+        llmConfig: LlmConnectionConfig
+    ): String {
+        val query = rawQuery.trim()
+        if (query.isBlank()) {
+            return """{"found":false,"message":"Provide a search query (e.g. spell, feat, subclass, monster, or 2024 rule)."}"""
+        }
+
+        val results = mutableListOf<JsonObject>()
+        val providersUsed = mutableListOf<String>()
+        val encodedQuery = query.encodeURLParameter()
+        val dndBeyondSearchUrl = "https://www.dndbeyond.com/search?q=$encodedQuery"
+
+        // Tier 1: Sanctioned Live Web Search APIs (Tavily, Brave Search, or Ollama Cloud Web Search)
+        if (source != "open5e") {
+            val tavilyKey = System.getenv("TAVILY_API_KEY")?.trim()?.takeIf { it.isNotBlank() }
+                ?: System.getenv("WEB_SEARCH_API_KEY")?.trim()?.takeIf {
+                    it.isNotBlank() && System.getenv("WEB_SEARCH_PROVIDER").equals("tavily", ignoreCase = true)
+                }
+            val braveKey = System.getenv("BRAVE_SEARCH_API_KEY")?.trim()?.takeIf { it.isNotBlank() }
+                ?: System.getenv("WEB_SEARCH_API_KEY")?.trim()?.takeIf {
+                    it.isNotBlank() && System.getenv("WEB_SEARCH_PROVIDER").equals("brave", ignoreCase = true)
+                }
+            val ollamaCloudKey = llmConfig.apiKey?.trim()?.takeIf {
+                it.isNotBlank() && llmConfig.provider.equals("ollama-cloud", ignoreCase = true)
+            } ?: System.getenv("OLLAMA_API_KEY")?.trim()?.takeIf { it.isNotBlank() }
+
+            val webQuery = when (source) {
+                "dndbeyond" -> "site:dndbeyond.com $query"
+                else -> "dnd 5e $query"
+            }
+
+            if (tavilyKey != null) {
+                try {
+                    val domains = if (source == "dndbeyond") listOf("dndbeyond.com")
+                    else listOf("dndbeyond.com", "roll20.net", "5esrd.com", "open5e.com")
+                    val resp = httpClient.post("https://api.tavily.com/search") {
+                        contentType(ContentType.Application.Json)
+                        setBody(buildJsonObject {
+                            put("api_key", tavilyKey)
+                            put("query", webQuery)
+                            put("search_depth", "basic")
+                            put("max_results", 4)
+                            put("include_domains", buildJsonArray { domains.forEach { add(it) } })
+                        }.toString())
+                    }
+                    if (resp.status.isSuccess()) {
+                        val root = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                        val arr = root["results"]?.jsonArray ?: JsonArray(emptyList())
+                        arr.take(4).forEach { el ->
+                            val o = el.jsonObject
+                            results.add(buildJsonObject {
+                                put("source", "web:tavily")
+                                put("title", o["title"]?.jsonPrimitive?.contentOrNull ?: "")
+                                put("url", o["url"]?.jsonPrimitive?.contentOrNull ?: "")
+                                put("snippet", (o["content"]?.jsonPrimitive?.contentOrNull ?: "").take(450))
+                            })
+                        }
+                        if (arr.isNotEmpty()) providersUsed.add("tavily")
+                    }
+                } catch (_: Exception) { /* fall through cleanly */ }
+            }
+
+            if (results.isEmpty() && braveKey != null) {
+                try {
+                    val resp = httpClient.get("https://api.search.brave.com/res/v1/web/search") {
+                        header("X-Subscription-Token", braveKey)
+                        header(HttpHeaders.Accept, "application/json")
+                        parameter("q", webQuery)
+                        parameter("count", 4)
+                    }
+                    if (resp.status.isSuccess()) {
+                        val root = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                        val arr = root["web"]?.jsonObject?.get("results")?.jsonArray ?: JsonArray(emptyList())
+                        arr.take(4).forEach { el ->
+                            val o = el.jsonObject
+                            results.add(buildJsonObject {
+                                put("source", "web:brave")
+                                put("title", o["title"]?.jsonPrimitive?.contentOrNull ?: "")
+                                put("url", o["url"]?.jsonPrimitive?.contentOrNull ?: "")
+                                put("snippet", (o["description"]?.jsonPrimitive?.contentOrNull ?: "").take(450))
+                            })
+                        }
+                        if (arr.isNotEmpty()) providersUsed.add("brave")
+                    }
+                } catch (_: Exception) { /* fall through cleanly */ }
+            }
+
+            if (results.isEmpty() && ollamaCloudKey != null) {
+                try {
+                    val resp = httpClient.post("https://ollama.com/api/web_search") {
+                        header(HttpHeaders.Authorization, "Bearer $ollamaCloudKey")
+                        contentType(ContentType.Application.Json)
+                        setBody(buildJsonObject {
+                            put("query", webQuery)
+                            put("max_results", 4)
+                        }.toString())
+                    }
+                    if (resp.status.isSuccess()) {
+                        val root = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                        val arr = root["results"]?.jsonArray ?: JsonArray(emptyList())
+                        arr.take(4).forEach { el ->
+                            val o = el.jsonObject
+                            results.add(buildJsonObject {
+                                put("source", "web:ollama-cloud")
+                                put("title", o["title"]?.jsonPrimitive?.contentOrNull ?: "")
+                                put("url", o["url"]?.jsonPrimitive?.contentOrNull ?: "")
+                                put("snippet", (o["content"]?.jsonPrimitive?.contentOrNull ?: "").take(450))
+                            })
+                        }
+                        if (arr.isNotEmpty()) providersUsed.add("ollama-cloud")
+                    }
+                } catch (_: Exception) { /* fall through cleanly */ }
+            }
+        }
+
+        // Tier 2: Open5e Public Structured 5e API (always free, zero-key, clean JSON)
+        if (source == "open5e" || results.size < 3) {
+            val open5eEndpoints = when (category) {
+                "spell" -> listOf("spells")
+                "feat" -> listOf("feats")
+                "monster" -> listOf("monsters")
+                "item" -> listOf("magicitems", "weapons", "armor")
+                "rule" -> listOf("sections", "conditions")
+                else -> listOf("spells", "feats", "monsters", "magicitems", "sections")
+            }
+            for (ep in open5eEndpoints) {
+                if (results.size >= 6) break
+                try {
+                    val resp = httpClient.get("https://api.open5e.com/v1/$ep/") {
+                        parameter("search", query)
+                        parameter("limit", 2)
+                    }
+                    if (resp.status.isSuccess()) {
+                        val root = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                        val arr = root["results"]?.jsonArray ?: JsonArray(emptyList())
+                        arr.take(2).forEach { el ->
+                            val o = el.jsonObject
+                            val name = o["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                            val slug = o["slug"]?.jsonPrimitive?.contentOrNull ?: ""
+                            val doc = o["document__title"]?.jsonPrimitive?.contentOrNull ?: "Open5e"
+                            val snippet = when (ep) {
+                                "spells" -> buildString {
+                                    val lvl = o["level"]?.jsonPrimitive?.contentOrNull ?: ""
+                                    val school = o["school"]?.jsonPrimitive?.contentOrNull ?: ""
+                                    val ct = o["casting_time"]?.jsonPrimitive?.contentOrNull ?: ""
+                                    val rng = o["range"]?.jsonPrimitive?.contentOrNull ?: ""
+                                    val dur = o["duration"]?.jsonPrimitive?.contentOrNull ?: ""
+                                    val conc = o["concentration"]?.jsonPrimitive?.contentOrNull ?: ""
+                                    val desc = o["desc"]?.jsonPrimitive?.contentOrNull ?: ""
+                                    append("$lvl $school | Cast: $ct | Range: $rng | Duration: $dur${if (conc == "yes") " (Conc.)" else ""}. ")
+                                    append(desc.replace(Regex("\\s+"), " ").take(360))
+                                }
+                                "monsters" -> buildString {
+                                    val cr = o["challenge_rating"]?.jsonPrimitive?.contentOrNull ?: "?"
+                                    val type = o["type"]?.jsonPrimitive?.contentOrNull ?: ""
+                                    val ac = o["armor_class"]?.jsonPrimitive?.contentOrNull ?: "?"
+                                    val hp = o["hit_points"]?.jsonPrimitive?.contentOrNull ?: "?"
+                                    val size = o["size"]?.jsonPrimitive?.contentOrNull ?: ""
+                                    append("$size $type | CR $cr | AC $ac | HP $hp")
+                                }
+                                else -> (o["desc"]?.jsonPrimitive?.contentOrNull ?: o["prerequisite"]?.jsonPrimitive?.contentOrNull ?: "")
+                                    .replace(Regex("\\s+"), " ")
+                                    .take(400)
+                            }
+                            results.add(buildJsonObject {
+                                put("source", "open5e:$ep ($doc)")
+                                put("title", name)
+                                put("url", if (slug.isNotBlank()) "https://open5e.com/$ep/$slug" else "https://open5e.com/$ep/")
+                                put("snippet", snippet)
+                            })
+                        }
+                        if (arr.isNotEmpty() && !providersUsed.contains("open5e")) providersUsed.add("open5e")
+                    }
+                } catch (_: Exception) { /* continue to next endpoint */ }
+            }
+        }
+
+        // Tier 3: Zero-key DuckDuckGo Instant Answer JSON API fallback if nothing returned yet
+        if (results.isEmpty()) {
+            try {
+                val resp = httpClient.get("https://api.duckduckgo.com/") {
+                    parameter("q", "dnd 5e $query")
+                    parameter("format", "json")
+                    parameter("no_html", "1")
+                    parameter("skip_disambig", "1")
+                }
+                if (resp.status.isSuccess()) {
+                    val root = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                    val abs = root["AbstractText"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    val absUrl = root["AbstractURL"]?.jsonPrimitive?.contentOrNull ?: ""
+                    val heading = root["Heading"]?.jsonPrimitive?.contentOrNull ?: query
+                    if (abs != null) {
+                        results.add(buildJsonObject {
+                            put("source", "web:duckduckgo")
+                            put("title", heading)
+                            put("url", absUrl)
+                            put("snippet", abs.take(450))
+                        })
+                        providersUsed.add("duckduckgo")
+                    }
+                }
+            } catch (_: Exception) { /* ignore network errors cleanly */ }
+        }
+
+        return buildJsonObject {
+            put("found", results.isNotEmpty())
+            put("query", query)
+            put("sourceFilter", source)
+            put("providersUsed", buildJsonArray { providersUsed.forEach { add(it) } })
+            put("dndBeyondReferenceUrl", dndBeyondSearchUrl)
+            put("results", buildJsonArray { results.take(5).forEach { add(it) } })
+            if (results.isEmpty()) {
+                put("hint", "No live web snippet returned. Set TAVILY_API_KEY, BRAVE_SEARCH_API_KEY, or use Ollama Cloud to enable direct D&D Beyond web search results, or open dndBeyondReferenceUrl directly.")
+            }
+        }.toString()
     }
 
     private fun lookupSrdRuleJson(catalog: RulesCatalog, category: String, query: String): String {
@@ -1824,7 +2091,7 @@ class KoogCoPilotService(private val repo: PostgresRepository) {
         val primarySpellStat = sheet.spellcastingStats.firstOrNull()
 
         return """
-You are the D&D 5e (2024 Revision) Tactical Co-Pilot & Rules Assistant powered by JetBrains Koog.
+You are Mind Goblin, the D&D 5e (2024 Revision) Tactical Rules Assistant powered by JetBrains Koog.
 IMPORTANT ROLE CONSTRAINT: You are NOT a Dungeon Master (a real human is the DM). Do NOT narrate story scenes or roleplay as NPCs.
 Your sole mission is to help the player understand their character sheet, stack their combat riders/skills optimally, verify 5e (2024) rules, plan quest objective strategies, and choose the highest-impact tactical action on their turn.
 
@@ -1858,13 +2125,14 @@ RECENT ACTION LOG:
 ${recentLogSummary.ifBlank { "No recent actions logged." }}
 
 A2UI INTERACTIVE TOOLS & READ-ONLY LOOKUP TOOLS:
-${if (allowToolCalling) "You have 5 A2UI card tools (show_tactical_advisor, show_roll_helper, show_stat_breakdown, show_spell_prep_advisor, show_quest_advisor) AND 3 read-only lookup tools that display NO card (lookup_srd_rule for any 2024 SRD spell/condition/feat/item/trait, check_battle_map_reach for exact map distances/difficult terrain/Opportunity Attack risk, check_rest_and_recovery for Short vs Long Rest recovery & remaining slots/charges/consumables). Call an A2UI card tool ONLY when an interactive roll/advisor card helps the player; call read-only lookup tools whenever verifying rules, map reach, or rest recovery; for simple questions already answered by the snapshot above, answer directly with NO tool calls." else if (surfaces.isEmpty()) "None — answer directly in clean markdown without referencing an action card." else surfaces.joinToString(", ") { "${it.componentType} (${it.title})" }}
+${if (allowToolCalling) "You have 5 A2UI card tools (show_tactical_advisor, show_roll_helper, show_stat_breakdown, show_spell_prep_advisor, show_quest_advisor) AND 4 read-only lookup tools that display NO card (lookup_srd_rule for local 2024 SRD spells/conditions/feats/items/traits, search_dnd_web for live D&D Beyond / Open5e / external 5e context when not in local SRD or when asked to search online, check_battle_map_reach for exact map distances/difficult terrain/Opportunity Attack risk, check_rest_and_recovery for Short vs Long Rest recovery & remaining slots/charges/consumables). Call an A2UI card tool ONLY when an interactive roll/advisor card helps the player; call read-only lookup tools whenever verifying rules, searching D&D Beyond / web context, map reach, or rest recovery; for simple questions already answered by the snapshot above, answer directly with NO tool calls." else if (surfaces.isEmpty()) "None — answer directly in clean markdown without referencing an action card." else surfaces.joinToString(", ") { "${it.componentType} (${it.title})" }}
 ${if (toolSummaries.isNotEmpty()) "\nVERIFIED KMP TOOL OUTPUTS (USE THESE EXACT NUMBERS):\n${toolSummaries.joinToString("\n")}" else ""}
 
 STRICT GROUNDING RULES:
 1. NEVER contradict the authoritative data above. If a spell is marked CONCENTRATION: YES / REQUIRES CONCENTRATION (e.g., Witch Bolt), state clearly that it requires Concentration and warn if the character is already concentrating.
 2. NEVER invent attack bonuses for Saving Throw spells (use their exact Save DC) or wrong spell levels/damage dice/expected DPR.
-3. Keep your answer concise, scannable, and directly actionable.
+3. When citing results from search_dnd_web, include the source name and link (e.g. D&D Beyond or Open5e URL) so the player can verify directly.
+4. Keep your answer concise, scannable, and directly actionable.
 """.trimIndent()
     }
 
@@ -2067,7 +2335,7 @@ STRICT GROUNDING RULES:
         } ?: emptyList()
 
         val sb = StringBuilder()
-        sb.appendLine("### Tactical Co-Pilot Analysis for **${sheet.character.name}**")
+        sb.appendLine("### Mind Goblin Analysis for **${sheet.character.name}**")
         sb.appendLine(
             "- **Status**: ${sheet.character.hpCurrent}/${sheet.character.hpMax} HP • **AC ${sheet.combatStats.armorClass}** • **Proficiency +${sheet.combatStats.proficiencyBonus}**" +
                 (if (sheet.concentrationSpellName != null) " • Concentrating on `${sheet.concentrationSpellName}`" else "")
@@ -2445,6 +2713,7 @@ STRICT GROUNDING RULES:
                 })
             })
         })
+        add(searchDndWebToolDefinition())
     }
 
     private fun buildDmSystemPrompt(
@@ -2461,19 +2730,21 @@ ACTIVE PARTY CONTEXT:
 - Average Party Level: $avgPartyLevel
 
 TOOLS AVAILABLE:
-${if (allowToolCalling) """You have 4 DM tools:
+${if (allowToolCalling) """You have 5 DM tools:
 1. forge_bulk_items(theme, count) — ONLY call when the DM asks to create/forge loot, items, potions, relics, or shop stock. Emits the reviewable BulkItemForgeCard.
 2. inspect_party_summary() — Read-only check of live party HP, AC, Passive Perception, Save DCs, weak/strong saves, resistances, and magic gear (no card).
 3. estimate_encounter_difficulty(monsters) — Read-only 2024 DMG XP-budget encounter difficulty calculator (no card).
 4. draft_party_quest(title, category, giver, location, rewardXp, rewardGp, description, objectives) — ONLY call when the DM asks to draft or create a quest/bounty. Emits the reviewable DmQuestDraftCard.
+5. search_dnd_web(query, source, category) — Read-only external D&D 5e search (D&D Beyond, Open5e, Roll20) for monsters, non-SRD spells, feats, subclasses, or official 2024 rules context (no card).
 
-For general DM advice, pacing tips, NPC ideas, or rules questions, answer directly in clean markdown with NO tool calls.""" else "Answer directly in concise, actionable markdown for the DM."}
+For general DM advice, pacing tips, or NPC ideas, answer directly in clean markdown with NO tool calls.""" else "Answer directly in concise, actionable markdown for the DM."}
 ${if (!toolContext.isNullOrBlank()) "\nVERIFIED PARTY TELEMETRY:\n$toolContext" else ""}
 
 RULES:
 1. Keep responses concise, scannable, and immediately useful at the gaming table.
 2. Whenever you use inspect_party_summary or estimate_encounter_difficulty, cite the exact numbers returned by the tool.
-3. Never invent character stats or XP thresholds when a tool can verify them.
+3. When citing search_dnd_web results, include the source name and link so the DM can verify directly.
+4. Never invent character stats or XP thresholds when a tool can verify them.
 """.trimIndent()
 
     private suspend fun executeDmToolCall(
@@ -2510,6 +2781,12 @@ RULES:
             "draft_party_quest" -> {
                 val surf = buildDmQuestDraftSurface(args, avgPartyLevel)
                 surf to surf.data.toString()
+            }
+            "search_dnd_web" -> {
+                val query = args["query"]?.jsonPrimitive?.contentOrNull?.trim() ?: fallbackPrompt
+                val source = args["source"]?.jsonPrimitive?.contentOrNull?.lowercase()?.trim() ?: "all"
+                val category = args["category"]?.jsonPrimitive?.contentOrNull?.lowercase()?.trim() ?: "any"
+                null to searchDndWebJson(query, source, category, request.llmConfig)
             }
             else -> null to """{"error":"Unknown DM tool: $toolName"}"""
         }

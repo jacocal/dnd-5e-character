@@ -358,15 +358,73 @@ export function KmpSpellList() {
                                     const boundComponents = formatSpellComponents(boundSpell?.components);
 
                                     // Filter eligible spells from catalog for this choice slot
-                                    const eligibleChoices = allCatalogSpells.filter((sp: any) => {
-                                        if (sp.level !== slot.spellLevel) return false;
-                                        if (slot.spellClassFilter && slot.spellClassFilter !== "any") {
-                                            return (sp.classes || []).some(
-                                                (c: string) => c.toLowerCase() === slot.spellClassFilter.toLowerCase()
+                                    const rawFilter = (slot.spellClassFilter || "any").trim().toLowerCase();
+                                    const isFixedGrant = rawFilter.startsWith("fixed:");
+                                    const maxLevelMatch = rawFilter.match(/^([a-z,]+):(maxlevel|anylvl):(\d+)$/);
+                                    const eligibleChoices = allCatalogSpells
+                                        .filter((sp: any) => {
+                                            if (isFixedGrant) {
+                                                return sp.id === rawFilter.slice("fixed:".length);
+                                            }
+                                            if (maxLevelMatch) {
+                                                const allowedClasses = maxLevelMatch[1]
+                                                    .split(",")
+                                                    .map((c: string) => c.trim())
+                                                    .filter(Boolean);
+                                                const allowCantrips = maxLevelMatch[2] === "anylvl";
+                                                const maxLvl = parseInt(maxLevelMatch[3], 10) || 9;
+                                                const minLvl = allowCantrips ? 0 : 1;
+                                                if (sp.level < minLvl || sp.level > maxLvl) return false;
+                                                if (allowedClasses.includes("any")) return true;
+                                                return (sp.classes || []).some((c: string) =>
+                                                    allowedClasses.includes(c.toLowerCase())
+                                                );
+                                            }
+                                            if (slot.spellLevel >= 0 && sp.level !== slot.spellLevel) return false;
+                                            if (slot.spellLevel < 0 && sp.level < 1) return false;
+                                            if (rawFilter === "any") return true;
+                                            if (rawFilter === "ritual") {
+                                                return !!sp.isRitual;
+                                            }
+                                            if (rawFilter.startsWith("school:")) {
+                                                const allowedSchools = rawFilter
+                                                    .slice("school:".length)
+                                                    .split(",")
+                                                    .map((s: string) => s.trim())
+                                                    .filter(Boolean);
+                                                const spSchool = (sp.school || "").toLowerCase();
+                                                const spFull = getSchoolName(sp.school || "").toLowerCase();
+                                                return allowedSchools.some(
+                                                    (sch: string) =>
+                                                        spSchool === sch ||
+                                                        spFull === sch ||
+                                                        spFull.startsWith(sch) ||
+                                                        sch.startsWith(spSchool)
+                                                );
+                                            }
+                                            const allowedClasses = rawFilter
+                                                .split(",")
+                                                .map((c: string) => c.trim())
+                                                .filter(Boolean);
+                                            return (sp.classes || []).some((c: string) =>
+                                                allowedClasses.includes(c.toLowerCase())
                                             );
-                                        }
-                                        return true;
-                                    });
+                                        })
+                                        .sort((a: any, b: any) => (a.level - b.level) || (a.name || "").localeCompare(b.name || ""));
+
+                                    const formatClassList = (csv: string) =>
+                                        csv
+                                            .split(",")
+                                            .map((c) => c.trim().replace(/^\w/, (ch) => ch.toUpperCase()))
+                                            .join(" / ");
+                                    const slotFilterLabel = maxLevelMatch
+                                        ? `${formatClassList(maxLevelMatch[1])} spell (${maxLevelMatch[2] === "anylvl" ? "Cantrip" : "Level 1"}–Level ${maxLevelMatch[3]})`
+                                        : rawFilter === "ritual"
+                                            ? `Level ${slot.spellLevel} Ritual spell`
+                                            : rawFilter.startsWith("school:")
+                                                ? `Level ${slot.spellLevel} ${rawFilter.slice("school:".length).replace(/,/g, " / ")} spell`
+                                                : `${formatClassList(slot.spellClassFilter || "any")} ${slot.spellLevel === 0 ? "cantrip" : `level ${slot.spellLevel} spell`}`;
+                                    const boundLevel = boundSpell?.level ?? slot.spellLevel;
 
                                     return (
                                         <div
@@ -396,7 +454,7 @@ export function KmpSpellList() {
                                                             <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 mt-0.5 flex-wrap">
                                                                 <span>{boundSpell.name}</span>
                                                                 <Badge variant="outline" className="text-[9px] h-4 px-1.5 border-amber-500/40 text-amber-700 dark:text-amber-300">
-                                                                    {slot.spellLevel === 0 ? "Cantrip" : `Level ${slot.spellLevel}`} • Always Prepared
+                                                                    {boundLevel === 0 ? "Cantrip" : `Level ${boundLevel}`} • Always Prepared
                                                                 </Badge>
                                                                 {getSpellMechanicsBadge(boundSpell) && (
                                                                     <Badge
@@ -439,7 +497,7 @@ export function KmpSpellList() {
                                                         </>
                                                     ) : (
                                                         <div className="text-xs italic text-amber-700 dark:text-amber-300 mt-0.5">
-                                                            No spell chosen yet — select a {slot.spellClassFilter} {slot.spellLevel === 0 ? "cantrip" : `level ${slot.spellLevel} spell`}
+                                                            No spell chosen yet — select a {slotFilterLabel}
                                                         </div>
                                                     )}
                                                 </div>
@@ -457,7 +515,7 @@ export function KmpSpellList() {
                                                                     rollType: "spell",
                                                                     targetId: boundSpell.id,
                                                                     selectedRiderIds: getDefaultSpellRiderIds(boundSpell.id),
-                                                                    slotLevel: slot.spellLevel > 0 ? slot.spellLevel : null,
+                                                                    slotLevel: boundLevel > 0 ? boundLevel : null,
                                                                     useFreeCast: slot.grantsFreeCastPerLongRest && !slot.freeCastUsed,
                                                                     label: boundSpell.name
                                                                 })
@@ -467,17 +525,19 @@ export function KmpSpellList() {
                                                             {slot.grantsFreeCastPerLongRest && !slot.freeCastUsed ? "Cast Free" : "Cast"}
                                                         </Button>
                                                     )}
-                                                    <Button
-                                                        size="sm"
-                                                        variant="outline"
-                                                        className="h-7 text-[11px] px-2.5 border-amber-400/50 text-amber-700 dark:text-amber-300 gap-1"
-                                                        onClick={() =>
-                                                            setEditingGrantSlotId(isEditing ? null : slot.slotId)
-                                                        }
-                                                    >
-                                                        <RefreshCw className="w-3 h-3" />
-                                                        {boundSpell ? "Change Choice" : "Choose Spell"}
-                                                    </Button>
+                                                    {!isFixedGrant && (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline"
+                                                            className="h-7 text-[11px] px-2.5 border-amber-400/50 text-amber-700 dark:text-amber-300 gap-1"
+                                                            onClick={() =>
+                                                                setEditingGrantSlotId(isEditing ? null : slot.slotId)
+                                                            }
+                                                        >
+                                                            <RefreshCw className="w-3 h-3" />
+                                                            {boundSpell ? "Change Choice" : "Choose Spell"}
+                                                        </Button>
+                                                    )}
                                                     {boundSpell && (
                                                         <button
                                                             type="button"
@@ -523,15 +583,12 @@ export function KmpSpellList() {
                                                         }}
                                                     >
                                                         <SelectTrigger className="h-8 text-xs bg-white dark:bg-slate-900">
-                                                            <SelectValue
-                                                                placeholder={`Select a ${slot.spellClassFilter} ${
-                                                                    slot.spellLevel === 0 ? "Cantrip" : `Level ${slot.spellLevel} Spell`
-                                                                }...`}
-                                                            />
+                                                            <SelectValue placeholder={`Select a ${slotFilterLabel}...`} />
                                                         </SelectTrigger>
                                                         <SelectContent className="max-h-64">
                                                             {eligibleChoices.map((sp: any) => (
                                                                 <SelectItem key={sp.id} value={sp.id}>
+                                                                    {slot.spellLevel < 0 ? `[Lvl ${sp.level}] ` : ""}
                                                                     {sp.name} ({sp.school} • {sp.castingTime})
                                                                 </SelectItem>
                                                             ))}

@@ -65,7 +65,7 @@ export default async function Home() {
                                 </Badge>
                             </div>
                             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                                Deterministic Rules Engine • Causal Trigger Matrix • Local Koog Tactical Co-Pilot
+                                Deterministic Rules Engine • Causal Trigger Matrix • Local Mind Goblin
                             </p>
                         </div>
                     </div>

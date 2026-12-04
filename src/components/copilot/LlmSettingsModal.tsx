@@ -260,7 +260,7 @@ export function LlmSettingsModal({
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2 text-base">
                         <Settings2 className="w-4 h-4 text-indigo-400" />
-                        Koog Co-Pilot LLM Connection
+                        Mind Goblin LLM Connection
                     </DialogTitle>
                 </DialogHeader>
 

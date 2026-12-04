@@ -7,6 +7,49 @@ const KTOR_PORT = process.env.KTOR_PORT || "8081";
 const KTOR_BASE_URL = process.env.KTOR_URL || `http://127.0.0.1:${KTOR_PORT}`;
 
 let startingPromise: Promise<void> | null = null;
+let spawnedKtorPid: number | null = null;
+const activeStreamControllers = new Set<AbortController>();
+
+declare global {
+    var __dndKtorProxyShutdownHooked: boolean | undefined;
+}
+
+function registerShutdownCleanup() {
+    if (globalThis.__dndKtorProxyShutdownHooked) return;
+    globalThis.__dndKtorProxyShutdownHooked = true;
+
+    const handleShutdown = () => {
+        // 1. Immediately abort all open SSE / streaming proxy requests so `next start` / `next dev` exits cleanly on Ctrl+C
+        for (const controller of activeStreamControllers) {
+            try {
+                controller.abort();
+            } catch {
+                // ignore
+            }
+        }
+        activeStreamControllers.clear();
+
+        // 2. If Next.js auto-spawned Ktor itself, terminate that process group cleanly too
+        if (spawnedKtorPid != null) {
+            const pid = spawnedKtorPid;
+            spawnedKtorPid = null;
+            try {
+                process.kill(-pid, "SIGTERM");
+            } catch {
+                try {
+                    process.kill(pid, "SIGTERM");
+                } catch {
+                    // already exited
+                }
+            }
+        }
+    };
+
+    process.once("SIGINT", handleShutdown);
+    process.once("SIGTERM", handleShutdown);
+}
+
+registerShutdownCleanup();
 
 async function isKtorHealthy(): Promise<boolean> {
     try {
@@ -54,6 +97,7 @@ export async function ensureKtorServerRunning(): Promise<void> {
                             "postgres://postgres:postgres@localhost:5432/dnd_character_db",
                     },
                 });
+                spawnedKtorPid = child.pid ?? null;
                 child.unref();
             } else {
                 console.warn("[ktor-proxy] Compiled Ktor binary not found at", binaryPath);
@@ -92,12 +136,27 @@ export async function proxyToKtor(req: NextRequest, targetPath: string): Promise
     const hasBody = method !== "GET" && method !== "HEAD";
     const bodyText = hasBody ? await req.text() : undefined;
 
+    const controller = new AbortController();
+    const onClientAbort = () => controller.abort();
+    if (req.signal.aborted) {
+        controller.abort();
+    } else {
+        req.signal.addEventListener("abort", onClientAbort, { once: true });
+    }
+    activeStreamControllers.add(controller);
+
+    const cleanupController = () => {
+        req.signal.removeEventListener("abort", onClientAbort);
+        activeStreamControllers.delete(controller);
+    };
+
     try {
         const upstream = await fetch(url, {
             method,
             headers,
             body: bodyText,
             cache: "no-store",
+            signal: controller.signal,
         });
 
         const respHeaders = new Headers();
@@ -108,11 +167,68 @@ export async function proxyToKtor(req: NextRequest, targetPath: string): Promise
             }
         });
 
-        return new Response(upstream.body, {
+        const isEventStream = (upstream.headers.get("content-type") || "").includes("text/event-stream");
+        if (!isEventStream || !upstream.body) {
+            cleanupController();
+            return new Response(upstream.body, {
+                status: upstream.status,
+                headers: respHeaders,
+            });
+        }
+
+        // Wrap SSE stream so client disconnect OR process SIGINT/SIGTERM closes the response cleanly immediately
+        const reader = upstream.body.getReader();
+        const stream = new ReadableStream<Uint8Array>({
+            async start(streamCtrl) {
+                const onAbort = () => {
+                    try {
+                        reader.cancel().catch(() => {});
+                    } catch {
+                        // ignore
+                    }
+                    try {
+                        streamCtrl.close();
+                    } catch {
+                        // already closed
+                    }
+                    cleanupController();
+                };
+                controller.signal.addEventListener("abort", onAbort, { once: true });
+
+                try {
+                    while (!controller.signal.aborted) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        if (value) streamCtrl.enqueue(value);
+                    }
+                } catch {
+                    // aborted or upstream closed
+                } finally {
+                    controller.signal.removeEventListener("abort", onAbort);
+                    cleanupController();
+                    try {
+                        streamCtrl.close();
+                    } catch {
+                        // already closed
+                    }
+                }
+            },
+            cancel() {
+                controller.abort();
+                reader.cancel().catch(() => {});
+                cleanupController();
+            },
+        });
+
+        return new Response(stream, {
             status: upstream.status,
             headers: respHeaders,
         });
     } catch (err: any) {
+        cleanupController();
+        if (controller.signal.aborted) {
+            return new Response(null, { status: 499 });
+        }
         console.error(`[ktor-proxy] Upstream request to ${url} failed:`, err);
         return NextResponse.json(
             {
