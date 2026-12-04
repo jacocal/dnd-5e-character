@@ -242,14 +242,21 @@ function ProficiencyGroup({ title, items, onRemove }: { title: string; items: an
 
 const PROFICIENCY_OPTIONS: Record<string, { label: string; value: string }[]> = {
     armor: [
-        { label: "Light Armor", value: "light" },
-        { label: "Medium Armor", value: "medium" },
-        { label: "Heavy Armor", value: "heavy" },
-        { label: "Shields", value: "shield" }
+        { label: "Light Armor", value: "Light" },
+        { label: "Medium Armor", value: "Medium" },
+        { label: "Heavy Armor", value: "Heavy" },
+        { label: "Shields", value: "Shields" }
     ],
     weapon: [
-        { label: "Simple Weapons", value: "simple" },
-        { label: "Martial Weapons", value: "martial" }
+        { label: "Simple Weapons", value: "Simple" },
+        { label: "Martial Weapons", value: "Martial" },
+        ...[
+            "Dagger", "Shortsword", "Scimitar", "Rapier", "Longsword", "Greatsword",
+            "Handaxe", "Battleaxe", "Greataxe", "Mace", "Warhammer", "Maul",
+            "Quarterstaff", "Spear", "Javelin", "Trident", "Halberd", "Glaive", "Pike",
+            "Shortbow", "Longbow", "Light Crossbow", "Hand Crossbow", "Heavy Crossbow",
+            "Dart", "Sling", "Whip", "Flail", "Morningstar", "Sickle", "Light Hammer", "Club", "Greatclub"
+        ].map((w) => ({ label: w, value: w }))
     ],
     tool: [
         "Alchemist's Supplies", "Brewer's Supplies", "Calligrapher's Supplies", "Carpenter's Tools", "Cartographer's Tools",

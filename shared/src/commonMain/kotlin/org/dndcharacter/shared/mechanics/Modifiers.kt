@@ -279,11 +279,13 @@ object ModifierCalculator {
         isMelee: Boolean,
         isRanged: Boolean,
         abilityUsed: String,
-        excludeSourceId: String? = null
+        excludeSourceId: String? = null,
+        isThrown: Boolean = false
     ): Int {
         val targets = mutableSetOf("damage", "weapon_damage")
         if (isMelee) targets.add("melee_damage")
         if (isRanged) targets.add("ranged_damage")
+        if (isThrown) targets.add("thrown_damage")
         targets.add("${abilityUsed.lowercase()}_damage")
         return sumMatchingBonuses(sources, conditionContext, targets, excludeSourceId)
     }

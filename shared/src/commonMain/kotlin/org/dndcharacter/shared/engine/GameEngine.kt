@@ -81,8 +81,11 @@ object GameEngine {
             }
         }
 
-        // 1. Subclass Fixed Always-Prepared Spells (Domain / Oath / Patron tables)
+        // 1. Subclass & Core Class Fixed Always-Prepared Spells (Domain / Oath / Patron / Ranger Favored Enemy / Paladin Smite / Stars Druid / GOO Warlock)
         char.classes?.forEach { cls ->
+            if (cls.classId.equals("ranger", ignoreCase = true) && cls.level >= 1) {
+                ensureFixedSpellGranted("hunters-mark", "class_fixed")
+            }
             if (!cls.subclassId.isNullOrBlank()) {
                 val subclass = catalog.subclasses.find { it.id == cls.subclassId }
                 subclass?.grantedSpells?.forEach { (unlockLvlStr, spellIds) ->
@@ -91,10 +94,69 @@ object GameEngine {
                         spellIds.forEach { ensureFixedSpellGranted(it, "subclass_fixed") }
                     }
                 }
+                // Circle of Stars Druid (Lv 3+): Star Map always prepares Guidance & Guiding Bolt
+                if (cls.classId.equals("druid", ignoreCase = true) && cls.level >= 3 && cls.subclassId!!.contains("stars", ignoreCase = true)) {
+                    ensureFixedSpellGranted("guidance", "subclass_fixed")
+                    ensureFixedSpellGranted("guiding-bolt", "subclass_fixed")
+                }
+                // Great Old One Warlock (Lv 10+): Eldritch Hex always prepares Hex
+                if (cls.classId.equals("warlock", ignoreCase = true) && cls.level >= 10 &&
+                    (cls.subclassId!!.contains("greatoldone", ignoreCase = true) || cls.subclassId!!.contains("great-old-one", ignoreCase = true))
+                ) {
+                    ensureFixedSpellGranted("hex", "subclass_fixed")
+                }
             }
         }
 
-        // 2. Species Trait Spells (Fixed vs Choice: High Elf Lv 1 cantrip is player choice!)
+        fun ensureBoundChoiceSpell(spellId: String, slotId: String) {
+            if (!spellIdsInCatalog.containsKey(spellId)) return
+            val slotSource = "choice:$slotId"
+            val existingSlotIdx = currentSpells.indexOfFirst { it.source == slotSource }
+            if (existingSlotIdx >= 0) {
+                val ex = currentSpells[existingSlotIdx]
+                if (ex.spellId == spellId && ex.alwaysPrepared && ex.prepared) return
+                val ruleSpell = spellIdsInCatalog[spellId]
+                currentSpells[existingSlotIdx] = ex.copy(
+                    spellId = spellId,
+                    prepared = true,
+                    alwaysPrepared = true,
+                    isRitual = ruleSpell?.isRitual ?: ex.isRitual,
+                    spell = ruleSpell,
+                    spellName = ruleSpell?.name,
+                    spellLevel = ruleSpell?.level
+                )
+                return
+            }
+            val existingSpellIdx = currentSpells.indexOfFirst { it.spellId == spellId }
+            val ruleSpell = spellIdsInCatalog[spellId]
+            if (existingSpellIdx >= 0) {
+                val ex = currentSpells[existingSpellIdx]
+                if (!ex.source.startsWith("choice:")) {
+                    currentSpells[existingSpellIdx] = ex.copy(
+                        prepared = true,
+                        alwaysPrepared = true,
+                        source = slotSource
+                    )
+                }
+            } else {
+                currentSpells.add(
+                    CharacterSpell(
+                        characterId = char.id,
+                        spellId = spellId,
+                        prepared = true,
+                        isRitual = ruleSpell?.isRitual ?: false,
+                        isConcentrating = false,
+                        source = slotSource,
+                        alwaysPrepared = true,
+                        spell = ruleSpell,
+                        spellName = ruleSpell?.name,
+                        spellLevel = ruleSpell?.level
+                    )
+                )
+            }
+        }
+
+        // 2. Species Trait Spells (Cantrips as species_fixed; High Elf Lv 1 cantrip is player-choice; Leveled lineage spells get 1/LR Free Cast slots!)
         val charTraitIds = (char.traits?.map { it.id } ?: emptyList()).toSet()
         val isHighElf = char.raceId.equals("elf-high", ignoreCase = true) ||
             char.raceId.equals("high-elf", ignoreCase = true) ||
@@ -117,6 +179,9 @@ object GameEngine {
                                     currentSpells[legacyIdx] = currentSpells[legacyIdx].copy(source = slotKey, alwaysPrepared = true, prepared = true)
                                 }
                             }
+                        } else if (ruleSp != null && ruleSp.level >= 1) {
+                            // 2024 PHB: Leveled species lineage spells (Faerie Fire, Darkness, Misty Step, Detect Magic, Longstrider, Pass without Trace, Speak with Animals, Tiefling Lv 3/5) are Always Prepared + 1/LR Free Cast
+                            ensureBoundChoiceSpell(spId, "species:${trait.id}:$spId")
                         } else {
                             ensureFixedSpellGranted(spId, "species_fixed")
                         }
@@ -125,10 +190,47 @@ object GameEngine {
             }
         }
 
-        // 3. Migrate legacy "feat" spells (e.g., from Magic Initiate) into swappable "choice:feat:..." slots
-        val hasMagicInitiate = char.feats?.any { it.id == "magic-initiate" } == true || bg?.originFeatId == "magic-initiate"
+        // 3. Feat & Class Bound Free-Cast Grants + Legacy Magic Initiate Migration
+        val charFeatIdsLower = (char.feats?.map { it.id.lowercase() } ?: emptyList())
+        // Paladin Lv 2+ (2024 PHB): Paladin's Smite always prepares Divine Smite + 1/LR Free Cast
+        if (char.classes?.any { it.classId.equals("paladin", ignoreCase = true) && it.level >= 2 } == true) {
+            ensureBoundChoiceSpell("divine-smite", "class:paladin:smite:divine-smite")
+        }
+        if (charFeatIdsLower.contains("fey-touched")) {
+            ensureBoundChoiceSpell("misty-step", "feat:fey-touched:misty-step")
+        }
+        if (charFeatIdsLower.contains("shadow-touched")) {
+            ensureBoundChoiceSpell("invisibility", "feat:shadow-touched:invisibility")
+        }
+        if (charFeatIdsLower.contains("telepathic")) {
+            ensureBoundChoiceSpell("detect-thoughts", "feat:telepathic:detect-thoughts")
+        }
+        if (charFeatIdsLower.contains("telekinetic")) {
+            ensureFixedSpellGranted("mage-hand", "feat_fixed")
+        }
+
+        // Generic feat.grantedSpells auto-sync (for any other catalog/homebrew feat defining granted_spells)
+        val specialSpellFeats = setOf("fey-touched", "shadow-touched", "telepathic", "telekinetic", "magic-initiate", "ritual-caster")
+        char.feats?.forEach { cf ->
+            if (cf.id.lowercase() in specialSpellFeats) return@forEach
+            val rf = catalog.feats.find { it.id.equals(cf.id, ignoreCase = true) }
+            rf?.grantedSpells?.forEach { (unlockLvlStr, spellIds) ->
+                val unlockLvl = unlockLvlStr.toIntOrNull() ?: 1
+                if (char.level >= unlockLvl) {
+                    spellIds.forEach { spId -> ensureFixedSpellGranted(spId, "feat_fixed") }
+                }
+            }
+        }
+
+        // Migrate legacy "feat" spells (e.g., from Magic Initiate) into swappable "choice:feat:..." slots
+        val hasBgMagicInitiate = bg?.originFeatId == "magic-initiate"
+        val hasMagicInitiate = hasBgMagicInitiate || charFeatIdsLower.contains("magic-initiate")
         if (hasMagicInitiate) {
-            val miClass = bg?.originFeatClass ?: "cleric"
+            val miClass = if (hasBgMagicInitiate && !bg?.originFeatClass.isNullOrBlank()) {
+                bg!!.originFeatClass!!.lowercase()
+            } else {
+                "any"
+            }
             val c1Slot = "choice:feat:magic-initiate:$miClass:cantrip:1"
             val c2Slot = "choice:feat:magic-initiate:$miClass:cantrip:2"
             val l1Slot = "choice:feat:magic-initiate:$miClass:lvl1:1"
@@ -163,7 +265,7 @@ object GameEngine {
         )
     }
 
-    private fun buildSpellGrantSlots(char: Character, catalog: RulesCatalog): Array<SpellGrantSlot> {
+    private fun buildSpellGrantSlots(char: Character, catalog: RulesCatalog, pb: Int): Array<SpellGrantSlot> {
         val slots = mutableListOf<SpellGrantSlot>()
         val bg = catalog.backgrounds.find { it.id == char.backgroundId } ?: char.background
         val currentSpells = char.spells ?: emptyArray()
@@ -198,41 +300,52 @@ object GameEngine {
             )
         }
 
-        // 1. Magic Initiate (Origin Feat or Chosen Feat) -> 2 Cantrips + 1 Level 1 Spell (with 1/LR Free Cast)
-        val hasMagicInitiate = char.feats?.any { it.id == "magic-initiate" } == true || bg?.originFeatId == "magic-initiate"
-        if (hasMagicInitiate) {
-            val miClass = (bg?.originFeatClass ?: "cleric").lowercase()
-            val classLabel = miClass.replaceFirstChar { it.uppercase() }
+        // 1. Magic Initiate (Origin Feat or Repeatable Chosen Feat) -> 2 Cantrips + 1 Level 1 Spell (with 1/LR Free Cast) per instance
+        val hasBgMagicInitiate = bg?.originFeatId == "magic-initiate"
+        val featMiCount = char.feats?.count { it.id.equals("magic-initiate", ignoreCase = true) } ?: 0
+        // If background grants Magic Initiate and character also lists it once in feats, treat that first entry as the background origin feat
+        val totalMiCount = if (hasBgMagicInitiate) max(1, featMiCount) else featMiCount
+        for (miIdx in 1..totalMiCount) {
+            val isBgInstance = (miIdx == 1 && hasBgMagicInitiate && !bg?.originFeatClass.isNullOrBlank())
+            val miClassKey = if (isBgInstance) bg!!.originFeatClass!!.lowercase() else "any"
+            val filterStr = if (isBgInstance) miClassKey else "cleric,druid,wizard"
+            val classLabel = if (isBgInstance) {
+                miClassKey.replaceFirstChar { it.uppercase() }
+            } else {
+                "Cleric / Druid / Wizard"
+            }
+            val prefix = if (miIdx == 1) "feat:magic-initiate:$miClassKey" else "feat:magic-initiate-$miIdx:$miClassKey"
+            val suffix = if (totalMiCount > 1) " #$miIdx" else ""
             addChoiceSlot(
-                slotId = "feat:magic-initiate:$miClass:cantrip:1",
+                slotId = "$prefix:cantrip:1",
                 sourceType = "feat",
                 sourceId = "magic-initiate",
-                sourceName = "Magic Initiate ($classLabel) — Cantrip 1",
-                spellClassFilter = miClass,
+                sourceName = "Magic Initiate$suffix ($classLabel) — Cantrip 1",
+                spellClassFilter = filterStr,
                 spellLevel = 0,
                 grantsFreeCast = false
             )
             addChoiceSlot(
-                slotId = "feat:magic-initiate:$miClass:cantrip:2",
+                slotId = "$prefix:cantrip:2",
                 sourceType = "feat",
                 sourceId = "magic-initiate",
-                sourceName = "Magic Initiate ($classLabel) — Cantrip 2",
-                spellClassFilter = miClass,
+                sourceName = "Magic Initiate$suffix ($classLabel) — Cantrip 2",
+                spellClassFilter = filterStr,
                 spellLevel = 0,
                 grantsFreeCast = false
             )
             addChoiceSlot(
-                slotId = "feat:magic-initiate:$miClass:lvl1:1",
+                slotId = "$prefix:lvl1:1",
                 sourceType = "feat",
                 sourceId = "magic-initiate",
-                sourceName = "Magic Initiate ($classLabel) — Level 1 Spell",
-                spellClassFilter = miClass,
+                sourceName = "Magic Initiate$suffix ($classLabel) — Level 1 Spell",
+                spellClassFilter = filterStr,
                 spellLevel = 1,
                 grantsFreeCast = true
             )
         }
 
-        // 2. High Elf Species Cantrip Choice (2024 PHB: swappable Wizard cantrip after Long Rest)
+        // 2. High Elf Species Cantrip Choice + All Leveled Species Lineage 1/LR Free-Cast Grants (2024 PHB)
         val charTraitIds = (char.traits?.map { it.id } ?: emptyList()).toSet()
         if (char.raceId.equals("elf-high", ignoreCase = true) ||
             char.raceId.equals("high-elf", ignoreCase = true) ||
@@ -248,6 +361,30 @@ object GameEngine {
                 spellLevel = 0,
                 grantsFreeCast = false
             )
+        }
+        val emittedSpeciesSpellSlots = mutableSetOf<String>()
+        catalog.traits.filter {
+            charTraitIds.contains(it.id) || (it.race != null && char.raceId.startsWith(it.race))
+        }.forEach { trait ->
+            trait.grantedSpells.forEach { (unlockLvlStr, spellIds) ->
+                val unlockLvl = unlockLvlStr.toIntOrNull() ?: 1
+                if (char.level >= unlockLvl) {
+                    spellIds.forEach { spId ->
+                        val ruleSp = spellMap[spId]
+                        if (ruleSp != null && ruleSp.level >= 1 && emittedSpeciesSpellSlots.add(spId)) {
+                            addChoiceSlot(
+                                slotId = "species:${trait.id}:$spId",
+                                sourceType = "species",
+                                sourceId = trait.id,
+                                sourceName = "${trait.name} — ${ruleSp.name} (Fixed)",
+                                spellClassFilter = "fixed:$spId",
+                                spellLevel = ruleSp.level,
+                                grantsFreeCast = true
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // 2b. Warlock Mystic Arcanum (2024 PHB: 1/Long Rest 6th/7th/8th/9th level Warlock spell at Lv 11/13/15/17)
@@ -267,28 +404,160 @@ object GameEngine {
             }
         }
 
-        // 3. Fey Touched / Shadow Touched Feat Choice Slots
-        if (char.feats?.any { it.id == "fey-touched" } == true) {
+        // 2c. Wizard Memorize Spell (Lv 5+), Spell Mastery (Lv 18+), Signature Spells (Lv 20)
+        val wizardLvl = char.classes?.find { it.classId.equals("wizard", ignoreCase = true) }?.level ?: 0
+        if (wizardLvl >= 5) {
+            val maxWizSpellLvl = ((wizardLvl + 1) / 2).coerceIn(1, 9)
             addChoiceSlot(
-                slotId = "feat:fey-touched:lvl1:1",
-                sourceType = "feat",
-                sourceId = "fey-touched",
-                sourceName = "Fey Touched — Level 1 Spell",
-                spellClassFilter = "any",
+                slotId = "class:wizard:memorize-spell:1",
+                sourceType = "class",
+                sourceId = "wizard",
+                sourceName = "Memorize Spell (Wizard Lv 5+ — Extra Prepared, Swappable on Short Rest)",
+                spellClassFilter = "wizard:maxlevel:$maxWizSpellLvl",
+                spellLevel = -1,
+                grantsFreeCast = false
+            )
+        }
+        if (wizardLvl >= 18) {
+            addChoiceSlot(
+                slotId = "class:wizard:spell-mastery:1",
+                sourceType = "class",
+                sourceId = "wizard",
+                sourceName = "Spell Mastery (Wizard Lv 18+ — Level 1 At-Will)",
+                spellClassFilter = "wizard",
+                spellLevel = 1,
+                grantsFreeCast = true
+            )
+            addChoiceSlot(
+                slotId = "class:wizard:spell-mastery:2",
+                sourceType = "class",
+                sourceId = "wizard",
+                sourceName = "Spell Mastery (Wizard Lv 18+ — Level 2 At-Will)",
+                spellClassFilter = "wizard",
+                spellLevel = 2,
+                grantsFreeCast = true
+            )
+        }
+        if (wizardLvl >= 20) {
+            addChoiceSlot(
+                slotId = "class:wizard:signature-spell:1",
+                sourceType = "class",
+                sourceId = "wizard",
+                sourceName = "Signature Spells (Wizard Lv 20 — Level 3 Spell 1)",
+                spellClassFilter = "wizard",
+                spellLevel = 3,
+                grantsFreeCast = true
+            )
+            addChoiceSlot(
+                slotId = "class:wizard:signature-spell:2",
+                sourceType = "class",
+                sourceId = "wizard",
+                sourceName = "Signature Spells (Wizard Lv 20 — Level 3 Spell 2)",
+                spellClassFilter = "wizard",
+                spellLevel = 3,
+                grantsFreeCast = true
+            )
+        }
+
+        // 2d. Paladin Lv 2+ Paladin's Smite (2024 PHB: Always Prepared Divine Smite + 1/LR Free Cast)
+        val paladinLvlForSmite = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.level ?: 0
+        if (paladinLvlForSmite >= 2) {
+            addChoiceSlot(
+                slotId = "class:paladin:smite:divine-smite",
+                sourceType = "class",
+                sourceId = "paladin",
+                sourceName = "Paladin's Smite — Divine Smite (Fixed)",
+                spellClassFilter = "fixed:divine-smite",
                 spellLevel = 1,
                 grantsFreeCast = true
             )
         }
-        if (char.feats?.any { it.id == "shadow-touched" } == true) {
+
+        // 2e. College of Lore Bard Lv 6+ Magical Discoveries (2024 PHB: 2 Always-Prepared spells/cantrips from Cleric, Druid, or Wizard)
+        val loreBardCls = char.classes?.find {
+            it.classId.equals("bard", ignoreCase = true) && it.level >= 6 &&
+                (it.subclassId?.contains("lore", ignoreCase = true) == true)
+        }
+        if (loreBardCls != null) {
+            val maxBardSpellLvl = ((loreBardCls.level + 1) / 2).coerceIn(1, 9)
+            for (mdIdx in 1..2) {
+                addChoiceSlot(
+                    slotId = "class:bard-lore:magical-discoveries:$mdIdx",
+                    sourceType = "subclass",
+                    sourceId = "bard-lore",
+                    sourceName = "Magical Discoveries (Lore Bard Lv 6+ — Spell $mdIdx/2)",
+                    spellClassFilter = "cleric,druid,wizard:anylvl:$maxBardSpellLvl",
+                    spellLevel = -1,
+                    grantsFreeCast = false
+                )
+            }
+        }
+
+        // 3. Fey Touched / Shadow Touched / Telepathic / Ritual Caster Feat Slots
+        if (char.feats?.any { it.id.equals("fey-touched", ignoreCase = true) } == true) {
+            addChoiceSlot(
+                slotId = "feat:fey-touched:misty-step",
+                sourceType = "feat",
+                sourceId = "fey-touched",
+                sourceName = "Fey-Touched — Misty Step (Fixed)",
+                spellClassFilter = "fixed:misty-step",
+                spellLevel = 2,
+                grantsFreeCast = true
+            )
+            addChoiceSlot(
+                slotId = "feat:fey-touched:lvl1:1",
+                sourceType = "feat",
+                sourceId = "fey-touched",
+                sourceName = "Fey-Touched — Level 1 Divination/Enchantment Spell",
+                spellClassFilter = "school:divination,enchantment",
+                spellLevel = 1,
+                grantsFreeCast = true
+            )
+        }
+        if (char.feats?.any { it.id.equals("shadow-touched", ignoreCase = true) } == true) {
+            addChoiceSlot(
+                slotId = "feat:shadow-touched:invisibility",
+                sourceType = "feat",
+                sourceId = "shadow-touched",
+                sourceName = "Shadow-Touched — Invisibility (Fixed)",
+                spellClassFilter = "fixed:invisibility",
+                spellLevel = 2,
+                grantsFreeCast = true
+            )
             addChoiceSlot(
                 slotId = "feat:shadow-touched:lvl1:1",
                 sourceType = "feat",
                 sourceId = "shadow-touched",
-                sourceName = "Shadow Touched — Level 1 Spell",
-                spellClassFilter = "any",
+                sourceName = "Shadow-Touched — Level 1 Illusion/Necromancy Spell",
+                spellClassFilter = "school:illusion,necromancy",
                 spellLevel = 1,
                 grantsFreeCast = true
             )
+        }
+        if (char.feats?.any { it.id.equals("telepathic", ignoreCase = true) } == true) {
+            addChoiceSlot(
+                slotId = "feat:telepathic:detect-thoughts",
+                sourceType = "feat",
+                sourceId = "telepathic",
+                sourceName = "Telepathic — Detect Thoughts (Fixed)",
+                spellClassFilter = "fixed:detect-thoughts",
+                spellLevel = 2,
+                grantsFreeCast = true
+            )
+        }
+        if (char.feats?.any { it.id.equals("ritual-caster", ignoreCase = true) } == true) {
+            val ritualSlots = pb.coerceAtLeast(2)
+            for (rIdx in 1..ritualSlots) {
+                addChoiceSlot(
+                    slotId = "feat:ritual-caster:ritual:$rIdx",
+                    sourceType = "feat",
+                    sourceId = "ritual-caster",
+                    sourceName = "Ritual Caster — Level 1 Ritual Spell $rIdx/$ritualSlots" + (if (rIdx == 1) " (Quick Ritual 1/LR)" else ""),
+                    spellClassFilter = "ritual",
+                    spellLevel = 1,
+                    grantsFreeCast = (rIdx == 1)
+                )
+            }
         }
 
         return slots.toTypedArray()
@@ -461,6 +730,24 @@ object GameEngine {
                         )
                     }
                 }
+                "wizard" -> {
+                    if (lvl >= 2) {
+                        addSlot(
+                            "class:wizard:scholar:2",
+                            "Scholar (Expertise)",
+                            "Wizard",
+                            2,
+                            arrayOf(
+                                FeatureChoiceOption("feat-skill-upgrade:arcana", "Arcana", "Gain Expertise (or Proficiency) in Arcana.", "Arcana Expertise"),
+                                FeatureChoiceOption("feat-skill-upgrade:history", "History", "Gain Expertise (or Proficiency) in History.", "History Expertise"),
+                                FeatureChoiceOption("feat-skill-upgrade:investigation", "Investigation", "Gain Expertise (or Proficiency) in Investigation.", "Investigation Expertise"),
+                                FeatureChoiceOption("feat-skill-upgrade:medicine", "Medicine", "Gain Expertise (or Proficiency) in Medicine.", "Medicine Expertise"),
+                                FeatureChoiceOption("feat-skill-upgrade:nature", "Nature", "Gain Expertise (or Proficiency) in Nature.", "Nature Expertise"),
+                                FeatureChoiceOption("feat-skill-upgrade:religion", "Religion", "Gain Expertise (or Proficiency) in Religion.", "Religion Expertise")
+                            )
+                        )
+                    }
+                }
                 "druid" -> {
                     addSlot(
                         "druid:primal-order:1",
@@ -489,6 +776,213 @@ object GameEngine {
                 }
             }
         }
+
+        // Subclass Sub-Choices (Lore Bard Bonus Proficiencies, Gloom Stalker Iron Mind fallback, Fiend Warlock Fiendish Resilience)
+        val allSkillProfOptions = SKILLS_META.map { (name, key, ab) ->
+            FeatureChoiceOption("feat-skill-prof:$key", name, "Gain proficiency in $name (${ab.uppercase()}).", "$name Proficiency")
+        }.toTypedArray()
+        val allSkillExpOptions = SKILLS_META.map { (name, key, ab) ->
+            FeatureChoiceOption("feat-skill-exp:$key", name, "Gain Expertise (2× PB) in $name (${ab.uppercase()}).", "$name Expertise")
+        }.toTypedArray()
+
+        val isLoreBard3Plus = char.classes?.any {
+            it.classId.equals("bard", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("lore", ignoreCase = true) == true)
+        } == true
+        if (isLoreBard3Plus) {
+            for (pick in 1..3) {
+                addSlot(
+                    "subclass:bard-lore:bonus-skill:$pick",
+                    "Bonus Proficiencies (Lore Bard) — Skill $pick/3",
+                    "Bard (College of Lore)",
+                    3,
+                    allSkillProfOptions
+                )
+            }
+        }
+
+        val isFiendWarlock10Plus = char.classes?.any {
+            it.classId.equals("warlock", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("fiend", ignoreCase = true) == true)
+        } == true
+        if (isFiendWarlock10Plus) {
+            val resTypes = listOf("acid", "bludgeoning", "cold", "fire", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder")
+            addSlot(
+                "subclass:warlock-fiend:resilience:10",
+                "Fiendish Resilience (Damage Resistance)",
+                "Warlock (Fiend Patron)",
+                10,
+                resTypes.map { dt ->
+                    val label = dt.replaceFirstChar { it.uppercase() }
+                    FeatureChoiceOption("fiend-res:$dt", label, "Gain Resistance to $label damage (changeable on Short or Long Rest).", "$label Resistance")
+                }.toTypedArray(),
+                "fiend-res:fire"
+            )
+        }
+
+        val isGloomStalker7PlusChoice = char.classes?.any {
+            it.classId.equals("ranger", ignoreCase = true) && it.level >= 7 && (it.subclassId?.contains("gloom", ignoreCase = true) == true)
+        } == true
+        val alreadyHasWisSave = char.classes?.any {
+            it.classId.lowercase() in setOf("cleric", "druid", "paladin", "warlock", "wizard")
+        } == true || char.proficiencies?.savingThrows?.entries?.any { it.key.equals("wis", ignoreCase = true) && it.value } == true
+        if (isGloomStalker7PlusChoice && alreadyHasWisSave) {
+            addSlot(
+                "subclass:ranger-gloom:iron-mind:7",
+                "Iron Mind — Alternate Saving Throw",
+                "Ranger (Gloom Stalker)",
+                7,
+                arrayOf(
+                    FeatureChoiceOption("iron-mind-int", "Intelligence Saving Throw", "Since you already have Wisdom save proficiency, gain Intelligence save proficiency.", "INT Save Proficiency"),
+                    FeatureChoiceOption("iron-mind-cha", "Charisma Saving Throw", "Since you already have Wisdom save proficiency, gain Charisma save proficiency.", "CHA Save Proficiency")
+                )
+            )
+        }
+
+        // Species Sub-Choices (Dragonborn Draconic Ancestry, Goliath Giant Ancestry, Aasimar Celestial Revelation)
+        val raceIdLower = char.raceId.lowercase()
+        val charTraitIdsLower = (char.traits?.map { it.id.lowercase() } ?: emptyList()).toSet()
+        if (raceIdLower.startsWith("dragonborn") || charTraitIdsLower.contains("draconic-ancestry")) {
+            val defaultDragonOpt = when {
+                raceIdLower.startsWith("dragonborn-black") || raceIdLower.startsWith("dragonborn-copper") -> "dragon-ancestry-acid"
+                raceIdLower.startsWith("dragonborn-blue") || raceIdLower.startsWith("dragonborn-bronze") -> "dragon-ancestry-lightning"
+                raceIdLower.startsWith("dragonborn-green") -> "dragon-ancestry-poison"
+                raceIdLower.startsWith("dragonborn-silver") || raceIdLower.startsWith("dragonborn-white") -> "dragon-ancestry-cold"
+                else -> "dragon-ancestry-fire"
+            }
+            addSlot(
+                "species:dragonborn:ancestry",
+                "Draconic Ancestry (Element & Resistance)",
+                "Species: Dragonborn",
+                1,
+                arrayOf(
+                    FeatureChoiceOption("dragon-ancestry-acid", "Black / Copper (Acid)", "Acid Breath Weapon & Acid Damage Resistance.", "Acid Breath & Resistance"),
+                    FeatureChoiceOption("dragon-ancestry-cold", "Silver / White (Cold)", "Cold Breath Weapon & Cold Damage Resistance.", "Cold Breath & Resistance"),
+                    FeatureChoiceOption("dragon-ancestry-fire", "Brass / Gold / Red (Fire)", "Fire Breath Weapon & Fire Damage Resistance.", "Fire Breath & Resistance"),
+                    FeatureChoiceOption("dragon-ancestry-lightning", "Blue / Bronze (Lightning)", "Lightning Breath Weapon & Lightning Damage Resistance.", "Lightning Breath & Resistance"),
+                    FeatureChoiceOption("dragon-ancestry-poison", "Green (Poison)", "Poison Breath Weapon & Poison Damage Resistance.", "Poison Breath & Resistance")
+                ),
+                defaultDragonOpt
+            )
+        }
+        if (raceIdLower.startsWith("goliath") || charTraitIdsLower.contains("giant-ancestry")) {
+            addSlot(
+                "species:goliath:giant-ancestry",
+                "Giant Ancestry (PB / Long Rest)",
+                "Species: Goliath",
+                1,
+                arrayOf(
+                    FeatureChoiceOption("giant-cloud", "Cloud's Jaunt (Cloud Giant)", "Bonus Action: Teleport up to 30 ft. to an unoccupied space you can see.", "BA 30 ft. Teleport"),
+                    FeatureChoiceOption("giant-fire", "Fire's Burn (Fire Giant)", "When you hit with an attack roll, deal an extra +1d10 Fire damage.", "+1d10 Fire Damage Rider"),
+                    FeatureChoiceOption("giant-frost", "Frost's Chill (Frost Giant)", "When you hit with an attack roll, deal +1d6 Cold damage and reduce target Speed by 10 ft.", "+1d6 Cold & -10 ft. Speed"),
+                    FeatureChoiceOption("giant-hill", "Hill's Tumble (Hill Giant)", "When you hit a Large or smaller creature with an attack roll, knock it Prone.", "Auto-Prone on Hit"),
+                    FeatureChoiceOption("giant-stone", "Stone's Endurance (Stone Giant)", "Reaction when taking damage: Roll 1d12 + CON mod and reduce damage taken by the total.", "Reaction -1d12-CON Damage"),
+                    FeatureChoiceOption("giant-storm", "Storm's Thunder (Storm Giant)", "Reaction when damaged by a creature within 60 ft.: Deal 1d8 Thunder damage to it.", "Reaction 1d8 Thunder")
+                )
+            )
+        }
+        if ((raceIdLower.startsWith("aasimar") || charTraitIdsLower.contains("celestial-revelation")) && char.level >= 3) {
+            addSlot(
+                "species:aasimar:revelation",
+                "Celestial Revelation (Active Form — Switchable on Activation)",
+                "Species: Aasimar",
+                3,
+                arrayOf(
+                    FeatureChoiceOption("aasimar-wings", "Heavenly Wings", "Gain 30 ft. Fly Speed and deal +PB Radiant damage once per turn on a hit or spell.", "30 ft. Fly & +PB Radiant"),
+                    FeatureChoiceOption("aasimar-radiance", "Inner Radiance", "Shed 10 ft. Bright Light, deal PB Radiant aura damage at end of turn, and +PB Radiant once per turn.", "Radiant Aura & +PB Radiant"),
+                    FeatureChoiceOption("aasimar-shroud", "Necrotic Shroud", "Nearby enemies make CHA save or become Frightened; deal +PB Necrotic damage once per turn.", "Frighten & +PB Necrotic")
+                ),
+                "aasimar-wings"
+            )
+        }
+
+        // Feat Sub-Choices (Resilient, Elemental Adept, Observant, Keen Mind, Skill Expert, Skilled)
+        val resilientCount = char.feats?.count { it.id.equals("resilient", ignoreCase = true) } ?: 0
+        val saveOptions = arrayOf(
+            FeatureChoiceOption("resilient-str", "Strength Saving Throw", "Gain proficiency in Strength saving throws.", "STR Save Proficiency"),
+            FeatureChoiceOption("resilient-dex", "Dexterity Saving Throw", "Gain proficiency in Dexterity saving throws.", "DEX Save Proficiency"),
+            FeatureChoiceOption("resilient-con", "Constitution Saving Throw", "Gain proficiency in Constitution saving throws.", "CON Save Proficiency"),
+            FeatureChoiceOption("resilient-int", "Intelligence Saving Throw", "Gain proficiency in Intelligence saving throws.", "INT Save Proficiency"),
+            FeatureChoiceOption("resilient-wis", "Wisdom Saving Throw", "Gain proficiency in Wisdom saving throws.", "WIS Save Proficiency"),
+            FeatureChoiceOption("resilient-cha", "Charisma Saving Throw", "Gain proficiency in Charisma saving throws.", "CHA Save Proficiency")
+        )
+        for (i in 1..resilientCount) {
+            val suffix = if (resilientCount > 1) " #$i" else ""
+            addSlot(
+                "feat:resilient:save:$i",
+                "Resilient$suffix — Saving Throw",
+                "Feat: Resilient",
+                4,
+                saveOptions
+            )
+        }
+
+        val elemAdeptCount = char.feats?.count { it.id.equals("elemental-adept", ignoreCase = true) } ?: 0
+        val elemOptions = arrayOf(
+            FeatureChoiceOption("elem-adept-acid", "Acid", "Your Acid spells ignore Resistance and treat 1s on damage dice as 2s.", "Acid: Ignore Resistance, 1→2"),
+            FeatureChoiceOption("elem-adept-cold", "Cold", "Your Cold spells ignore Resistance and treat 1s on damage dice as 2s.", "Cold: Ignore Resistance, 1→2"),
+            FeatureChoiceOption("elem-adept-fire", "Fire", "Your Fire spells ignore Resistance and treat 1s on damage dice as 2s.", "Fire: Ignore Resistance, 1→2"),
+            FeatureChoiceOption("elem-adept-lightning", "Lightning", "Your Lightning spells ignore Resistance and treat 1s on damage dice as 2s.", "Lightning: Ignore Resistance, 1→2"),
+            FeatureChoiceOption("elem-adept-thunder", "Thunder", "Your Thunder spells ignore Resistance and treat 1s on damage dice as 2s.", "Thunder: Ignore Resistance, 1→2")
+        )
+        for (i in 1..elemAdeptCount) {
+            val suffix = if (elemAdeptCount > 1) " #$i" else ""
+            addSlot(
+                "feat:elemental-adept:element:$i",
+                "Elemental Adept$suffix — Damage Type",
+                "Feat: Elemental Adept",
+                4,
+                elemOptions
+            )
+        }
+
+        if (char.feats?.any { it.id.equals("observant", ignoreCase = true) } == true) {
+            addSlot(
+                "feat:observant:skill",
+                "Observant — Keen Observer Skill",
+                "Feat: Observant",
+                4,
+                arrayOf(
+                    FeatureChoiceOption("feat-skill-upgrade:insight", "Insight", "Gain Proficiency in Insight (or Expertise if already proficient).", "Insight Prof/Expertise"),
+                    FeatureChoiceOption("feat-skill-upgrade:investigation", "Investigation", "Gain Proficiency in Investigation (or Expertise if already proficient).", "Investigation Prof/Expertise"),
+                    FeatureChoiceOption("feat-skill-upgrade:perception", "Perception", "Gain Proficiency in Perception (or Expertise if already proficient).", "Perception Prof/Expertise")
+                )
+            )
+        }
+
+        if (char.feats?.any { it.id.equals("keen-mind", ignoreCase = true) } == true) {
+            addSlot(
+                "feat:keen-mind:skill",
+                "Keen Mind — Lore Skill",
+                "Feat: Keen Mind",
+                4,
+                arrayOf(
+                    FeatureChoiceOption("feat-skill-upgrade:arcana", "Arcana", "Gain Proficiency in Arcana (or Expertise if already proficient).", "Arcana Prof/Expertise"),
+                    FeatureChoiceOption("feat-skill-upgrade:history", "History", "Gain Proficiency in History (or Expertise if already proficient).", "History Prof/Expertise"),
+                    FeatureChoiceOption("feat-skill-upgrade:investigation", "Investigation", "Gain Proficiency in Investigation (or Expertise if already proficient).", "Investigation Prof/Expertise"),
+                    FeatureChoiceOption("feat-skill-upgrade:nature", "Nature", "Gain Proficiency in Nature (or Expertise if already proficient).", "Nature Prof/Expertise"),
+                    FeatureChoiceOption("feat-skill-upgrade:religion", "Religion", "Gain Proficiency in Religion (or Expertise if already proficient).", "Religion Prof/Expertise")
+                )
+            )
+        }
+
+        if (char.feats?.any { it.id.equals("skill-expert", ignoreCase = true) } == true) {
+            addSlot("feat:skill-expert:prof", "Skill Expert — Skill Proficiency", "Feat: Skill Expert", 4, allSkillProfOptions)
+            addSlot("feat:skill-expert:exp", "Skill Expert — Skill Expertise", "Feat: Skill Expert", 4, allSkillExpOptions)
+        }
+
+        val skilledCount = char.feats?.count { it.id.equals("skilled", ignoreCase = true) } ?: 0
+        for (sIdx in 1..skilledCount) {
+            val tag = if (skilledCount > 1) " #$sIdx" else ""
+            for (pick in 1..3) {
+                addSlot(
+                    "feat:skilled:$sIdx:skill:$pick",
+                    "Skilled$tag — Skill $pick/3",
+                    "Feat: Skilled",
+                    1,
+                    allSkillProfOptions
+                )
+            }
+        }
+
         return slots.toTypedArray()
     }
 
@@ -893,7 +1387,12 @@ object GameEngine {
             it.equipped && (it.item.category.equals("armor", ignoreCase = true) || it.item.type.lowercase().contains("armor") || it.item.type.lowercase().contains("shield")) && !it.isProficient
         }
         val weaponMasteryLimit = calculateWeaponMasteryLimit(char)
-        val storedMasteredIds = (char.proficiencies?.masteredWeaponIds ?: emptyArray()).toList()
+        val proficientWeaponIds = resolvedInventory
+            .filter { it.isProficient && !it.item.weaponMastery.isNullOrBlank() }
+            .map { it.item.id }
+            .toSet()
+        val storedMasteredIds = (char.proficiencies?.masteredWeaponIds ?: emptyArray())
+            .filter { proficientWeaponIds.isEmpty() || proficientWeaponIds.contains(it) }
         val masteredWeaponIds: Array<String> = if (weaponMasteryLimit <= 0) {
             emptyArray()
         } else if (storedMasteredIds.isNotEmpty()) {
@@ -941,6 +1440,24 @@ object GameEngine {
         val hasDruidMagician = activeChosenFeatureIds.contains("druid-magician")
         val hasBoonOfSkill = char.feats?.any { it.id.equals("boon-skill", ignoreCase = true) } == true
         val hasJackOfAllTrades = (char.classes?.find { it.classId == "bard" }?.level ?: 0) >= 2
+        val isMercyMonk3Plus = char.classes?.any {
+            it.classId.equals("monk", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("mercy", ignoreCase = true) == true)
+        } == true
+        val isChampionFighter3Plus = char.classes?.any {
+            it.classId.equals("fighter", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("champion", ignoreCase = true) == true)
+        } == true
+        val featSkillProfKeys = activeChosenFeatureIds
+            .filter { it.startsWith("feat-skill-prof:") }
+            .map { it.removePrefix("feat-skill-prof:").lowercase() }
+            .toSet()
+        val featSkillExpKeys = activeChosenFeatureIds
+            .filter { it.startsWith("feat-skill-exp:") }
+            .map { it.removePrefix("feat-skill-exp:").lowercase() }
+            .toSet()
+        val featSkillUpgradeKeys = activeChosenFeatureIds
+            .filter { it.startsWith("feat-skill-upgrade:") }
+            .map { it.removePrefix("feat-skill-upgrade:").lowercase() }
+            .toSet()
 
         val skills = SKILLS_META.map { (name, key, ability) ->
             val abilityMod = effModMap[ability] ?: 0
@@ -949,11 +1466,14 @@ object GameEngine {
             }?.value
             val manualProf = skillVal == "proficient" || skillVal == "expertise" || skillVal == "true"
             val modProf = ModifierCalculator.getProficiencyModifiers(key, modSources) || ModifierCalculator.getProficiencyModifiers(name, modSources)
-            val isProficient = manualProf || modProf || hasBoonOfSkill
+            val subclassSkillProf = isMercyMonk3Plus && (key == "insight" || key == "medicine")
+            val baseProficient = manualProf || modProf || hasBoonOfSkill || subclassSkillProf || featSkillProfKeys.contains(key)
+            val isUpgrade = featSkillUpgradeKeys.contains(key)
+            val isProficient = baseProficient || isUpgrade || featSkillExpKeys.contains(key)
 
             val manualExp = skillVal == "expertise"
             val modExp = ModifierCalculator.getExpertiseModifiers(key, modSources) || ModifierCalculator.getExpertiseModifiers(name, modSources)
-            val isExpertise = manualExp || modExp
+            val isExpertise = manualExp || modExp || featSkillExpKeys.contains(key) || (isUpgrade && baseProficient)
 
             val orderBonus = when {
                 hasThaumaturge && (key == "arcana" || key == "religion") -> wisSkillBonus
@@ -968,8 +1488,8 @@ object GameEngine {
             else if (hasJackOfAllTrades) total += (pb / 2) // 2024 PHB: Bard Lv 2 Jack of All Trades (+floor(PB/2))
 
             val advState = when {
-                isPoisoned || isFrightened || (key == "stealth" && stealthDisadvFromArmor) -> "DISADVANTAGE"
-                isRaging && ability == "str" -> "ADVANTAGE"
+                isPoisoned || isFrightened || (key == "stealth" && stealthDisadvFromArmor) || (hasArmorPenalty && (ability == "str" || ability == "dex")) -> "DISADVANTAGE"
+                (isRaging && ability == "str") || (isChampionFighter3Plus && key == "athletics") -> "ADVANTAGE"
                 else -> "NORMAL"
             }
 
@@ -986,10 +1506,29 @@ object GameEngine {
             )
         }.toTypedArray()
 
-        // 8. Resolve Saving Throws (using Effective Ability Scores, DB Class savingThrows, Paladin Aura of Protection, Gnome Cunning)
+        // 8. Resolve Saving Throws (using Effective Ability Scores, DB Class savingThrows, Resilient feat, Gloom Stalker Iron Mind, Monk Disciplined Survivor, Rogue Slippery Mind, Paladin Aura of Protection, Gnome Cunning)
         val classSaves = char.classes?.flatMap { cls ->
             classMap[cls.classId]?.savingThrows?.map { it.lowercase() } ?: emptyList()
-        }?.toSet() ?: emptySet()
+        }?.toMutableSet() ?: mutableSetOf()
+        val isMonk14Plus = (char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: 0) >= 14
+        val isRogue15Plus = (char.classes?.find { it.classId.equals("rogue", ignoreCase = true) }?.level ?: 0) >= 15
+        val isGloomStalker7Plus = char.classes?.any {
+            it.classId.equals("ranger", ignoreCase = true) && it.level >= 7 && (it.subclassId?.contains("gloom", ignoreCase = true) == true)
+        } == true
+        if (isMonk14Plus) {
+            classSaves.addAll(listOf("str", "dex", "con", "int", "wis", "cha"))
+        }
+        if (isRogue15Plus) {
+            classSaves.add("wis")
+            classSaves.add("cha")
+        }
+        if (isGloomStalker7Plus) {
+            classSaves.add("wis")
+        }
+        val resilientSaves = activeChosenFeatureIds
+            .filter { it.startsWith("resilient-") || it.startsWith("iron-mind-") }
+            .map { it.removePrefix("resilient-").removePrefix("iron-mind-").lowercase() }
+            .toSet()
         val paladinLevel = char.classes?.find { it.classId == "paladin" }?.level ?: 0
         val auraOfProtectionBonus = if (paladinLevel >= 6) max(1, effModMap["cha"] ?: 0) else 0
         val hasGnomishCunning = char.raceId.startsWith("gnome", ignoreCase = true) ||
@@ -1001,7 +1540,7 @@ object GameEngine {
                 it.key.equals(ab, ignoreCase = true)
             }?.value
             val modProf = ModifierCalculator.getSavingThrowProficiency(ab, modSources)
-            val isProficient = explicitOverride ?: (modProf || classSaves.contains(ab))
+            val isProficient = explicitOverride ?: (modProf || classSaves.contains(ab) || resilientSaves.contains(ab))
             val bonus = ModifierCalculator.getSavingThrowBonus(ab, modSources) + auraOfProtectionBonus
             val exhPenalty = char.exhaustion * 2
             var total = abilityMod + bonus - exhPenalty
@@ -1009,7 +1548,7 @@ object GameEngine {
 
             val autoFail = isParalyzedOrStunnedOrUnconscious && (ab == "str" || ab == "dex")
             val advState = when {
-                isRestrained && ab == "dex" -> "DISADVANTAGE"
+                (isRestrained && ab == "dex") || (hasArmorPenalty && (ab == "str" || ab == "dex")) -> "DISADVANTAGE"
                 isRaging && ab == "str" -> "ADVANTAGE"
                 hasGnomishCunning && ab in listOf("int", "wis", "cha") -> "ADVANTAGE"
                 else -> "NORMAL"
@@ -1092,6 +1631,7 @@ object GameEngine {
         val highestSlotLevel = max(standardHighestSlot, max(spellSlots.pactSlotLevel, mysticArcanumMaxLvl))
 
         // Include "wizard" spell list for 2024 Third-Casters (Eldritch Knight & Arcane Trickster)
+        // and Cleric/Druid/Wizard for Bard Lv 10+ Magical Secrets (2024 PHB)
         val spellListClassIds = (char.classes?.map { it.classId } ?: emptyList()).toMutableSet()
         char.classes?.forEach { cls ->
             val isThirdCaster = cls.level >= 3 && (
@@ -1102,12 +1642,15 @@ object GameEngine {
             if (isThirdCaster) {
                 spellListClassIds.add("wizard")
             }
+            if (cls.classId.equals("bard", ignoreCase = true) && cls.level >= 10) {
+                spellListClassIds.addAll(listOf("cleric", "druid", "wizard"))
+            }
         }
         val availableClassSpells = catalog.spells.filter { sp ->
             sp.level <= highestSlotLevel && sp.classes.any { spellListClassIds.contains(it) }
         }.sortedWith(compareBy({ it.level }, { it.name })).toTypedArray()
 
-        val spellGrantSlots = buildSpellGrantSlots(char, catalog)
+        val spellGrantSlots = buildSpellGrantSlots(char, catalog, pb)
         // Only count non-granted class cantrips & non-always-prepared leveled spells against class preparation caps!
         val knownCantripsCount = knownSpells.count {
             it.spell.level == 0 && !it.alwaysPrepared && !it.source.startsWith("choice:") && !it.source.endsWith("_fixed")
@@ -1203,7 +1746,17 @@ object GameEngine {
         val initiative = dexMod + char.initiativeBonus + initModBonus + alertProfBonus + gloomInitBonus + joatInitBonus - initExhPenalty
 
         val baseRaceSpeed = RaceLogic.resolve(char).speed
-        val rawSpeed = ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", modSources, conditionContext)
+        // 2024 PHB Monk Unarmored Movement scaling: Lv 2 (+10 in progression seed), Lv 6 (+15), Lv 10 (+20), Lv 14 (+25), Lv 18 (+30)
+        val monkLvlForSpeed = char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: 0
+        val extraMonkSpeed = if (monkLvlForSpeed >= 6 && !conditionContext.isWearingArmor && !conditionContext.isWieldingShield) {
+            when {
+                monkLvlForSpeed >= 18 -> 20
+                monkLvlForSpeed >= 14 -> 15
+                monkLvlForSpeed >= 10 -> 10
+                else -> 5
+            }
+        } else 0
+        val rawSpeed = ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", modSources, conditionContext) + extraMonkSpeed
         val speed = if (isGrappled || isRestrained || isParalyzedOrStunnedOrUnconscious || char.exhaustion >= 6) {
             0
         } else {
@@ -1488,12 +2041,16 @@ object GameEngine {
                 val isAasimar = char.raceId.startsWith("aasimar", ignoreCase = true) ||
                     (char.traits?.any { it.id.contains("celestial-resistance", ignoreCase = true) } == true)
                 val raceIdLower = char.raceId.lowercase()
+                val dragonbornAncestryChoice = preSheet.featureChoiceSlots
+                    .find { it.slotId == "species:dragonborn:ancestry" }?.selectedOptionId
+                    ?.removePrefix("dragon-ancestry-")?.lowercase()
                 val dragonbornElement = when {
                     raceIdLower.startsWith("dragonborn-black") || raceIdLower.startsWith("dragonborn-copper") -> "acid"
                     raceIdLower.startsWith("dragonborn-blue") || raceIdLower.startsWith("dragonborn-bronze") -> "lightning"
                     raceIdLower.startsWith("dragonborn-brass") || raceIdLower.startsWith("dragonborn-gold") || raceIdLower.startsWith("dragonborn-red") -> "fire"
                     raceIdLower.startsWith("dragonborn-green") -> "poison"
                     raceIdLower.startsWith("dragonborn-silver") || raceIdLower.startsWith("dragonborn-white") -> "cold"
+                    dragonbornAncestryChoice != null -> dragonbornAncestryChoice
                     else -> null
                 }
                 val tieflingElement = when {
@@ -1501,6 +2058,27 @@ object GameEngine {
                     raceIdLower.startsWith("tiefling-chthonic") -> "necrotic"
                     raceIdLower.startsWith("tiefling-infernal") || raceIdLower == "tiefling" -> "fire"
                     else -> null
+                }
+                val fiendResChoice = preSheet.featureChoiceSlots
+                    .find { it.slotId == "subclass:warlock-fiend:resilience:10" }?.selectedOptionId
+                    ?.removePrefix("fiend-res:")?.lowercase()
+                val subclassResistReason = run {
+                    val classes = char.classes ?: emptyArray()
+                    when {
+                        dmgType == "psychic" && classes.any { it.classId == "sorcerer" && it.level >= 6 && it.subclassId?.contains("aberrant", ignoreCase = true) == true } ->
+                            "Psychic Defenses (Aberrant Sorcerer Lv 6+)"
+                        dmgType == "radiant" && classes.any { it.classId == "warlock" && it.level >= 6 && it.subclassId?.contains("celestial", ignoreCase = true) == true } ->
+                            "Radiant Soul (Celestial Warlock Lv 6+)"
+                        dmgType == "psychic" && classes.any { it.classId == "warlock" && it.level >= 10 && (it.subclassId?.contains("greatoldone", ignoreCase = true) == true || it.subclassId?.contains("great-old-one", ignoreCase = true) == true) } ->
+                            "Thought Shield (Great Old One Warlock Lv 10+)"
+                        dmgType == "psychic" && classes.any { it.classId == "fighter" && it.level >= 10 && it.subclassId?.contains("psi", ignoreCase = true) == true } ->
+                            "Guarded Mind (Psi Warrior Lv 10+)"
+                        (dmgType == "cold" || dmgType == "lightning") && classes.any { it.classId == "druid" && it.level >= 10 && it.subclassId?.contains("sea", ignoreCase = true) == true } ->
+                            "Stormborn (Circle of the Sea Druid Lv 10+)"
+                        fiendResChoice != null && dmgType == fiendResChoice ->
+                            "Fiendish Resilience (${fiendResChoice.replaceFirstChar { it.uppercase() }} Resistance)"
+                        else -> null
+                    }
                 }
 
                 // Collect dynamic damage resistances/immunities/vulnerabilities from explicit character fields & trait/feat/item modifiers
@@ -1532,6 +2110,7 @@ object GameEngine {
                     isAasimar && (dmgType == "necrotic" || dmgType == "radiant") -> "Celestial Resistance (${dmgType.replaceFirstChar { it.uppercase() }})"
                     tieflingElement != null && dmgType == tieflingElement -> "Fiendish Legacy (${tieflingElement.replaceFirstChar { it.uppercase() }} Resistance)"
                     dragonbornElement != null && dmgType == dragonbornElement -> "Draconic Resistance (${dragonbornElement.replaceFirstChar { it.uppercase() }})"
+                    subclassResistReason != null -> subclassResistReason
                     itemResistanceSource != null -> "Item Resistance (${itemResistanceSource.item.name})"
                     hasExplicitResistance || traitResMatch -> "Damage Resistance (${dmgType.replaceFirstChar { it.uppercase() }})"
                     else -> null
@@ -2177,11 +2756,21 @@ object GameEngine {
             }
 
             "SELECT_GRANTED_SPELL" -> {
-                // Player-Choice Grant Slot (e.g. Magic Initiate 2 cantrips + 1 Lv 1 spell, High Elf Wizard cantrip, Fey/Shadow Touched)
+                // Player-Choice Grant Slot (e.g. Magic Initiate, High Elf, Fey/Shadow Touched, Ritual Caster, Wizard Memorize Spell)
                 val slotId = command.targetId ?: return EngineResult(char, preSheet)
                 val newSpellId = command.secondaryId ?: command.textValue
                 val choiceSource = "choice:$slotId"
-                val current = (char.spells?.toList() ?: emptyList()).filter { it.source != choiceSource }.toMutableList()
+                val isWizardSpellbookSlot = slotId.startsWith("class:wizard:")
+                val current = (char.spells?.toList() ?: emptyList()).mapNotNull { sp ->
+                    if (sp.source != choiceSource) {
+                        sp
+                    } else if (isWizardSpellbookSlot && sp.spellId != newSpellId) {
+                        // Swapping Wizard Memorize Spell / Spell Mastery returns the old spell to the Spellbook instead of deleting it!
+                        sp.copy(source = "class", alwaysPrepared = false, prepared = false)
+                    } else {
+                        null
+                    }
+                }.toMutableList()
                 if (!newSpellId.isNullOrBlank()) {
                     val ruleSpell = catalog.spells.find { it.id == newSpellId }
                     if (ruleSpell != null) {
@@ -2380,12 +2969,15 @@ object GameEngine {
                     val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(savingThrows = currentSaves)
                     char = char.copy(proficiencies = updatedProfs)
                 } else {
-                    val pVal = command.textValue ?: return EngineResult(char, preSheet)
+                    val pVal = command.textValue?.trim()?.takeIf { it.isNotBlank() } ?: return EngineResult(char, preSheet)
                     val manual = char.manualProficiencies ?: ManualProficiencies()
+                    fun appendDistinctIgnoreCase(existing: Array<String>, value: String): Array<String> {
+                        return if (existing.any { it.equals(value, ignoreCase = true) }) existing else (existing.toList() + value).toTypedArray()
+                    }
                     val updated = when (pType) {
-                        "armor" -> manual.copy(armor = (manual.armor.toList() + pVal).distinct().toTypedArray())
-                        "weapon" -> manual.copy(weapons = (manual.weapons.toList() + pVal).distinct().toTypedArray())
-                        else -> manual.copy(tools = (manual.tools.toList() + pVal).distinct().toTypedArray())
+                        "armor" -> manual.copy(armor = appendDistinctIgnoreCase(manual.armor, pVal))
+                        "weapon" -> manual.copy(weapons = appendDistinctIgnoreCase(manual.weapons, pVal))
+                        else -> manual.copy(tools = appendDistinctIgnoreCase(manual.tools, pVal))
                     }
                     char = char.copy(manualProficiencies = updated)
                 }
@@ -2393,12 +2985,12 @@ object GameEngine {
 
             "REMOVE_PROFICIENCY" -> {
                 val pType = (command.targetId ?: "tool").lowercase()
-                val pVal = command.textValue ?: return EngineResult(char, preSheet)
+                val pVal = command.textValue?.trim() ?: return EngineResult(char, preSheet)
                 val manual = char.manualProficiencies ?: ManualProficiencies()
                 val updated = when (pType) {
-                    "armor" -> manual.copy(armor = manual.armor.filter { it != pVal }.toTypedArray())
-                    "weapon" -> manual.copy(weapons = manual.weapons.filter { it != pVal }.toTypedArray())
-                    else -> manual.copy(tools = manual.tools.filter { it != pVal }.toTypedArray())
+                    "armor" -> manual.copy(armor = manual.armor.filterNot { it.equals(pVal, ignoreCase = true) }.toTypedArray())
+                    "weapon" -> manual.copy(weapons = manual.weapons.filterNot { it.equals(pVal, ignoreCase = true) }.toTypedArray())
+                    else -> manual.copy(tools = manual.tools.filterNot { it.equals(pVal, ignoreCase = true) }.toTypedArray())
                 }
                 char = char.copy(manualProficiencies = updated)
             }
@@ -2570,6 +3162,15 @@ object GameEngine {
                 if (currentMastered.contains(weaponId)) {
                     currentMastered.remove(weaponId)
                 } else {
+                    val matchedInv = preSheet.inventoryItems.find { it.item.id == weaponId }
+                    if (matchedInv != null && !matchedInv.isProficient) {
+                        logEvent(
+                            "resource",
+                            "Weapon Mastery Requires Proficiency",
+                            "You must be proficient with ${matchedInv.item.name} to use its ${matchedInv.item.weaponMastery ?: "Weapon"} Mastery."
+                        )
+                        return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                    }
                     if (currentMastered.size >= limit) {
                         currentMastered.removeAt(0)
                     }
@@ -3060,6 +3661,15 @@ object GameEngine {
             armorList.add(ResolvedProficiency("Shields", "Subclass: College of Valor", "Armor"))
             weaponList.add(ResolvedProficiency("Martial", "Subclass: College of Valor", "Weapon"))
         }
+        // Way of Mercy Monk (Lv 3+): Implements of Mercy grants Herbalism Kit proficiency
+        if (char.classes?.any { it.classId == "monk" && it.level >= 3 && (it.subclassId?.contains("mercy", ignoreCase = true) == true) } == true) {
+            toolList.add(ResolvedProficiency("Herbalism Kit", "Subclass: Way of Mercy", "Tool"))
+        }
+        // Assassin Rogue (Lv 3+): Assassin's Tools grants Disguise Kit & Poisoner's Kit proficiencies
+        if (char.classes?.any { it.classId == "rogue" && it.level >= 3 && (it.subclassId?.contains("assassin", ignoreCase = true) == true) } == true) {
+            toolList.add(ResolvedProficiency("Disguise Kit", "Subclass: Assassin", "Tool"))
+            toolList.add(ResolvedProficiency("Poisoner's Kit", "Subclass: Assassin", "Tool"))
+        }
         // Grant armor/weapon/tool proficiencies from feats (e.g., Lightly/Moderately/Heavily Armored, Martial Weapon Training, Poisoner)
         char.feats?.forEach { cf ->
             val rf = catalog.feats.find { it.id == cf.id }
@@ -3107,24 +3717,44 @@ object GameEngine {
         )
     }
 
+    private fun matchesSpecificProficiencyName(itemName: String, profName: String): Boolean {
+        val normItem = itemName.lowercase().trim()
+        val normProf = profName.lowercase().trim().removeSuffix("s").trim()
+        if (normProf.length < 3) return false
+        if (normItem == normProf || normItem.removeSuffix("s") == normProf) return true
+        // Word-boundary match so "Longsword" matches "Longsword +1" or "Flame Tongue Longsword" without false substrings
+        val regex = Regex("""\b${Regex.escape(normProf)}s?\b""")
+        return regex.containsMatchIn(normItem)
+    }
+
     private fun checkItemProficiency(item: Item, profs: ResolvedProficiencies): Boolean {
         val nameLower = item.name.lowercase()
+        val trueNameLower = (item.trueName ?: "").lowercase()
         val typeLower = item.type.lowercase()
         val catLower = item.category.lowercase()
+        val tags = item.tags.map { it.lowercase() }
 
-        if (catLower == "armor") {
-            if (profs.armor.any { it.name.equals(nameLower, ignoreCase = true) || it.name.equals("all armor", ignoreCase = true) }) return true
-            val tags = item.tags.map { it.lowercase() }
+        if (catLower == "armor" || catLower == "shield" || typeLower.contains("armor") || typeLower.contains("shield")) {
+            if (profs.armor.any {
+                    it.name.equals("all armor", ignoreCase = true) ||
+                        matchesSpecificProficiencyName(nameLower, it.name) ||
+                        (trueNameLower.isNotBlank() && matchesSpecificProficiencyName(trueNameLower, it.name))
+                }
+            ) return true
             if ((tags.contains("armor:light") || typeLower.contains("light")) && profs.armor.any { it.name.lowercase().startsWith("light") }) return true
             if ((tags.contains("armor:medium") || typeLower.contains("medium")) && profs.armor.any { it.name.lowercase().startsWith("medium") }) return true
             if ((tags.contains("armor:heavy") || typeLower.contains("heavy")) && profs.armor.any { it.name.lowercase().startsWith("heavy") }) return true
-            if ((tags.contains("armor:shield") || typeLower.contains("shield")) && profs.armor.any { it.name.lowercase().startsWith("shield") }) return true
+            if ((catLower == "shield" || tags.contains("armor:shield") || typeLower.contains("shield")) && profs.armor.any { it.name.lowercase().startsWith("shield") }) return true
             return false
         }
 
-        if (catLower == "weapon") {
-            if (profs.weapons.any { it.name.equals(nameLower, ignoreCase = true) || it.name.equals("all weapons", ignoreCase = true) }) return true
-            val tags = item.tags.map { it.lowercase() }
+        if (catLower == "weapon" || typeLower.contains("weapon")) {
+            if (profs.weapons.any {
+                    it.name.equals("all weapons", ignoreCase = true) ||
+                        matchesSpecificProficiencyName(nameLower, it.name) ||
+                        (trueNameLower.isNotBlank() && matchesSpecificProficiencyName(trueNameLower, it.name))
+                }
+            ) return true
             val props = item.properties.map { it.lowercase() }
             val isSimple = tags.contains("weapon:simple") || typeLower.contains("simple")
             val isMartial = tags.contains("weapon:martial") || typeLower.contains("martial")
@@ -3205,6 +3835,18 @@ object GameEngine {
         }
         if (activeChosenFeatureIds.contains("mm-seeking")) {
             riders.add(CombatRider("mm-seeking", "Metamagic: Seeking Spell (Reroll Attack)", "Class: Sorcerer", grantsAdvantage = true, appliesTo = "attack_roll"))
+        }
+        if (activeChosenFeatureIds.contains("giant-fire")) {
+            riders.add(CombatRider("rider-giant-fire", "Giant Ancestry: Fire's Burn (+1d10 Fire)", "Species: Goliath", dice = "1d10", damageType = "fire", appliesTo = "weapon_damage", consumesResourceId = "giant-ancestry"))
+        }
+        if (activeChosenFeatureIds.contains("giant-frost")) {
+            riders.add(CombatRider("rider-giant-frost", "Giant Ancestry: Frost's Chill (+1d6 Cold & -10 ft.)", "Species: Goliath", dice = "1d6", damageType = "cold", appliesTo = "weapon_damage", consumesResourceId = "giant-ancestry"))
+        }
+        if ((char.raceId.startsWith("aasimar", ignoreCase = true) || char.traits?.any { it.id.equals("celestial-revelation", ignoreCase = true) } == true) && char.level >= 3) {
+            val isShroud = activeChosenFeatureIds.contains("aasimar-shroud")
+            val revType = if (isShroud) "necrotic" else "radiant"
+            val revLabel = revType.replaceFirstChar { it.uppercase() }
+            riders.add(CombatRider("rider-celestial-revelation", "Celestial Revelation (+PB $revLabel, 1/Turn)", "Species: Aasimar", formula = "proficiency", damageType = revType, appliesTo = "damage"))
         }
 
         // 2. Feat Riders
@@ -3390,6 +4032,141 @@ object GameEngine {
                         sourceName = "Heavy Armor Master",
                         triggerCondition = "On Taking Physical Damage in Heavy Armor",
                         effectSummary = "Automatically reduces incoming Bludgeoning, Piercing, and Slashing damage by your Proficiency Bonus."
+                    )
+                )
+                "fey-touched" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-fey-touched",
+                        sourceType = "Feat",
+                        sourceName = "Fey-Touched",
+                        triggerCondition = "Always Prepared (1/LR Free Cast)",
+                        effectSummary = "Auto-prepares Misty Step + 1 chosen Level 1 Divination/Enchantment spell, each castable once per Long Rest without a spell slot."
+                    )
+                )
+                "shadow-touched" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-shadow-touched",
+                        sourceType = "Feat",
+                        sourceName = "Shadow-Touched",
+                        triggerCondition = "Always Prepared (1/LR Free Cast)",
+                        effectSummary = "Auto-prepares Invisibility + 1 chosen Level 1 Illusion/Necromancy spell, each castable once per Long Rest without a spell slot."
+                    )
+                )
+                "ritual-caster" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-ritual-caster",
+                        sourceType = "Feat",
+                        sourceName = "Ritual Caster",
+                        triggerCondition = "Always Prepared Rituals",
+                        effectSummary = "Prepares Level 1 Ritual spells equal to your Proficiency Bonus (0 prep cost) + Quick Ritual 1/Long Rest."
+                    )
+                )
+                "telekinetic" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-telekinetic",
+                        sourceType = "Feat",
+                        sourceName = "Telekinetic",
+                        triggerCondition = "Bonus Action / Cantrip",
+                        effectSummary = "Grants invisible Mage Hand (+30 ft. range) and a Bonus Action Telekinetic Shove (STR save)."
+                    )
+                )
+                "telepathic" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-telepathic",
+                        sourceType = "Feat",
+                        sourceName = "Telepathic",
+                        triggerCondition = "Always Prepared (1/LR Free Cast)",
+                        effectSummary = "60 ft. telepathy and auto-prepares Detect Thoughts with 1 Free Cast per Long Rest."
+                    )
+                )
+                "dual-wielder" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-dual-wielder",
+                        sourceType = "Feat",
+                        sourceName = "Dual Wielder",
+                        triggerCondition = "While Dual-Wielding Melee Weapons",
+                        effectSummary = "Grants +1 AC while holding two one-handed melee weapons and unlocks Enhanced Dual Wielding Bonus Action attacks."
+                    )
+                )
+                "piercer" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-piercer",
+                        sourceType = "Feat",
+                        sourceName = "Piercer",
+                        triggerCondition = "On Piercing Hit / Critical Hit",
+                        effectSummary = "Once per turn reroll 1 Piercing damage die; automatically adds +1 extra weapon damage die on Piercing Critical Hits."
+                    )
+                )
+                "slasher" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-slasher",
+                        sourceType = "Feat",
+                        sourceName = "Slasher",
+                        triggerCondition = "On Slashing Hit / Critical Hit",
+                        effectSummary = "Reduces target Speed by 10 ft. on a Slashing hit; Critical Hits impose Disadvantage on target's attacks until your next turn."
+                    )
+                )
+                "elemental-adept" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-elemental-adept",
+                        sourceType = "Feat",
+                        sourceName = "Elemental Adept",
+                        triggerCondition = "On Chosen Elemental Spell Damage",
+                        effectSummary = "Spells of your chosen element ignore Resistance and automatically treat rolled 1s on damage dice as 2s."
+                    )
+                )
+                "spell-sniper" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-spell-sniper",
+                        sourceType = "Feat",
+                        sourceName = "Spell Sniper",
+                        triggerCondition = "On Spell Attack Roll",
+                        effectSummary = "Ignores Half/Three-Quarters Cover, no Disadvantage in melee, and doubles range on spell attacks."
+                    )
+                )
+                "polearm-master" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-polearm-master",
+                        sourceType = "Feat",
+                        sourceName = "Polearm Master",
+                        triggerCondition = "With Equipped Polearm",
+                        effectSummary = "Adds a Bonus Action 1d4 Bludgeoning Butt-Strike and grants Reaction attacks when enemies enter your reach."
+                    )
+                )
+                "fighting-style-blind-fighting" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-blind-fighting",
+                        sourceType = "Fighting Style",
+                        sourceName = "Blind Fighting",
+                        triggerCondition = "Passive Sense",
+                        effectSummary = "You have Blindsight out to 10 feet."
+                    )
+                )
+                "crossbow-expert" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-crossbow-expert",
+                        sourceType = "Feat",
+                        sourceName = "Crossbow Expert",
+                        triggerCondition = "With Crossbows / Light Crossbow Off-Hand",
+                        effectSummary = "Ignores Loading, no Disadvantage firing in melee, and adds your ability modifier to off-hand Light/Hand Crossbow Bonus Action damage."
+                    )
+                )
+                "shield-master" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-shield-master",
+                        sourceType = "Feat",
+                        sourceName = "Shield Master",
+                        triggerCondition = "With Equipped Shield / On DEX Save",
+                        effectSummary = "Shield Bash (Prone or Push 5 ft. on melee hit) and Interpose Shield (Reaction: take 0 damage on successful DEX saves for half)."
+                    )
+                )
+                "defensive-duelist" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-defensive-duelist",
+                        sourceType = "Feat",
+                        sourceName = "Defensive Duelist",
+                        triggerCondition = "Reaction When Hit by Melee Attack",
+                        effectSummary = "While holding a Finesse weapon, use your Reaction to add +Proficiency Bonus to AC against melee attacks until the start of your next turn."
                     )
                 )
             }
@@ -3607,9 +4384,26 @@ object GameEngine {
         } == true
 
         val hasDuelingStyle = activeChosenFeatureIds.contains("fs-dueling") || char.feats?.any { it.id.contains("dueling", ignoreCase = true) } == true
-        val hasArcheryStyle = activeChosenFeatureIds.contains("fs-archery") || char.feats?.any { it.id.contains("archery", ignoreCase = true) } == true
-        val hasGwfStyle = activeChosenFeatureIds.contains("fs-gwf") || char.feats?.any { it.id.contains("great-weapon-fighting", ignoreCase = true) } == true
-        val hasUnarmedFightingStyle = activeChosenFeatureIds.contains("fs-unarmed")
+        val hasArcheryFeat = char.feats?.any { it.id.equals("fighting-style-archery", ignoreCase = true) } == true
+        val hasArcheryChoiceOnly = activeChosenFeatureIds.contains("fs-archery") && !hasArcheryFeat
+        val hasGwfStyle = activeChosenFeatureIds.contains("fs-gwf") || char.feats?.any {
+            it.id.contains("great-weapon-fighting", ignoreCase = true) || it.id.equals("fighting-style-great-weapon", ignoreCase = true)
+        } == true
+        val hasUnarmedFightingStyle = activeChosenFeatureIds.contains("fs-unarmed") || char.feats?.any {
+            it.id.equals("fighting-style-unarmed", ignoreCase = true)
+        } == true
+        val hasTwfStyle = activeChosenFeatureIds.contains("fs-twf") || char.feats?.any {
+            it.id.equals("fighting-style-two-weapon", ignoreCase = true)
+        } == true
+        val hasThrownFeat = char.feats?.any { it.id.equals("fighting-style-thrown", ignoreCase = true) } == true
+        val hasThrownStyle = activeChosenFeatureIds.contains("fs-thrown") || hasThrownFeat
+        val hasThrownChoiceOnly = activeChosenFeatureIds.contains("fs-thrown") && !hasThrownFeat
+        val hasDualWielder = char.feats?.any { it.id.equals("dual-wielder", ignoreCase = true) } == true
+        val hasPolearmMaster = char.feats?.any { it.id.equals("polearm-master", ignoreCase = true) } == true
+        val hasCrossbowExpert = char.feats?.any { it.id.equals("crossbow-expert", ignoreCase = true) } == true
+        val hasPiercer = char.feats?.any { it.id.equals("piercer", ignoreCase = true) } == true
+        val hasSlasher = char.feats?.any { it.id.equals("slasher", ignoreCase = true) } == true
+        val hasSpellSniper = char.feats?.any { it.id.equals("spell-sniper", ignoreCase = true) } == true
         val hasPactOfTheBlade = activeChosenFeatureIds.contains("inv-pact-of-the-blade")
 
         val monkMartialArtsDieSides = when {
@@ -3624,12 +4418,27 @@ object GameEngine {
         val equippedWeapons = inventory.filter {
             it.equipped && (it.item.category.equals("weapon", ignoreCase = true) || it.item.type.lowercase().contains("weapon"))
         }
+        val totalLightWeaponCount = equippedWeapons
+            .filter { inv -> inv.item.properties.any { it.equals("light", ignoreCase = true) } }
+            .sumOf { it.quantity.coerceAtLeast(1) }
+        val totalOneHandedMeleeCount = equippedWeapons
+            .filter { inv ->
+                !inv.item.type.lowercase().contains("ranged") &&
+                    inv.item.properties.none { it.equals("two-handed", ignoreCase = true) }
+            }
+            .sumOf { it.quantity.coerceAtLeast(1) }
+        val totalEquippedWeaponHands = equippedWeapons.sumOf { it.quantity.coerceAtLeast(1) }
+        val seenActionIds = mutableSetOf<String>()
+        val emittedOffhandIds = mutableSetOf<String>()
+        val emittedThrownIds = mutableSetOf<String>()
+        val emittedPamIds = mutableSetOf<String>()
 
         equippedWeapons.forEach { inv ->
             val item = inv.item
             val props = item.properties.map { it.lowercase() }
             val isFinesse = props.contains("finesse") || (item.description?.lowercase()?.contains("finesse") == true)
             val isRanged = item.type.lowercase().contains("ranged") || (item.tags.any { it.equals("weapon:ranged", ignoreCase = true) })
+            val isThrown = props.contains("thrown")
             val isHeavy = props.contains("heavy")
             val isTwoHanded = props.contains("two-handed")
             val isLight = props.contains("light")
@@ -3642,7 +4451,7 @@ object GameEngine {
             val useDex = !useCha && (isRanged || ((isFinesse || isMonkWeapon) && dexMod > strMod))
             val abil = if (useCha) "CHA" else if (useDex) "DEX" else "STR"
             val abilMod = if (useCha) chaMod else if (useDex) dexMod else strMod
-            val activeMastery = item.weaponMastery?.takeIf { it.isNotBlank() && masteredWeaponIds.contains(item.id) }
+            val activeMastery = item.weaponMastery?.takeIf { it.isNotBlank() && inv.isProficient && masteredWeaponIds.contains(item.id) }
 
             val itemHitBonus = item.modifiers.filter { it.type.trim() == "bonus" && (it.target.trim() == "attack" || it.target.trim() == "weapon_attack") }
                 .sumOf { it.value ?: it.valueString?.toIntOrNull() ?: 0 }
@@ -3656,7 +4465,7 @@ object GameEngine {
                 isRanged = isRanged,
                 abilityUsed = abil,
                 excludeSourceId = item.id
-            ) + (if (hasArcheryStyle && isRanged) 2 else 0)
+            ) + (if (hasArcheryChoiceOnly && isRanged) 2 else 0)
 
             var globalDmgBonus = ModifierCalculator.getWeaponDamageBonus(
                 modSources,
@@ -3664,8 +4473,9 @@ object GameEngine {
                 isMelee = !isRanged,
                 isRanged = isRanged,
                 abilityUsed = abil,
-                excludeSourceId = item.id
-            )
+                excludeSourceId = item.id,
+                isThrown = isRanged && isThrown
+            ) + (if (hasThrownChoiceOnly && isRanged && isThrown) 2 else 0)
             // Ensure Barbarian Rage damage (+2/+3/+4) is ALWAYS applied when Raging with a Melee STR weapon
             val rageApplied = isRaging && !isRanged && abil == "STR"
             if (rageApplied && !activeRageHasStrDmgMod) {
@@ -3673,8 +4483,8 @@ object GameEngine {
             }
             // Great Weapon Master (2024): +PB damage on Heavy weapons
             val gwmBonus = if (hasGwm && isHeavy) pb else 0
-            // Dueling Fighting Style: +2 damage on single one-handed melee weapon
-            val duelingBonus = if (hasDuelingStyle && !isRanged && !isTwoHanded && equippedWeapons.size == 1) 2 else 0
+            // Dueling Fighting Style: +2 damage on single one-handed melee weapon (no other weapon in hand)
+            val duelingBonus = if (hasDuelingStyle && !isRanged && !isTwoHanded && totalEquippedWeaponHands == 1) 2 else 0
 
             val toHit = abilMod + (if (inv.isProficient) pb else 0) + itemHitBonus + globalHitBonus - exhPenalty
             val dmgBonus = abilMod + itemDmgBonus + globalDmgBonus + gwmBonus + duelingBonus
@@ -3704,9 +4514,10 @@ object GameEngine {
                 }
             } else emptyList()
 
-            // Exclude rider-rage from eligibleRiders when Rage is already active in base damageBonus to prevent double-counting
+            // Exclude rider-rage and rider-gwm when already auto-applied in base damageBonus to prevent double-counting
             val eligibleRiders = (itemExtraRiders + availableRiders.filter { r ->
                 if (r.id == "rider-rage" && rageApplied) return@filter false
+                if (r.id == "rider-gwm" && gwmBonus > 0) return@filter false
                 when (r.appliesTo) {
                     "damage", "weapon_damage", "attack_roll", "attack_and_save", "d20_test" -> true
                     "melee_damage", "melee_attack" -> !isRanged
@@ -3716,15 +4527,18 @@ object GameEngine {
                 }
             }).toTypedArray()
 
+            val dmgTypeLower = (item.damageType ?: "physical").lowercase()
             val weaponTriggers = buildList {
                 activeMastery?.let { add("Mastery: $it") }
                 itemExtraRiders.forEach { r -> add("Item Bonus: ${r.dice} ${r.damageType}") }
                 if (useCha) add("Pact of the Blade (Using CHA)")
-                if (hasGwfStyle && (isTwoHanded || !item.versatileDice.isNullOrBlank())) add("Style: Great Weapon Fighting (Min 3 on Dice)")
+                if (hasGwfStyle && !isRanged && (isTwoHanded || !item.versatileDice.isNullOrBlank())) add("Style: Great Weapon Fighting (Min 3 on Dice)")
                 if (rageApplied) add("Rage Active (+$rageBonusValue STR Melee Dmg)")
                 if (isMonkWeapon && effectiveDamageDice != rawWeaponDice) add("Martial Arts Die ($effectiveDamageDice)")
                 if (hasSavageAttacker) add("Feat: Savage Attacker (Reroll Dmg)")
                 if (hasGwm && isHeavy) add("Feat: Great Weapon Master (+$pb Dmg / Hew on Crit)")
+                if (hasPiercer && dmgTypeLower == "piercing") add("Feat: Piercer (+1 Crit Die & Reroll 1 Die/Turn)")
+                if (hasSlasher && dmgTypeLower == "slashing") add("Feat: Slasher (-10 ft. Speed / Crit Disadv)")
                 if (paladinLvl >= 11 && !isRanged) add("Feature: Radiant Strikes (+1d8 Radiant)")
                 if (isChampion) add("Feature: Improved Critical (19-20)")
                 if (hasHalflingLucky) add("Trait: Halfling Lucky (Reroll Nat 1)")
@@ -3741,10 +4555,13 @@ object GameEngine {
                 if (duelingBonus > 0) add("Dueling (+$duelingBonus)")
             }.joinToString(" + ")
 
+            val weaponDisplayName = if (!inv.isIdentified && item.isMagical) item.name else (item.trueName ?: item.name)
+            val baseActionId = if (seenActionIds.add(item.id)) item.id else "${item.id}#${inv.instanceId}"
+
             actions.add(
                 ResolvedAttackAction(
-                    id = item.id,
-                    name = if (!inv.isIdentified && item.isMagical) item.name else (item.trueName ?: item.name),
+                    id = baseActionId,
+                    name = weaponDisplayName,
                     actionCategory = "weapon",
                     castingTime = "1 Action",
                     range = item.range ?: (if (isRanged) "80/320 ft." else if (props.contains("reach")) "10 ft." else "5 ft."),
@@ -3759,9 +4576,155 @@ object GameEngine {
                     properties = item.properties,
                     eligibleRiders = eligibleRiders,
                     activeTriggers = weaponTriggers,
-                    breakdown = "Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else ""}${if (itemHitBonus + globalHitBonus != 0) " + Mods (+${itemHitBonus + globalHitBonus})" else ""} • Dmg: $effectiveDamageDice + [$dmgModParts]"
+                    breakdown = "Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else " (Not Proficient)"}${if (itemHitBonus + globalHitBonus != 0) " + Mods (+${itemHitBonus + globalHitBonus})" else ""} • Dmg: $effectiveDamageDice + [$dmgModParts]"
                 )
             )
+
+            // 1b. Light Off-Hand / Nick Weapon Mastery Extra Attack (5e 2024 Two-Weapon Fighting Rules)
+            val isNickActive = isLight && activeMastery.equals("Nick", ignoreCase = true)
+            val canDualWieldLight = isLight && !conditionContext.isWieldingShield && (totalLightWeaponCount >= 2 || isNickActive)
+            val canDualWieldEnhanced = !isRanged && !isTwoHanded && hasDualWielder && !conditionContext.isWieldingShield && totalOneHandedMeleeCount >= 2
+            if ((canDualWieldLight || canDualWieldEnhanced) && emittedOffhandIds.add(item.id)) {
+                val offhandAbilDmg = if (hasTwfStyle) abilMod else min(0, abilMod)
+                val offhandDmgBonus = offhandAbilDmg + itemDmgBonus + globalDmgBonus
+                val offhandId = if (isNickActive) "${item.id}:nick" else "${item.id}:offhand"
+                val offhandName = when {
+                    isNickActive -> "$weaponDisplayName (Nick Extra Attack)"
+                    canDualWieldLight -> "$weaponDisplayName (Off-Hand Light)"
+                    else -> "$weaponDisplayName (Dual Wielder Off-Hand)"
+                }
+                val offhandCastingTime = if (isNickActive) "Part of Attack Action (Nick)" else "1 Bonus Action"
+                val offhandTriggers = buildList {
+                    if (isNickActive) add("Mastery: Nick (Extra Light Attack inside Attack Action — saves Bonus Action)")
+                    else if (canDualWieldLight) add("Property: Light (Bonus Action Extra Attack)")
+                    else add("Feat: Dual Wielder (Enhanced Dual Wielding Bonus Action)")
+                    if (hasTwfStyle) add("Style: Two-Weapon Fighting (+$abilMod $abil to Off-Hand Dmg)")
+                    else if (abilMod > 0) add("Off-Hand Rule: No +$abil Mod on Damage (needs Two-Weapon Fighting)")
+                    itemExtraRiders.forEach { r -> add("Item Bonus: ${r.dice} ${r.damageType}") }
+                    if (rageApplied) add("Rage Active (+$rageBonusValue STR Melee Dmg)")
+                    if (hasPiercer && dmgTypeLower == "piercing") add("Feat: Piercer (+1 Crit Die & Reroll 1 Die/Turn)")
+                    if (hasSlasher && dmgTypeLower == "slashing") add("Feat: Slasher (-10 ft. Speed / Crit Disadv)")
+                    eligibleRiders.forEach { r -> add("${r.name} (${r.dice ?: r.diceFormula ?: r.formula ?: "Rider"})") }
+                }.toTypedArray()
+                val offhandDmgParts = buildList {
+                    if (hasTwfStyle) add("TWF $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})")
+                    else if (offhandAbilDmg < 0) add("$abil ($offhandAbilDmg)")
+                    else add("No $abil Mod (Off-Hand)")
+                    if (itemDmgBonus != 0) add("Item (+$itemDmgBonus)")
+                    if (rageApplied) add("Rage (+$rageBonusValue)")
+                    val otherGlobalDmg = globalDmgBonus - (if (rageApplied) rageBonusValue else 0)
+                    if (otherGlobalDmg != 0) add("Mods (${if (otherGlobalDmg > 0) "+$otherGlobalDmg" else "$otherGlobalDmg"})")
+                }.joinToString(" + ")
+
+                actions.add(
+                    ResolvedAttackAction(
+                        id = offhandId,
+                        name = offhandName,
+                        actionCategory = "weapon",
+                        castingTime = offhandCastingTime,
+                        range = item.range ?: (if (isRanged) "80/320 ft." else "5 ft."),
+                        isProficient = inv.isProficient,
+                        attackAbility = abil,
+                        toHitBonus = toHit,
+                        baseDamageDice = effectiveDamageDice,
+                        damageBonus = offhandDmgBonus,
+                        damageType = item.damageType ?: "physical",
+                        weaponMastery = activeMastery,
+                        properties = item.properties,
+                        eligibleRiders = eligibleRiders,
+                        activeTriggers = offhandTriggers,
+                        breakdown = "Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else " (Not Proficient)"} • Dmg: $effectiveDamageDice + [$offhandDmgParts]"
+                    )
+                )
+            }
+
+            // 1c. Thrown Ranged Attack variant when character has Thrown Weapon Fighting (+2 Thrown Damage)
+            if (isThrown && !isRanged && hasThrownStyle && emittedThrownIds.add(item.id)) {
+                val thrownGlobalDmg = ModifierCalculator.getWeaponDamageBonus(
+                    modSources,
+                    conditionContext,
+                    isMelee = false,
+                    isRanged = true,
+                    abilityUsed = abil,
+                    excludeSourceId = item.id,
+                    isThrown = true
+                ) + (if (hasThrownChoiceOnly) 2 else 0)
+                val thrownDmgBonus = abilMod + itemDmgBonus + thrownGlobalDmg
+                actions.add(
+                    ResolvedAttackAction(
+                        id = "${item.id}:thrown",
+                        name = "$weaponDisplayName (Thrown)",
+                        actionCategory = "weapon",
+                        castingTime = "1 Action",
+                        range = item.range ?: "20/60 ft.",
+                        isProficient = inv.isProficient,
+                        attackAbility = abil,
+                        toHitBonus = toHit,
+                        baseDamageDice = effectiveDamageDice,
+                        damageBonus = thrownDmgBonus,
+                        damageType = item.damageType ?: "physical",
+                        weaponMastery = activeMastery,
+                        properties = item.properties,
+                        eligibleRiders = eligibleRiders,
+                        activeTriggers = (weaponTriggers.toList() + "Style: Thrown Weapon Fighting (+2 Thrown Dmg)").distinct().toTypedArray(),
+                        breakdown = "Thrown Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else ""} • Dmg: $effectiveDamageDice + $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"}) + Thrown Fighting (+2)"
+                    )
+                )
+            }
+
+            // 1d. Polearm Master Bonus Action Butt-Strike (1d4 + STR/Abil Bludgeoning)
+            val isPolearm = hasPolearmMaster && !isRanged && listOf("glaive", "halberd", "quarterstaff", "pike", "spear").any {
+                item.id.contains(it, ignoreCase = true) || item.name.contains(it, ignoreCase = true)
+            }
+            if (isPolearm && emittedPamIds.add(item.id)) {
+                val pamDmgBonus = abilMod + itemDmgBonus + globalDmgBonus + duelingBonus
+                actions.add(
+                    ResolvedAttackAction(
+                        id = "${item.id}:pam-butt",
+                        name = "$weaponDisplayName (Butt-Strike)",
+                        actionCategory = "weapon",
+                        castingTime = "1 Bonus Action",
+                        range = if (props.contains("reach")) "10 ft." else "5 ft.",
+                        isProficient = inv.isProficient,
+                        attackAbility = abil,
+                        toHitBonus = toHit,
+                        baseDamageDice = "1d4",
+                        damageBonus = pamDmgBonus,
+                        damageType = "bludgeoning",
+                        weaponMastery = activeMastery,
+                        properties = item.properties,
+                        eligibleRiders = eligibleRiders,
+                        activeTriggers = arrayOf("Feat: Polearm Master (Bonus Action 1d4 Bludgeoning Butt-Strike)"),
+                        breakdown = "PAM Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else ""} • Dmg: 1d4 + [$dmgModParts]"
+                    )
+                )
+            }
+
+            // 1e. Crossbow Expert Bonus Action Off-Hand Light Crossbow Attack (adds full ability modifier to damage per 2024 PHB)
+            val isLightCrossbow = isRanged && isLight && (item.id.contains("crossbow", ignoreCase = true) || item.name.contains("crossbow", ignoreCase = true))
+            if (hasCrossbowExpert && isLightCrossbow && emittedOffhandIds.add("${item.id}:cbe")) {
+                val cbeDmgBonus = abilMod + itemDmgBonus + globalDmgBonus
+                actions.add(
+                    ResolvedAttackAction(
+                        id = "${item.id}:cbe-offhand",
+                        name = "$weaponDisplayName (Crossbow Expert Off-Hand)",
+                        actionCategory = "weapon",
+                        castingTime = "1 Bonus Action",
+                        range = item.range ?: "30/120 ft.",
+                        isProficient = inv.isProficient,
+                        attackAbility = abil,
+                        toHitBonus = toHit,
+                        baseDamageDice = effectiveDamageDice,
+                        damageBonus = cbeDmgBonus,
+                        damageType = item.damageType ?: "piercing",
+                        weaponMastery = activeMastery,
+                        properties = item.properties,
+                        eligibleRiders = eligibleRiders,
+                        activeTriggers = (weaponTriggers.toList() + "Feat: Crossbow Expert (Bonus Action Off-Hand + Full $abil Mod)").distinct().toTypedArray(),
+                        breakdown = "CBE Off-Hand Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else ""} • Dmg: $effectiveDamageDice + $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})"
+                    )
+                )
+            }
         }
 
         // 2. Always include Unarmed Strike
@@ -3821,6 +4784,29 @@ object GameEngine {
                 breakdown = "Hit: $unarmedAbil (${if (unarmedMod >= 0) "+$unarmedMod" else "$unarmedMod"}) + PB (+$pb) • Dmg: $unarmedDice + $unarmedAbil (${if (unarmedMod >= 0) "+$unarmedMod" else "$unarmedMod"})${if (unarmedRageApplied) " + Rage (+$rageBonusValue)" else ""}"
             )
         )
+        if (isMonk) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "unarmed-strike:martial-arts",
+                    name = "Unarmed Strike (Martial Arts)",
+                    actionCategory = "unarmed",
+                    castingTime = "1 Bonus Action",
+                    range = "5 ft.",
+                    isProficient = true,
+                    attackAbility = unarmedAbil,
+                    toHitBonus = unarmedMod + pb + unarmedGlobalHit - exhPenalty,
+                    baseDamageDice = unarmedDice,
+                    damageBonus = unarmedMod + unarmedGlobalDmg,
+                    damageType = "bludgeoning",
+                    eligibleRiders = availableRiders.filter {
+                        if (it.id == "rider-rage" && unarmedRageApplied) return@filter false
+                        it.appliesTo in listOf("damage", "melee_damage", "attack_roll", "attack_and_save")
+                    }.toTypedArray(),
+                    activeTriggers = (unarmedTriggers.toList() + "Feature: Martial Arts Bonus Action Strike").distinct().toTypedArray(),
+                    breakdown = "Bonus Action Hit: $unarmedAbil (${if (unarmedMod >= 0) "+$unarmedMod" else "$unarmedMod"}) + PB (+$pb) • Dmg: $unarmedDice + $unarmedAbil (${if (unarmedMod >= 0) "+$unarmedMod" else "$unarmedMod"})"
+                )
+            )
+        }
 
         // 3. Prepared Combat & Healing Spells + Cantrips
         val primarySpellStat = spellcastingStats.firstOrNull()
@@ -3948,6 +4934,7 @@ object GameEngine {
                     if (isEvoker && wizardLvl >= 3 && sp.level == 0 && firstDmg != null) add("Potent Cantrip (Half Dmg on Miss/Save)")
                     if (sp.id == "sorcerous-burst") add("Exploding d8s on rolled 8s")
                     if (actType == "heal" && hasHealerFeat) add("Feat: Healer (Reroll 1s)")
+                    if (actType == "attack" && hasSpellSniper) add("Feat: Spell Sniper (Ignore Cover, No Melee Disadv, 2× Range)")
                     if (actType == "heal" && isLifeCleric && sp.level > 0) add("Feature: Disciple of Life (+${2 + sp.level} HP)")
                     eligibleRiders.forEach { r -> add("${r.name} (${r.dice ?: r.formula ?: "Rider"})") }
                 }.toTypedArray()
@@ -4035,6 +5022,70 @@ object GameEngine {
                     )
                 )
             }
+        }
+
+        // 5. Species Combat & Healing Feature Actions (Dragonborn Breath Weapon, Aasimar Healing Hands)
+        val raceLowerForActions = char.raceId.lowercase()
+        val traitIdsForActions = (char.traits?.map { it.id.lowercase() } ?: emptyList()).toSet()
+        if (raceLowerForActions.startsWith("dragonborn") || traitIdsForActions.contains("breath-weapon")) {
+            val chosenDragonElem = activeChosenFeatureIds
+                .find { it.startsWith("dragon-ancestry-") }
+                ?.removePrefix("dragon-ancestry-")
+                ?.lowercase()
+            val breathElem = when {
+                raceLowerForActions.startsWith("dragonborn-black") || raceLowerForActions.startsWith("dragonborn-copper") -> "acid"
+                raceLowerForActions.startsWith("dragonborn-blue") || raceLowerForActions.startsWith("dragonborn-bronze") -> "lightning"
+                raceLowerForActions.startsWith("dragonborn-brass") || raceLowerForActions.startsWith("dragonborn-gold") || raceLowerForActions.startsWith("dragonborn-red") -> "fire"
+                raceLowerForActions.startsWith("dragonborn-green") -> "poison"
+                raceLowerForActions.startsWith("dragonborn-silver") || raceLowerForActions.startsWith("dragonborn-white") -> "cold"
+                chosenDragonElem != null -> chosenDragonElem
+                else -> "fire"
+            }
+            val breathDice = when {
+                char.level >= 17 -> "4d10"
+                char.level >= 11 -> "3d10"
+                char.level >= 5 -> "2d10"
+                else -> "1d10"
+            }
+            val conMod = effModMap["con"] ?: 0
+            val breathDc = 8 + pb + conMod
+            val elemLabel = breathElem.replaceFirstChar { it.uppercase() }
+            actions.add(
+                ResolvedAttackAction(
+                    id = "species-breath-weapon",
+                    name = "Breath Weapon ($elemLabel)",
+                    actionCategory = "feature",
+                    castingTime = "1 Attack (Replace)",
+                    range = "15 ft. Cone / 30 ft. Line",
+                    isProficient = true,
+                    attackAbility = "CON",
+                    saveAbility = "DEX",
+                    saveDC = breathDc,
+                    saveHalfDamage = true,
+                    baseDamageDice = breathDice,
+                    damageBonus = 0,
+                    damageType = breathElem,
+                    activeTriggers = arrayOf("Species: Dragonborn (PB/LR • Replaces 1 Attack • Half Dmg on DEX Save)"),
+                    breakdown = "Save DC $breathDc DEX (8 + CON ${if (conMod >= 0) "+$conMod" else "$conMod"} + PB +$pb) • Dmg: $breathDice $elemLabel"
+                )
+            )
+        }
+        if (raceLowerForActions.startsWith("aasimar") || traitIdsForActions.contains("healing-hands")) {
+            val healDice = "${pb}d4"
+            actions.add(
+                ResolvedAttackAction(
+                    id = "species-healing-hands",
+                    name = "Healing Hands",
+                    actionCategory = "feature",
+                    castingTime = "1 Magic Action",
+                    range = "Touch",
+                    isProficient = true,
+                    healingDice = healDice,
+                    healingBonus = 0,
+                    activeTriggers = arrayOf("Species: Aasimar (1/Long Rest • Restores ${pb}d4 HP)"),
+                    breakdown = "Heal: $healDice HP (1/Long Rest)"
+                )
+            )
         }
 
         return actions.toTypedArray()

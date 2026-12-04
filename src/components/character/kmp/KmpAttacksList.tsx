@@ -50,6 +50,7 @@ export function KmpAttacksList() {
                 <div className="space-y-2.5">
                     {actions.map((atk: any) => {
                         const isSpell = atk.actionCategory === "spell" || atk.actionCategory === "cantrip";
+                        const isFeature = atk.actionCategory === "feature";
                         const isWeapon = atk.actionCategory === "weapon";
                         const isProficient = atk.isProficient !== false;
                         const hitBonus = atk.toHitBonus ?? 0;
@@ -64,7 +65,7 @@ export function KmpAttacksList() {
                                 key={atk.id}
                                 onClick={() =>
                                     openRollComposer({
-                                        rollType: isSpell ? "spell" : "weapon_attack",
+                                        rollType: isSpell ? "spell" : isFeature ? "feature" : "weapon_attack",
                                         targetId: atk.id,
                                         selectedRiderIds: riders
                                             .filter(
@@ -139,7 +140,7 @@ export function KmpAttacksList() {
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         executeInstantRoll({
-                                            rollType: isSpell ? "spell" : "weapon_attack",
+                                            rollType: isSpell ? "spell" : isFeature ? "feature" : "weapon_attack",
                                             targetId: atk.id,
                                             selectedRiderIds: riders
                                                 .filter(

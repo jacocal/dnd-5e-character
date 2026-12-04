@@ -250,6 +250,22 @@ object ArmorClassCalculator {
             fullBreakdown += " + $shieldBonus (Shield)"
         }
 
+        // Dual Wielder feat: +1 AC while holding two separate one-handed melee weapons (no shield)
+        val hasDualWielder = char.feats?.any { it.id.equals("dual-wielder", ignoreCase = true) } == true
+        if (hasDualWielder && !wieldingShield) {
+            val equippedOneHandedMelee = (inventory ?: emptyArray()).filter { inv ->
+                inv.equipped &&
+                    (inv.item.category.equals("weapon", ignoreCase = true) || inv.item.type.lowercase().contains("weapon")) &&
+                    !inv.item.type.lowercase().contains("ranged") &&
+                    inv.item.properties.none { it.equals("two-handed", ignoreCase = true) }
+            }
+            val meleeWeaponHands = equippedOneHandedMelee.sumOf { it.quantity.coerceAtLeast(1) }
+            if (meleeWeaponHands >= 2) {
+                totalAc += 1
+                fullBreakdown += " + 1 (Dual Wielder)"
+            }
+        }
+
         // Apply conditional 'bonus' AC modifiers (Defense Fighting Style, Ring of Protection, Shield spell, etc.)
         // Note: inv-armor-of-shadows is already handled as Mage Armor base formula (13 + DEX) above so it doesn't double-stack with Unarmored Defense.
         modifierSources?.forEach { source ->

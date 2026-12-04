@@ -358,8 +358,7 @@
       ],
       "granted_spells": {
         "1": [
-          "misty-step",
-          "bless"
+          "misty-step"
         ]
       },
       "combat_riders": [],
@@ -587,8 +586,7 @@
       ],
       "granted_spells": {
         "1": [
-          "invisibility",
-          "disguise-self"
+          "invisibility"
         ]
       },
       "combat_riders": [],
@@ -715,7 +713,11 @@
           "condition": "int,wis,cha"
         }
       ],
-      "granted_spells": {},
+      "granted_spells": {
+        "1": [
+          "mage-hand"
+        ]
+      },
       "combat_riders": [],
       "category": "general",
       "repeatable": false
@@ -733,7 +735,11 @@
           "condition": "int,wis,cha"
         }
       ],
-      "granted_spells": {},
+      "granted_spells": {
+        "1": [
+          "detect-thoughts"
+        ]
+      },
       "combat_riders": [],
       "category": "general",
       "repeatable": false
