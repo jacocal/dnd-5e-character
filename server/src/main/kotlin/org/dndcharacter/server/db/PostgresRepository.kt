@@ -2288,7 +2288,16 @@ class PostgresRepository(databaseUrl: String) {
                 val assignedCharId = command.intValue?.takeIf { it != 0 }
                 scene = scene.copy(
                     tokens = scene.tokens.map { tk ->
-                        if (tk.id == tId) tk.copy(characterId = assignedCharId) else tk
+                        if (tk.id == tId) {
+                            // Canonical player tokens ("char-<id>") stay bound to their owning character
+                            // so DM view cannot accidentally turn one hero's token into a duplicate of another hero.
+                            if (tk.tokenType == "player" && tk.id.startsWith("char-")) {
+                                val ownerId = tk.id.removePrefix("char-").toIntOrNull() ?: tk.characterId
+                                tk.copy(characterId = ownerId)
+                            } else {
+                                tk.copy(characterId = assignedCharId)
+                            }
+                        } else tk
                     }.toTypedArray()
                 )
                 saveBattleMapScene(scene)
@@ -2350,7 +2359,8 @@ class PostgresRepository(databaseUrl: String) {
                         .take(2)
                         .joinToString("") { it.take(1).uppercase() }
                         .ifBlank { "P${c.id}" }
-                    val existingIdx = currentTokens.indexOfFirst { it.id == tokId || it.characterId == c.id }
+                    // Match strictly by canonical token id ("char-<id>") so companions/reassigned tokens never mask a hero
+                    val existingIdx = currentTokens.indexOfFirst { it.id == tokId }
                     val sizeFt = when (c.size.lowercase()) {
                         "tiny" -> 2.5
                         "large" -> 10.0
@@ -2376,6 +2386,19 @@ class PostgresRepository(databaseUrl: String) {
                                 speedFt = sheet.combatStats.speed,
                                 ac = sheet.combatStats.armorClass
                             )
+                        )
+                    } else {
+                        // Self-heal canonical hero token ownership & metadata while preserving map coordinates/initiative
+                        val existing = currentTokens[existingIdx]
+                        currentTokens[existingIdx] = existing.copy(
+                            characterId = c.id,
+                            tokenType = "player",
+                            name = c.name,
+                            label = initials,
+                            sizeCategory = c.size,
+                            sizeFt = sizeFt,
+                            speedFt = sheet.combatStats.speed,
+                            ac = sheet.combatStats.armorClass
                         )
                     }
                     // Also sync active companion / Wild Shape if present!
