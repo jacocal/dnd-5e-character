@@ -167,8 +167,17 @@ export default async function Home() {
                                     <Link href={`/character/${char.id}`} className="p-5 block space-y-4 flex-1">
                                         <div className="flex items-start justify-between gap-3">
                                             <div className="flex items-center gap-3.5 min-w-0">
-                                                <div className="h-12 w-12 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-600 dark:text-indigo-400 font-black text-lg shrink-0">
-                                                    {char.name?.charAt(0)?.toUpperCase() || <User size={22} />}
+                                                <div className="h-12 w-12 rounded-full overflow-hidden bg-indigo-500/10 border-2 border-indigo-500/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 font-black text-lg shrink-0 shadow-sm">
+                                                    {(resolvedSheet?.character?.imageUrl || char.imageUrl) ? (
+                                                        // eslint-disable-next-line @next/next/no-img-element
+                                                        <img
+                                                            src={resolvedSheet?.character?.imageUrl || char.imageUrl}
+                                                            alt={`${char.name} portrait`}
+                                                            className="w-full h-full object-cover"
+                                                        />
+                                                    ) : (
+                                                        char.name?.charAt(0)?.toUpperCase() || <User size={22} />
+                                                    )}
                                                 </div>
                                                 <div className="min-w-0">
                                                     <div className="flex items-center gap-2 flex-wrap">

@@ -3026,6 +3026,12 @@ object GameEngine {
                 )
             }
 
+            "UPDATE_AVATAR" -> {
+                val rawImg = command.textValue?.trim()?.takeIf { it.isNotBlank() }
+                char = char.copy(imageUrl = rawImg)
+                logEvent("bio", if (rawImg != null) "Updated Character Icon" else "Removed Character Icon", "")
+            }
+
             "ADD_XP" -> {
                 val delta = command.amount ?: 0
                 val newXp = (char.xp + delta).coerceAtLeast(0)

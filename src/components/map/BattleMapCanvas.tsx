@@ -3323,7 +3323,7 @@ export function BattleMapCanvas({
                                         />
                                     )}
 
-                                    {/* Main Token Medallion */}
+                                    {/* Main Token Medallion (Custom Circular Portrait Icon or Colored Fill) */}
                                     <circle
                                         r={radiusPx}
                                         fill={isDead ? "#1e293b" : token.color}
@@ -3337,6 +3337,39 @@ export function BattleMapCanvas({
                                         strokeWidth={isBloodied ? 3 : 2}
                                         strokeDasharray={token.isHidden ? "4 3" : undefined}
                                     />
+                                    {token.imageUrl && (
+                                        <>
+                                            <defs>
+                                                <clipPath id={`token-clip-${token.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`}>
+                                                    <circle r={Math.max(2, radiusPx - 2)} />
+                                                </clipPath>
+                                            </defs>
+                                            <image
+                                                href={token.imageUrl}
+                                                x={-Math.max(2, radiusPx - 2)}
+                                                y={-Math.max(2, radiusPx - 2)}
+                                                width={Math.max(4, (radiusPx - 2) * 2)}
+                                                height={Math.max(4, (radiusPx - 2) * 2)}
+                                                preserveAspectRatio="xMidYMid slice"
+                                                clipPath={`url(#token-clip-${token.id.replace(/[^a-zA-Z0-9_-]/g, "_")})`}
+                                                opacity={isDead ? 0.35 : 1}
+                                            />
+                                            {/* Crisp Token Border Ring over Portrait */}
+                                            <circle
+                                                r={radiusPx}
+                                                fill="none"
+                                                stroke={
+                                                    isDead
+                                                        ? "#64748b"
+                                                        : isBloodied
+                                                        ? "#f59e0b"
+                                                        : token.color || "#ffffff"
+                                                }
+                                                strokeWidth={isBloodied ? 3.5 : 2.5}
+                                                strokeDasharray={token.isHidden ? "4 3" : undefined}
+                                            />
+                                        </>
+                                    )}
 
                                     {/* Dead Skull Overlay or Token Initials Label */}
                                     {isDead ? (
@@ -3367,7 +3400,7 @@ export function BattleMapCanvas({
                                                 ☠
                                             </text>
                                         </>
-                                    ) : (
+                                    ) : !token.imageUrl ? (
                                         <text
                                             y={4}
                                             textAnchor="middle"
@@ -3378,7 +3411,7 @@ export function BattleMapCanvas({
                                         >
                                             {token.label}
                                         </text>
-                                    )}
+                                    ) : null}
 
                                     {/* Bloodied Badge */}
                                     {isBloodied && !isDead && (

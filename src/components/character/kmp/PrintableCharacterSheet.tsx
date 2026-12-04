@@ -185,15 +185,25 @@ export function PrintableCharacterSheet({ characterId }: { characterId: number }
             <div className="max-w-[8.5in] mx-auto bg-white border border-slate-300 shadow-md print:shadow-none print:border-0 p-5 sm:p-7 print:p-0 space-y-4">
                 {/* ==================== PAGE 1: CORE SHEET & COMBAT ==================== */}
                 <header className="border-b-2 border-slate-900 pb-2.5 flex items-end justify-between gap-4 flex-wrap">
-                    <div>
-                        <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                            D&amp;D 5e (2024 Revision) Character Sheet
-                        </div>
-                        <h1 className="text-2xl font-black tracking-tight text-slate-950 leading-tight">
-                            {ch.name}
-                        </h1>
-                        <div className="text-xs font-semibold text-slate-700 mt-0.5">
-                            {classString} • {raceName}
+                    <div className="flex items-center gap-3">
+                        {ch.imageUrl && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                                src={ch.imageUrl}
+                                alt={`${ch.name} portrait`}
+                                className="h-14 w-14 rounded-full object-cover border-2 border-slate-900 shrink-0"
+                            />
+                        )}
+                        <div>
+                            <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                                D&amp;D 5e (2024 Revision) Character Sheet
+                            </div>
+                            <h1 className="text-2xl font-black tracking-tight text-slate-950 leading-tight">
+                                {ch.name}
+                            </h1>
+                            <div className="text-xs font-semibold text-slate-700 mt-0.5">
+                                {classString} • {raceName}
+                            </div>
                         </div>
                     </div>
                     <div className="grid grid-cols-3 gap-x-4 gap-y-1 text-[11px] border border-slate-300 rounded-md px-3 py-1.5 bg-slate-50">

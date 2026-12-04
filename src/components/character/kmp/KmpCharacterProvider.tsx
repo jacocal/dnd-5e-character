@@ -197,6 +197,8 @@ interface KmpContextType {
     dismissToastRoll: () => void;
     concentrationCheckDc: number | null;
     dismissConcentrationCheck: () => void;
+    liveUpdateNotice: { title: string; summary?: string } | null;
+    dismissLiveUpdateNotice: () => void;
 }
 
 const KmpContext = createContext<KmpContextType | undefined>(undefined);
@@ -295,8 +297,11 @@ export function KmpCharacterProvider({
     const [toastRollOutcome, setToastRollOutcome] = useState<any | null>(null);
     const [lastInstantRequest, setLastInstantRequest] = useState<RollRequestPayload | null>(null);
     const [concentrationCheckDc, setConcentrationCheckDc] = useState<number | null>(null);
+    const [liveUpdateNotice, setLiveUpdateNotice] = useState<{ title: string; summary?: string } | null>(null);
     const inFlightCountRef = useRef<number>(0);
     const latestSeqRef = useRef<number>(0);
+    const lastSelfCommandAtRef = useRef<number>(0);
+    const liveNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const loadSheet = useCallback(async () => {
         try {
@@ -327,9 +332,74 @@ export function KmpCharacterProvider({
         loadSheet();
     }, [characterId]);
 
+    // Real-Time LAN SSE Subscription: live updates from DM Command Center (XP, Gold, Items, Rest, Quests, Damage/Heal) with zero page refresh!
+    useEffect(() => {
+        if (!characterId || typeof window === "undefined") return;
+        const es = new EventSource(`/api/engine/characters/${characterId}/stream`);
+
+        const handleSheetUpdate = (ev: MessageEvent) => {
+            try {
+                const updatedSheet = JSON.parse(ev.data);
+                if (!updatedSheet?.character || updatedSheet.character.id !== characterId) return;
+                // Avoid clobbering an active local optimistic mutation on this exact tab
+                if (inFlightCountRef.current > 0) return;
+
+                const isExternalUpdate = Date.now() - lastSelfCommandAtRef.current > 1200;
+                setSheet((prev: any) => {
+                    if (isExternalUpdate && prev?.character) {
+                        const prevChar = prev.character;
+                        const nextChar = updatedSheet.character;
+                        const latestEvt = (nextChar.events || [])[0];
+                        const prevFirstEvtId = (prevChar.events || [])[0]?.id;
+
+                        let noticeTitle = "Character Updated Live";
+                        let noticeSummary = "";
+
+                        if (latestEvt && latestEvt.id !== prevFirstEvtId && latestEvt.title) {
+                            noticeTitle = latestEvt.title;
+                            noticeSummary = latestEvt.summary || "";
+                        } else if ((nextChar.xp ?? 0) !== (prevChar.xp ?? 0)) {
+                            const delta = (nextChar.xp ?? 0) - (prevChar.xp ?? 0);
+                            noticeTitle = delta > 0 ? `Gained +${delta} XP` : `XP Updated (${nextChar.xp})`;
+                            noticeSummary = `Total XP: ${(nextChar.xp ?? 0).toLocaleString()}`;
+                        } else if ((nextChar.gp ?? 0) !== (prevChar.gp ?? 0)) {
+                            const delta = (nextChar.gp ?? 0) - (prevChar.gp ?? 0);
+                            noticeTitle = delta > 0 ? `Received +${delta} GP` : `Gold Updated (${nextChar.gp} GP)`;
+                            noticeSummary = `Current Gold: ${nextChar.gp ?? 0} GP`;
+                        } else if ((nextChar.hpCurrent ?? 0) !== (prevChar.hpCurrent ?? 0)) {
+                            const delta = (nextChar.hpCurrent ?? 0) - (prevChar.hpCurrent ?? 0);
+                            noticeTitle = delta > 0 ? `Healed +${delta} HP` : `Took ${Math.abs(delta)} Damage`;
+                            noticeSummary = `HP: ${nextChar.hpCurrent}/${nextChar.hpMax}`;
+                        } else if ((nextChar.quests?.length ?? 0) > (prevChar.quests?.length ?? 0)) {
+                            noticeTitle = "New Quest Received";
+                            noticeSummary = nextChar.quests?.[0]?.title || "";
+                        } else if ((updatedSheet.inventoryItems?.length ?? 0) > (prev.inventoryItems?.length ?? 0)) {
+                            noticeTitle = "New Item Added to Inventory";
+                        }
+
+                        setLiveUpdateNotice({ title: noticeTitle, summary: noticeSummary });
+                        if (liveNoticeTimerRef.current) clearTimeout(liveNoticeTimerRef.current);
+                        liveNoticeTimerRef.current = setTimeout(() => setLiveUpdateNotice(null), 4500);
+                    }
+                    return updatedSheet;
+                });
+            } catch (e) {
+                console.warn("[KmpCharacterProvider] Failed to parse SSE sheet_update:", e);
+            }
+        };
+
+        es.addEventListener("sheet_update", handleSheetUpdate as EventListener);
+        return () => {
+            es.removeEventListener("sheet_update", handleSheetUpdate as EventListener);
+            es.close();
+            if (liveNoticeTimerRef.current) clearTimeout(liveNoticeTimerRef.current);
+        };
+    }, [characterId]);
+
     const dispatchCommand = useCallback(
         async (command: any) => {
             // 1. Apply 0ms optimistic state update immediately so UI responds instantaneously
+            lastSelfCommandAtRef.current = Date.now();
             setSheet((prev: any) => applyOptimisticCommand(prev, command, catalog));
 
             const seq = ++latestSeqRef.current;
@@ -580,6 +650,11 @@ export function KmpCharacterProvider({
                     textValue3: backstory,
                     secondaryId: notes ?? null
                 }),
+            updateAvatar: (imageUrl: string | null) =>
+                dispatchCommand({
+                    type: "UPDATE_AVATAR",
+                    textValue: imageUrl ?? ""
+                }),
             updateCharacterSkill: (skillName: string, proficiency: string) =>
                 dispatchCommand({ type: "UPDATE_SKILL", targetId: skillName, textValue: proficiency }),
             toggleSavingThrowProficiency: (ability: string) =>
@@ -714,7 +789,9 @@ export function KmpCharacterProvider({
                 lastInstantRequest,
                 dismissToastRoll: () => setToastRollOutcome(null),
                 concentrationCheckDc,
-                dismissConcentrationCheck: () => setConcentrationCheckDc(null)
+                dismissConcentrationCheck: () => setConcentrationCheckDc(null),
+                liveUpdateNotice,
+                dismissLiveUpdateNotice: () => setLiveUpdateNotice(null)
             }}
         >
             {children}
