@@ -230,9 +230,18 @@ object RollResolver {
             it.classId == "cleric" && it.level >= 3 && (it.subclassId?.contains("life", ignoreCase = true) == true)
         } == true
 
-        // Check if any selected rider grants advantage
-        val riderAdvMode = if (selectedRiders.any { it.grantsAdvantage }) {
-            val advRider = selectedRiders.first { it.grantsAdvantage }
+        // Check if any selected rider grants advantage (2024 PHB p. 53: Brutal Strike forgoes Reckless Attack Advantage!)
+        val hasBrutalStrike = request.rollType.equals("weapon_attack", ignoreCase = true) &&
+            selectedRiders.any { it.id.equals("rider-brutal-strike", ignoreCase = true) }
+        val hasReckless = selectedRiders.any { it.id.equals("rider-reckless", ignoreCase = true) }
+        if (hasBrutalStrike && hasReckless) {
+            triggeredEffects.add("Brutal Strike (Barbarian Lv 9+): Forwent Reckless Attack Advantage to add extra Brutal Strike damage!")
+        }
+        val advGrantingRiders = selectedRiders.filter { r ->
+            r.grantsAdvantage && !(hasBrutalStrike && r.id.equals("rider-reckless", ignoreCase = true))
+        }
+        val riderAdvMode = if (advGrantingRiders.isNotEmpty()) {
+            val advRider = advGrantingRiders.first()
             triggeredEffects.add("${advRider.name}: Granted Advantage on d20 roll!")
             "ADVANTAGE"
         } else "NORMAL"
@@ -244,7 +253,7 @@ object RollResolver {
             "ability_check", "initiative" -> setOf("skill", "d20_test")
             "saving_throw", "concentration_save", "death_save", "companion_save" -> setOf("save", "attack_and_save", "d20_test")
             "weapon_attack", "companion_attack" -> setOf("attack_roll", "attack_and_save", "d20_test")
-            "spell" -> setOf("attack_roll", "spell_attack_roll", "attack_and_save", "d20_test")
+            "spell", "concentration" -> setOf("attack_roll", "spell_attack_roll", "attack_and_save", "d20_test")
             else -> setOf("d20_test")
         }
 
@@ -809,10 +818,12 @@ object RollResolver {
                 val spellSaveDc = matchedAction?.saveDC ?: primaryCastStat?.saveDC ?: (8 + pb + spellMod)
 
                 val mech = spell?.mechanics
-                val actionType = mech?.actionType
+                val normMech = spell?.let { CombatRules.normalizeSpellActionMechanics(it.id, mech) }
+                val actionType = normMech?.actionType
+                    ?: mech?.actionType
                     ?: (if (matchedAction?.toHitBonus != null) "attack" else if (matchedAction?.saveDC != null) "save" else if (!matchedAction?.healingDice.isNullOrBlank()) "heal" else "utility")
-                val resolvedSaveAbility = mech?.saveAbility ?: matchedAction?.saveAbility
-                val resolvedSaveHalf = mech?.saveHalfDamage ?: matchedAction?.saveHalfDamage ?: false
+                val resolvedSaveAbility = normMech?.saveAbility ?: mech?.saveAbility ?: matchedAction?.saveAbility
+                val resolvedSaveHalf = normMech?.saveHalfDamage ?: mech?.saveHalfDamage ?: matchedAction?.saveHalfDamage ?: false
                 val resolvedConcentration = spell?.isConcentration ?: matchedAction?.isConcentration ?: false
 
                 val isInnateSorcery = sheet.activeConditions.any { it.condition.id.equals("innate-sorcery", ignoreCase = true) } ||
@@ -1100,6 +1111,12 @@ object RollResolver {
                 } else null
 
                 val totalDamage = damageParts.sumOf { it.subtotal }
+                if (spell?.id.equals("vampiric-touch", ignoreCase = true) && totalDamage > 0 && !isMissedAttack && totalHealing == 0) {
+                    totalHealing = totalDamage / 2
+                    if (totalHealing > 0) {
+                        triggeredEffects.add("Vampiric Touch (Life Drain): Self-healed +$totalHealing HP (half of $totalDamage Necrotic damage)!")
+                    }
+                }
                 val consumedSlot = if (baseLevel > 0 && !isItemSpell && !request.isRitualCast && !request.usePactSlot && !usedFreeCast) castSlotLevel else null
                 val consumedPact = baseLevel > 0 && !isItemSpell && !request.isRitualCast && request.usePactSlot && !usedFreeCast
                 val summaryParts = mutableListOf<String>()
@@ -1166,6 +1183,243 @@ object RollResolver {
                     consumedResourceIds = consumedD20Resources.toTypedArray(),
                     appliedCondition = mech?.appliesCondition,
                     concentrationSpellId = if (resolvedConcentration) (spell?.id ?: lookupSpellId) else null,
+                    triggeredEffects = triggeredEffects.toTypedArray(),
+                    detailedFormula = summaryParts.joinToString(" • "),
+                    summary = summaryParts.joinToString(" • ")
+                )
+            }
+
+            "concentration" -> {
+                val spellId = request.targetId.removePrefix("concentration:")
+                val matchedAction = sheet.actions.find { it.id == request.targetId || it.id == "concentration:$spellId" }
+                val knownSpell = sheet.knownSpells.find { it.spell.id.equals(spellId, ignoreCase = true) }
+                val spell = knownSpell?.spell
+                val spec = CombatRules.resolveConcentrationFollowUpSpec(spellId)
+                val baseLevel = spell?.level ?: matchedAction?.spellLevel ?: 1
+                val castSlotLevel = (char.proficiencies?.concentrationSlotLevel ?: matchedAction?.spellLevel ?: baseLevel)
+                    .coerceAtLeast(baseLevel)
+                val title = matchedAction?.name ?: "${spell?.name ?: spellId} (Concentration)"
+
+                val primaryCastStat = spell?.let { sp ->
+                    sheet.spellcastingStats.find { stat ->
+                        sp.classes.any { c -> c.equals(stat.classId, ignoreCase = true) } ||
+                            (stat.classId in listOf("fighter", "rogue") && sp.classes.any { c -> c.equals("wizard", ignoreCase = true) })
+                    }
+                } ?: sheet.spellcastingStats.firstOrNull()
+                val highestMentalMod = listOf("int", "wis", "cha").maxOf { ab ->
+                    sheet.abilityScores.find { it.ability.equals(ab, ignoreCase = true) }?.modifier ?: 0
+                }
+                val spellAbil = primaryCastStat?.ability ?: matchedAction?.attackAbility ?: "INT"
+                val pb = sheet.combatStats.proficiencyBonus
+                val spellMod = primaryCastStat?.modifier ?: highestMentalMod
+                val spellAtkBonus = matchedAction?.toHitBonus ?: primaryCastStat?.attackBonus ?: (pb + spellMod)
+                val spellSaveDc = matchedAction?.saveDC ?: primaryCastStat?.saveDC ?: (8 + pb + spellMod)
+
+                val actionType = spec?.actionType
+                    ?: (if (matchedAction?.toHitBonus != null) "attack" else if (matchedAction?.saveDC != null) "save" else if (!matchedAction?.healingDice.isNullOrBlank()) "heal" else "auto_damage")
+                val resolvedSaveAbility = spec?.saveAbility ?: matchedAction?.saveAbility
+                val resolvedSaveHalf = spec?.saveHalfDamage ?: matchedAction?.saveHalfDamage ?: false
+
+                val isInnateSorcery = sheet.activeConditions.any { it.condition.id.equals("innate-sorcery", ignoreCase = true) } ||
+                    (char.activeModifiers?.any { it.sourceId.equals("innate-sorcery", ignoreCase = true) } == true)
+                val isSorcererSpell = spell?.classes?.any { it.equals("sorcerer", ignoreCase = true) } == true
+                val innateAdv = if (isInnateSorcery && isSorcererSpell && actionType == "attack") {
+                    triggeredEffects.add("Innate Sorcery (Sorcerer): Granted Advantage on Sorcerer spell attack roll & +1 Spell Save DC!")
+                    "ADVANTAGE"
+                } else "NORMAL"
+                val concAdvantage = combineAdvantage(request.advantageMode, innateAdv, riderAdvMode)
+
+                var d20Rolls: Array<Int> = emptyArray()
+                var chosenD20: Int? = null
+                var isCrit = false
+                var isFumble = false
+                var totalAttack: Int? = null
+                var isHit: Boolean? = null
+
+                if (actionType == "attack") {
+                    val pair = rollD20(concAdvantage, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
+                    d20Rolls = pair.first
+                    chosenD20 = pair.second
+                    isCrit = chosenD20 == 20
+                    isFumble = chosenD20 == 1
+                    totalAttack = chosenD20 + spellAtkBonus + riderD20Bonus
+                    isHit = when {
+                        isCrit -> true
+                        isFumble -> false
+                        request.targetAcOrDc != null -> totalAttack >= request.targetAcOrDc
+                        else -> true
+                    }
+                }
+
+                val isMissedAttack = actionType == "attack" && isHit == false
+                val damageParts = mutableListOf<DamageBreakdownPart>()
+                var totalHealing = 0
+
+                triggeredEffects.add("Active Concentration (${spec?.castingTime ?: matchedAction?.castingTime ?: "Ongoing"}): 0 Spell Slots expended; Concentration maintained.")
+
+                if (!isMissedAttack && actionType != "heal") {
+                    val diceStr = if (spec != null) {
+                        CombatRules.scaleConcentrationDice(spec, baseLevel, castSlotLevel)
+                    } else {
+                        matchedAction?.baseDamageDice
+                    }
+                    val dmgType = spec?.damageType ?: matchedAction?.damageType ?: "force"
+                    val baseSpec = parseDice(diceStr)
+                    if (baseSpec != null) {
+                        val rollsMut = rollDice(baseSpec, isCrit && actionType == "attack", request.diceMode, physicalQueue).toMutableList()
+                        // Elemental Adept (Feat): Treat rolled 1s on matching elemental damage dice as 2s
+                        val elemAdeptElements = char.proficiencies?.featureChoices?.values
+                            ?.filter { it.startsWith("elem-adept-") }
+                            ?.map { it.removePrefix("elem-adept-").lowercase() }
+                            ?.toSet() ?: emptySet()
+                        if (elemAdeptElements.contains(dmgType.lowercase()) && baseSpec.sides >= 2) {
+                            var upgraded = 0
+                            for (i in rollsMut.indices) {
+                                if (rollsMut[i] == 1) {
+                                    rollsMut[i] = 2
+                                    upgraded++
+                                }
+                            }
+                            if (upgraded > 0) {
+                                triggeredEffects.add("Elemental Adept (${dmgType.replaceFirstChar { it.uppercase() }}): Treated $upgraded rolled 1(s) as 2(s)!")
+                            }
+                        }
+                        val rolled = rollsMut.toTypedArray()
+                        val flat = if (spec != null) {
+                            (if (spec.addSpellMod) spellMod else 0)
+                        } else {
+                            matchedAction?.damageBonus ?: 0
+                        }
+                        val sub = (rolled.sum() + flat).coerceAtLeast(0)
+                        val diceCountShown = if (isCrit && actionType == "attack") baseSpec.count * 2 else baseSpec.count
+                        damageParts.add(
+                            DamageBreakdownPart(
+                                source = title,
+                                diceFormula = "${diceCountShown}d${baseSpec.sides}${if (flat != 0) (if (flat > 0) "+$flat" else "$flat") else ""}",
+                                rolledValues = rolled,
+                                flatBonus = flat,
+                                subtotal = sub,
+                                damageType = dmgType
+                            )
+                        )
+                    }
+
+                    // Eligible Spell / Attack Riders on hit/save/auto-damage
+                    for (rider in selectedRiders) {
+                        val riderEligible = when (rider.appliesTo) {
+                            "damage", "spell_damage" -> true
+                            "attack_damage" -> actionType == "attack"
+                            else -> false
+                        }
+                        if (riderEligible) {
+                            val rDiceStr = evaluateRiderDice(rider, char)
+                            val rSpec = parseDice(rDiceStr)
+                            val rFlat = evaluateRiderFlatBonus(rider, sheet)
+                            val rRolls = if (rSpec != null) rollDice(rSpec, isCrit && actionType == "attack", request.diceMode, physicalQueue).toTypedArray() else emptyArray()
+                            val rSub = (rRolls.sum() + rFlat).coerceAtLeast(0)
+                            if (rSub > 0) {
+                                damageParts.add(
+                                    DamageBreakdownPart(
+                                        source = rider.name,
+                                        diceFormula = listOfNotNull(
+                                            rSpec?.let { "${if (isCrit && actionType == "attack") it.count * 2 else it.count}d${it.sides}" },
+                                            if (rFlat != 0) (if (rFlat > 0) "+$rFlat" else "$rFlat") else null
+                                        ).joinToString(""),
+                                        rolledValues = rRolls,
+                                        flatBonus = rFlat,
+                                        subtotal = rSub,
+                                        damageType = rider.damageType ?: dmgType
+                                    )
+                                )
+                                triggeredEffects.add("${rider.name}: Added +$rSub damage!")
+                            }
+                            if (!rider.consumesResourceId.isNullOrBlank()) {
+                                consumedD20Resources.add(rider.consumesResourceId)
+                            }
+                        }
+                    }
+                }
+
+                val totalDamage = damageParts.sumOf { it.subtotal }
+
+                // Self-Heal half damage (Vampiric Touch)
+                if (spec?.selfHealHalfDamage == true && totalDamage > 0 && !isMissedAttack) {
+                    totalHealing = totalDamage / 2
+                    if (totalHealing > 0) {
+                        triggeredEffects.add("Vampiric Touch (Life Drain): Self-healed +$totalHealing HP (half of $totalDamage Necrotic damage)!")
+                    }
+                }
+
+                // Direct Healing (Aura of Vitality)
+                val healDiceStr = spec?.healingDice ?: matchedAction?.healingDice
+                if (actionType == "heal" && !healDiceStr.isNullOrBlank()) {
+                    val hSpec = parseDice(healDiceStr)
+                    if (hSpec != null) {
+                        val rolled = rollDice(
+                            hSpec,
+                            isCritical = false,
+                            request.diceMode,
+                            physicalQueue,
+                            rerollOnes = hasHealerFeat,
+                            triggeredEffects = triggeredEffects,
+                            rerollSourceLabel = "Healer (Origin Feat)"
+                        ).toTypedArray()
+                        totalHealing = max(1, rolled.sum() + (matchedAction?.healingBonus ?: 0))
+                        triggeredEffects.add("$title: Restored +$totalHealing HP ([${rolled.joinToString("+")}])!")
+                    }
+                }
+
+                val summaryParts = mutableListOf<String>()
+                summaryParts.add("$title (0 Slots)")
+                if (totalAttack != null) {
+                    val riderText = if (riderD20Strings.isNotEmpty()) " + ${riderD20Strings.joinToString(" + ")}" else ""
+                    val hitFormula = "d20($chosenD20) + $spellAtkBonus [$spellAbil]$riderText = $totalAttack"
+                    summaryParts.add(
+                        when {
+                            isCrit -> "CRITICAL HIT ($hitFormula)"
+                            isMissedAttack -> "MISS ($hitFormula)"
+                            else -> "Spell Attack: $hitFormula"
+                        }
+                    )
+                }
+                if (resolvedSaveAbility != null) {
+                    summaryParts.add("Target Save: DC $spellSaveDc $resolvedSaveAbility${if (resolvedSaveHalf) " (Half on save)" else ""}")
+                }
+                if (totalDamage > 0) {
+                    val dmgDetail = damageParts.joinToString(" + ") { p ->
+                        val rStr = if (p.rolledValues.isNotEmpty()) "[${p.rolledValues.joinToString("+")}]" else ""
+                        val fStr = if (p.flatBonus != 0) (if (p.flatBonus > 0) "+${p.flatBonus}" else "${p.flatBonus}") else ""
+                        "$rStr$fStr (${p.subtotal} ${p.damageType})"
+                    }
+                    summaryParts.add("Damage: $totalDamage ($dmgDetail)")
+                }
+                if (totalHealing > 0) summaryParts.add("Healing: +$totalHealing HP")
+
+                return RollOutcome(
+                    rollType = "concentration",
+                    targetId = request.targetId,
+                    title = title,
+                    diceMode = request.diceMode,
+                    advantageMode = concAdvantage,
+                    d20Rolls = d20Rolls,
+                    chosenD20 = chosenD20,
+                    isCriticalHit = isCrit,
+                    isCriticalFail = isFumble,
+                    toHitOrCheckModifier = if (actionType == "attack") spellAtkBonus else 0,
+                    riderCheckDiceTotal = riderD20Bonus,
+                    totalD20Result = totalAttack,
+                    targetAcOrDc = request.targetAcOrDc,
+                    isSuccess = isHit,
+                    saveAbility = resolvedSaveAbility,
+                    saveDC = if (resolvedSaveAbility != null) spellSaveDc else null,
+                    damageParts = damageParts.toTypedArray(),
+                    totalDamage = totalDamage,
+                    totalHealing = totalHealing,
+                    consumedSlotLevel = null,
+                    consumedPactSlot = false,
+                    consumedFreeCastSlotId = null,
+                    consumedResourceIds = consumedD20Resources.toTypedArray(),
+                    concentrationSpellId = null,
                     triggeredEffects = triggeredEffects.toTypedArray(),
                     detailedFormula = summaryParts.joinToString(" • "),
                     summary = summaryParts.joinToString(" • ")

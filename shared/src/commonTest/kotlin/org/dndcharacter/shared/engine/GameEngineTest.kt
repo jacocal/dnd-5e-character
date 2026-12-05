@@ -1087,16 +1087,31 @@ class GameEngineTest {
         )
         assertTrue(GameEngine.resolve(goliath, catalog).availableRiders.any { it.id == "rider-giant-fire" && it.dice == "1d10" })
 
+        val aasCatalog = catalog.copy(
+            resources = catalog.resources + RuleResource(
+                id = "celestial-revelation",
+                name = "Celestial Revelation",
+                sourceType = "species",
+                sourceId = "aasimar",
+                rechargeOn = "long",
+                maxFormula = "1"
+            )
+        )
         val aasimar = Character(
             id = 73, name = "Yasha", raceId = "aasimar", level = 5, hpCurrent = 45, hpMax = 45, // PB 3
             classes = arrayOf(CharacterClass(characterId = 73, classId = "fighter", level = 5, hitDie = 10)),
             proficiencies = CharacterProficiencies(featureChoices = mapOf("species:aasimar:revelation" to "aasimar-shroud"))
         )
-        val aasSheet = GameEngine.resolve(aasimar, catalog)
+        val aasSheet = GameEngine.resolve(aasimar, aasCatalog)
         val hhAct = aasSheet.actions.find { it.id == "species-healing-hands" }
         assertNotNull(hhAct)
         assertEquals("3d4", hhAct!!.healingDice)
-        assertTrue(aasSheet.availableRiders.any { it.id == "rider-celestial-revelation" && it.damageType == "necrotic" })
+        // Connected Resource Rule: Celestial Revelation rider is NOT available until USE_RESOURCE("celestial-revelation") is spent!
+        assertFalse(aasSheet.availableRiders.any { it.id == "rider-celestial-revelation" })
+        val aasActivated = GameEngine.dispatch(aasimar, aasCatalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "celestial-revelation"))
+        assertTrue(aasActivated.sheet.availableRiders.any { it.id == "rider-celestial-revelation" && it.damageType == "necrotic" })
+        val aasDeactivated = GameEngine.dispatch(aasActivated.character, aasCatalog, GameCommandPayload(type = "DEACTIVATE_EFFECT", targetId = "celestial-revelation"))
+        assertFalse(aasDeactivated.sheet.availableRiders.any { it.id == "rider-celestial-revelation" })
         val hhRoll = RollResolver.executeRoll(aasSheet, RollRequest(rollType = "feature", targetId = "species-healing-hands", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(3, 4, 2)))
         assertEquals(9, hhRoll.totalHealing)
         assertTrue(hhRoll.consumedResourceIds.contains("healing-hands"))
@@ -1846,5 +1861,422 @@ class GameEngineTest {
             ModifierSource("belt-storm", "Belt of Storm Giant Strength", arrayOf(RuleModifier(type = "set", target = "str", valueStr = "29")))
         )
         assertEquals(29, ModifierCalculator.calculateStatWithModifiers(18, "str", beltSources))
+    }
+
+    @Test
+    fun testRecurringConcentrationFollowUpActions() {
+        val wizardClass = RuleClass(
+            id = "wizard", name = "Wizard", hitDie = 6,
+            savingThrows = arrayOf("INT", "WIS"),
+            spellcastingAbility = "INT", spellcastingType = "full"
+        )
+        val druidClass = RuleClass(
+            id = "druid", name = "Druid", hitDie = 8,
+            savingThrows = arrayOf("INT", "WIS"),
+            spellcastingAbility = "WIS", spellcastingType = "full"
+        )
+        val witchBolt = Spell(
+            id = "witch-bolt", name = "Witch Bolt", level = 1, school = "Evocation",
+            castingTime = "1 Action", range = "60 feet", isConcentration = true,
+            classes = arrayOf("wizard", "warlock", "sorcerer"),
+            mechanics = SpellMechanics(
+                actionType = "attack",
+                damage = arrayOf(SpellDamagePart(dice = "2d12", type = "lightning")),
+                upcast = SpellUpcastRule(perSlotLevel = 1, bonusDice = "1d12")
+            )
+        )
+        val callLightning = Spell(
+            id = "call-lightning", name = "Call Lightning", level = 3, school = "Conjuration",
+            castingTime = "1 Action", range = "120 feet", isConcentration = true,
+            classes = arrayOf("druid"),
+            mechanics = SpellMechanics(
+                actionType = "save", saveAbility = "DEX", saveHalfDamage = true,
+                damage = arrayOf(SpellDamagePart(dice = "3d10", type = "lightning")),
+                upcast = SpellUpcastRule(perSlotLevel = 1, bonusDice = "1d10")
+            )
+        )
+        val vampiricTouch = Spell(
+            id = "vampiric-touch", name = "Vampiric Touch", level = 3, school = "Necromancy",
+            castingTime = "1 Action", range = "Self", isConcentration = true,
+            classes = arrayOf("wizard", "warlock"),
+            mechanics = SpellMechanics(
+                actionType = "attack",
+                damage = arrayOf(SpellDamagePart(dice = "3d6", type = "necrotic")),
+                upcast = SpellUpcastRule(perSlotLevel = 1, bonusDice = "1d6")
+            )
+        )
+        val auraOfVitality = Spell(
+            id = "aura-of-vitality", name = "Aura of Vitality", level = 3, school = "Abjuration",
+            castingTime = "1 Action", range = "Self", isConcentration = true,
+            classes = arrayOf("druid", "cleric", "paladin"),
+            mechanics = SpellMechanics(
+                actionType = "heal",
+                healing = SpellHealingPart(dice = "2d6", addSpellMod = false)
+            )
+        )
+        // Simulate legacy mis-seeded Moonbeam ("attack" instead of CON save) to verify defensive normalization!
+        val legacyMoonbeam = Spell(
+            id = "moonbeam", name = "Moonbeam", level = 2, school = "Evocation",
+            castingTime = "1 Action", range = "120 feet", isConcentration = true,
+            classes = arrayOf("druid"),
+            mechanics = SpellMechanics(
+                actionType = "attack",
+                damage = arrayOf(SpellDamagePart(dice = "2d10", type = "radiant")),
+                upcast = SpellUpcastRule(perSlotLevel = 1, bonusDice = "1d10")
+            )
+        )
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(wizardClass, druidClass),
+            spells = arrayOf(witchBolt, callLightning, vampiricTouch, auraOfVitality, legacyMoonbeam)
+        )
+
+        // 1. 2024 Witch Bolt: Cast at Lv 2 -> initial 3d12 attack, consumes Lv 2 slot, emits 0-slot 1d12 Bonus Action auto-damage
+        val wizard = Character(
+            id = 301, name = "Gale", raceId = "human", level = 7, int = 18, con = 14, hpCurrent = 20, hpMax = 44,
+            classes = arrayOf(CharacterClass(characterId = 301, classId = "wizard", level = 7, hitDie = 6)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 301, spellId = "witch-bolt", prepared = true, spell = witchBolt),
+                CharacterSpell(characterId = 301, spellId = "vampiric-touch", prepared = true, spell = vampiricTouch)
+            )
+        )
+        val castWb = GameEngine.dispatch(
+            wizard,
+            catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "spell",
+                    targetId = "witch-bolt",
+                    slotLevel = 2,
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(16),
+                    physicalDamageRolls = arrayOf(10, 8, 9) // 3d12 = 27
+                )
+            )
+        )
+        assertEquals(27, castWb.lastRollOutcome?.totalDamage)
+        assertEquals(2, castWb.lastRollOutcome?.consumedSlotLevel)
+        assertEquals(1, castWb.character.usedSpellSlots?.get(2))
+        assertEquals(2, castWb.character.proficiencies?.concentrationSlotLevel)
+        assertEquals("Witch Bolt", castWb.sheet.concentrationSpellName)
+
+        // Emitted at index 0 as Active Concentration follow-up action
+        val wbFollowUp = castWb.sheet.actions.firstOrNull()
+        assertNotNull(wbFollowUp)
+        assertEquals("concentration:witch-bolt", wbFollowUp!!.id)
+        assertEquals("concentration", wbFollowUp.actionCategory)
+        assertEquals("1 Bonus Action", wbFollowUp.castingTime)
+        assertEquals("1d12", wbFollowUp.baseDamageDice) // 2024 PHB: recurring bolt is ALWAYS 1d12 even when upcast!
+        assertNull(wbFollowUp.toHitBonus) // Automatic damage, no attack roll
+
+        // Trigger Turn 2+ Witch Bolt Bonus Action -> deals 1d12 lightning, consumes 0 slots, keeps Concentration!
+        val tickWb = GameEngine.dispatch(
+            castWb.character,
+            catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "concentration",
+                    targetId = "concentration:witch-bolt",
+                    diceMode = "PHYSICAL",
+                    physicalDamageRolls = arrayOf(11)
+                )
+            )
+        )
+        assertEquals(11, tickWb.lastRollOutcome?.totalDamage)
+        assertNull(tickWb.lastRollOutcome?.consumedSlotLevel)
+        assertEquals(1, tickWb.character.usedSpellSlots?.get(2)) // Unchanged!
+        assertEquals("Witch Bolt", tickWb.sheet.concentrationSpellName)
+
+        // Drop Concentration -> follow-up card disappears and concentrationSlotLevel resets to null
+        val droppedWb = GameEngine.dispatch(tickWb.character, catalog, GameCommandPayload(type = "SET_CONCENTRATION", targetId = null))
+        assertNull(droppedWb.sheet.concentrationSpellName)
+        assertNull(droppedWb.character.proficiencies?.concentrationSlotLevel)
+        assertFalse(droppedWb.sheet.actions.any { it.id == "concentration:witch-bolt" })
+
+        // 2. Vampiric Touch: Turn 1 cast + Turn 2+ Concentration attack both self-heal floor(dmg / 2) HP!
+        val castVt = GameEngine.dispatch(
+            wizard,
+            catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "spell",
+                    targetId = "vampiric-touch",
+                    slotLevel = 3,
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(17),
+                    physicalDamageRolls = arrayOf(5, 4, 4) // 13 necrotic -> heals 6 HP (20 -> 26)
+                )
+            )
+        )
+        assertEquals(13, castVt.lastRollOutcome?.totalDamage)
+        assertEquals(6, castVt.lastRollOutcome?.totalHealing)
+        assertEquals(26, castVt.character.hpCurrent)
+
+        val tickVt = GameEngine.dispatch(
+            castVt.character,
+            catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "concentration",
+                    targetId = "concentration:vampiric-touch",
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(15),
+                    physicalDamageRolls = arrayOf(6, 5, 5) // 16 necrotic -> heals 8 HP (26 -> 34) with 0 slots!
+                )
+            )
+        )
+        assertEquals(16, tickVt.lastRollOutcome?.totalDamage)
+        assertEquals(8, tickVt.lastRollOutcome?.totalHealing)
+        assertEquals(34, tickVt.character.hpCurrent)
+        assertEquals(1, tickVt.character.usedSpellSlots?.get(3)) // Still only 1 Lv3 slot spent!
+
+        // 3. Upcast Call Lightning (Lv 4 -> 4d10 DEX save half), Aura of Vitality (2d6 heal, 0 slots), and legacy Moonbeam normalization
+        val druid = Character(
+            id = 302, name = "Halsin", raceId = "human", level = 7, wis = 18, con = 14, hpCurrent = 30, hpMax = 52,
+            classes = arrayOf(CharacterClass(characterId = 302, classId = "druid", level = 7, hitDie = 8)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 302, spellId = "call-lightning", prepared = true, spell = callLightning),
+                CharacterSpell(characterId = 302, spellId = "aura-of-vitality", prepared = true, spell = auraOfVitality),
+                CharacterSpell(characterId = 302, spellId = "moonbeam", prepared = true, spell = legacyMoonbeam)
+            )
+        )
+        // Verify defensive normalization on legacy Moonbeam immediately!
+        val druidSheet = GameEngine.resolve(druid, catalog)
+        val moonbeamAct = druidSheet.actions.find { it.id == "moonbeam" }
+        assertNotNull(moonbeamAct)
+        assertNull(moonbeamAct!!.toHitBonus)
+        assertEquals("CON", moonbeamAct.saveAbility)
+        assertTrue(moonbeamAct.saveHalfDamage)
+
+        // Upcast Call Lightning at Lv 4 -> follow-up action scales to 4d10!
+        val castCl = GameEngine.dispatch(
+            druid,
+            catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "spell",
+                    targetId = "call-lightning",
+                    slotLevel = 4,
+                    diceMode = "PHYSICAL",
+                    physicalDamageRolls = arrayOf(8, 7, 6, 5)
+                )
+            )
+        )
+        val clFollowUp = castCl.sheet.actions.find { it.id == "concentration:call-lightning" }
+        assertNotNull(clFollowUp)
+        assertEquals("4d10", clFollowUp!!.baseDamageDice)
+        assertEquals("DEX", clFollowUp.saveAbility)
+        assertTrue(clFollowUp.saveHalfDamage)
+
+        val tickCl = GameEngine.dispatch(
+            castCl.character,
+            catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "concentration",
+                    targetId = "concentration:call-lightning",
+                    diceMode = "PHYSICAL",
+                    physicalDamageRolls = arrayOf(9, 8, 7, 6) // 30 lightning
+                )
+            )
+        )
+        assertEquals(30, tickCl.lastRollOutcome?.totalDamage)
+        assertEquals("DEX", tickCl.lastRollOutcome?.saveAbility)
+        assertNull(tickCl.lastRollOutcome?.consumedSlotLevel)
+
+        // Aura of Vitality follow-up heals 2d6 with 0 slots consumed
+        val castAov = GameEngine.dispatch(
+            druid,
+            catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "spell", targetId = "aura-of-vitality", slotLevel = 3, diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(4, 5))
+            )
+        )
+        assertEquals(39, castAov.character.hpCurrent) // 30 + 9
+        val tickAov = GameEngine.dispatch(
+            castAov.character,
+            catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "concentration", targetId = "concentration:aura-of-vitality", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(5, 6))
+            )
+        )
+        assertEquals(11, tickAov.lastRollOutcome?.totalHealing)
+        assertEquals(50, tickAov.character.hpCurrent) // 39 + 11
+        assertEquals(1, tickAov.character.usedSpellSlots?.get(3)) // Only 1 Lv3 slot spent!
+    }
+
+    @Test
+    fun testConnectedResourceAndSpellCombatStates() {
+        val greataxe = Item(
+            id = "greataxe", name = "Greataxe", type = "Martial Melee Weapon", category = "weapon",
+            damageDice = "1d12", damageType = "slashing", properties = arrayOf("heavy", "two-handed"),
+            tags = arrayOf("weapon:martial", "weapon:melee")
+        )
+        val barbClass = RuleClass(
+            id = "barbarian", name = "Barbarian", hitDie = 12,
+            savingThrows = arrayOf("STR", "CON"),
+            weaponProficiencies = arrayOf("Simple", "Martial"),
+            combatRiders = arrayOf(
+                CombatRider(id = "rider-rage", name = "Rage Damage", formula = "rage_damage", appliesTo = "melee_damage"),
+                CombatRider(id = "rider-reckless", name = "Reckless Attack", grantsAdvantage = true, appliesTo = "melee_attack")
+            )
+        )
+        val zealotSub = Subclass(
+            id = "barbarian-zealot", classId = "barbarian", name = "Path of the Zealot", description = "Zealot",
+            combatRiders = arrayOf(
+                CombatRider(id = "rider-divine-fury", name = "Divine Fury", dice = "1d6", formula = "half_class_level", damageType = "radiant", appliesTo = "melee_damage", minLevel = 3)
+            )
+        )
+        val rangerClass = RuleClass(
+            id = "ranger", name = "Ranger", hitDie = 10,
+            savingThrows = arrayOf("STR", "DEX"),
+            weaponProficiencies = arrayOf("Simple", "Martial"),
+            spellcastingAbility = "WIS", spellcastingType = "half",
+            combatRiders = arrayOf(
+                CombatRider(id = "rider-hunters-mark", name = "Hunter's Mark", dice = "1d6", damageType = "force", appliesTo = "weapon_damage")
+            )
+        )
+        val warlockClass = RuleClass(
+            id = "warlock", name = "Warlock", hitDie = 8,
+            savingThrows = arrayOf("WIS", "CHA"),
+            spellcastingAbility = "CHA", spellcastingType = "pact"
+        )
+        val rageRes = RuleResource(
+            id = "rage", name = "Rage", classId = "barbarian", rechargeOn = "long", maxFormula = "3",
+            onUse = arrayOf(ResourceEffect(type = "bonus", target = "str_damage", formula = "rage_damage", condition = "raging", duration = "manual_disable"))
+        )
+        val favoredEnemyRes = RuleResource(
+            id = "favored-enemy", name = "Favored Enemy (Hunter's Mark)", classId = "ranger", rechargeOn = "long", maxFormula = "2"
+        )
+        val huntersMarkSpell = Spell(
+            id = "hunters-mark", name = "Hunter's Mark", level = 1, school = "Divination",
+            isConcentration = true, classes = arrayOf("ranger"),
+            mechanics = SpellMechanics(actionType = "buff", rider = CombatRider(id = "spell-hunters-mark", name = "Hunter's Mark (+1d6 Force)", dice = "1d6", damageType = "force", appliesTo = "damage"))
+        )
+        val hexSpell = Spell(
+            id = "hex", name = "Hex", level = 1, school = "Enchantment",
+            isConcentration = true, classes = arrayOf("warlock"),
+            mechanics = SpellMechanics(actionType = "buff", rider = CombatRider(id = "spell-hex", name = "Hex (+1d6 Necrotic)", dice = "1d6", damageType = "necrotic", appliesTo = "damage"))
+        )
+        val cmeSpell = Spell(
+            id = "conjure-minor-elementals", name = "Conjure Minor Elementals", level = 4, school = "Conjuration",
+            isConcentration = true, classes = arrayOf("wizard", "druid"),
+            mechanics = SpellMechanics(actionType = "buff", rider = CombatRider(id = "spell-conjure-minor-elementals", name = "Conjure Minor Elementals (+2d8)", dice = "2d8", damageType = "fire", appliesTo = "damage"))
+        )
+        val bestowCurseSpell = Spell(
+            id = "bestow-curse", name = "Bestow Curse", level = 3, school = "Necromancy",
+            isConcentration = true, classes = arrayOf("wizard", "cleric"),
+            mechanics = SpellMechanics(actionType = "save", saveAbility = "WIS", saveHalfDamage = false)
+        )
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(barbClass, rangerClass, warlockClass),
+            subclasses = arrayOf(zealotSub),
+            resources = arrayOf(rageRes, favoredEnemyRes),
+            conditions = arrayOf(RuleCondition(id = "raging", name = "Raging", description = "Barbarian Rage")),
+            items = arrayOf(greataxe),
+            spells = arrayOf(huntersMarkSpell, hexSpell, cmeSpell, bestowCurseSpell)
+        )
+
+        // 1. Barbarian Lv 9 Zealot: Cannot toggle Raging ON for free; must spend Rage resource; Divine Fury gated on Raging; Brutal Strike strips Reckless Adv!
+        val barb = Character(
+            id = 310, name = "Karlach", raceId = "tiefling", level = 9, str = 18, hpCurrent = 95, hpMax = 95,
+            classes = arrayOf(CharacterClass(characterId = 310, classId = "barbarian", subclassId = "barbarian-zealot", level = 9, hitDie = 12)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 310, itemId = "greataxe", quantity = 1, equipped = true, item = greataxe))
+        )
+        val preBarbSheet = GameEngine.resolve(barb, catalog)
+        assertFalse(preBarbSheet.availableRiders.any { it.id == "rider-rage" }) // Never exposed as free toggle
+        assertFalse(preBarbSheet.availableRiders.any { it.id == "rider-divine-fury" }) // Gated on active Rage!
+
+        // Attempting TOGGLE_CONDITION("raging") ON without spending Rage resource MUST be blocked
+        val blockedToggle = GameEngine.dispatch(barb, catalog, GameCommandPayload(type = "TOGGLE_CONDITION", targetId = "raging"))
+        assertFalse(blockedToggle.sheet.activeConditions.any { it.condition.id == "raging" })
+
+        // Spending USE_RESOURCE("rage") activates Rage, unlocks Zealot Divine Fury, and adds +3 Rage damage
+        val ragingBarb = GameEngine.dispatch(barb, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "rage"))
+        assertTrue(ragingBarb.sheet.activeConditions.any { it.condition.id == "raging" })
+        assertTrue(ragingBarb.sheet.availableRiders.any { it.id == "rider-divine-fury" })
+        assertEquals(1, ragingBarb.sheet.trackedResources.first { it.resource.id == "rage" }.used)
+
+        // Brutal Strike + Reckless Attack mutual exclusion: strips Reckless Advantage to NORMAL while still adding +1d10 Brutal Strike!
+        val brutalRoll = RollResolver.executeRoll(
+            ragingBarb.sheet,
+            RollRequest(
+                rollType = "weapon_attack",
+                targetId = "greataxe",
+                selectedRiderIds = arrayOf("rider-reckless", "rider-brutal-strike"),
+                diceMode = "PHYSICAL",
+                physicalD20Rolls = arrayOf(14),
+                physicalDamageRolls = arrayOf(8, 7) // 8 greataxe + 4 STR + 3 Rage = 15; + 7 Brutal Strike = 22
+            )
+        )
+        assertEquals("NORMAL", brutalRoll.advantageMode)
+        assertEquals(22, brutalRoll.totalDamage)
+        assertTrue(brutalRoll.triggeredEffects.any { it.contains("Brutal Strike") })
+
+        // Deactivating Rage manually ends Rage and removes Divine Fury
+        val endedRage = GameEngine.dispatch(ragingBarb.character, catalog, GameCommandPayload(type = "DEACTIVATE_EFFECT", targetId = "rage"))
+        assertFalse(endedRage.sheet.activeConditions.any { it.condition.id == "raging" })
+        assertFalse(endedRage.sheet.availableRiders.any { it.id == "rider-divine-fury" })
+
+        // 2. Ranger Favored Enemy -> activates Concentration on Hunter's Mark and unlocks rider-hunters-mark
+        val ranger = Character(
+            id = 311, name = "Minsc", raceId = "human", level = 5, str = 16, wis = 14, hpCurrent = 45, hpMax = 45,
+            classes = arrayOf(CharacterClass(characterId = 311, classId = "ranger", level = 5, hitDie = 10)),
+            spells = arrayOf(CharacterSpell(characterId = 311, spellId = "hunters-mark", prepared = true, spell = huntersMarkSpell))
+        )
+        assertFalse(GameEngine.resolve(ranger, catalog).availableRiders.any { it.id == "rider-hunters-mark" || it.id == "spell-hunters-mark" })
+        val hmUsed = GameEngine.dispatch(ranger, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "favored-enemy"))
+        assertEquals("Hunter's Mark", hmUsed.sheet.concentrationSpellName)
+        assertEquals(1, hmUsed.character.proficiencies?.concentrationSlotLevel)
+        assertTrue(hmUsed.sheet.availableRiders.any { it.id == "rider-hunters-mark" })
+        val hmDropped = GameEngine.dispatch(hmUsed.character, catalog, GameCommandPayload(type = "SET_CONCENTRATION", targetId = null))
+        assertFalse(hmDropped.sheet.availableRiders.any { it.id == "rider-hunters-mark" })
+
+        // 3. Spell-backed Concentration riders (Hex, upcast Conjure Minor Elementals, Bestow Curse) ONLY appear while concentrating!
+        val caster = Character(
+            id = 312, name = "Wyll", raceId = "human", level = 11, cha = 18, hpCurrent = 70, hpMax = 70,
+            classes = arrayOf(CharacterClass(characterId = 312, classId = "warlock", level = 11, hitDie = 8)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 312, spellId = "hex", prepared = true, spell = hexSpell),
+                CharacterSpell(characterId = 312, spellId = "conjure-minor-elementals", prepared = true, spell = cmeSpell),
+                CharacterSpell(characterId = 312, spellId = "bestow-curse", prepared = true, spell = bestowCurseSpell)
+            )
+        )
+        val idleCasterSheet = GameEngine.resolve(caster, catalog)
+        assertFalse(idleCasterSheet.availableRiders.any { it.id == "spell-hex" })
+        assertFalse(idleCasterSheet.availableRiders.any { it.id == "spell-conjure-minor-elementals" })
+        assertFalse(idleCasterSheet.availableRiders.any { it.id == "conc-bestow-curse" })
+
+        // Cast Hex -> spell-hex rider appears!
+        val hexCast = GameEngine.dispatch(
+            caster, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "hex", usePactSlot = true))
+        )
+        assertTrue(hexCast.sheet.availableRiders.any { it.id == "spell-hex" })
+
+        // Concentrate on Conjure Minor Elementals at slot Lv 6 -> scales from 2d8 to 4d8!
+        val cmeConc = GameEngine.dispatch(
+            caster, catalog,
+            GameCommandPayload(type = "SET_CONCENTRATION", targetId = "conjure-minor-elementals", intValue = 6)
+        )
+        val cmeRider = cmeConc.sheet.availableRiders.find { it.id == "spell-conjure-minor-elementals" }
+        assertNotNull(cmeRider)
+        assertEquals("4d8", cmeRider!!.dice)
+
+        // Concentrate on Bestow Curse -> conc-bestow-curse (+1d8 necrotic) appears!
+        val bcConc = GameEngine.dispatch(
+            caster, catalog,
+            GameCommandPayload(type = "SET_CONCENTRATION", targetId = "bestow-curse")
+        )
+        assertTrue(bcConc.sheet.availableRiders.any { it.id == "conc-bestow-curse" && it.dice == "1d8" })
     }
 }

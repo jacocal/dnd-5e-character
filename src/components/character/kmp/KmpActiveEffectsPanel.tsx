@@ -42,6 +42,9 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
     const activeModifiers = (state?.activeModifiers || character?.activeModifiers || []) as ActiveModifier[];
     const activeConditions: any[] = state?.resolvedConditions || [];
     const concentrationSpell = (state?.resolvedSpells || []).find((s: any) => s.isConcentrating);
+    const concentrationFollowUpAction = (state?.actions || []).find(
+        (a: any) => a.actionCategory === "concentration"
+    );
     const exhaustion: number = character.exhaustion ?? 0;
     const inspiration: boolean = !!character.inspiration;
     const resolvedSkills: any[] = state?.resolvedSkills || [];
@@ -177,7 +180,25 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                                     Concentrating: <strong>{concentrationSpell.spell.name}</strong>
                                 </span>
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                                {concentrationFollowUpAction && (
+                                    <Button
+                                        size="sm"
+                                        className="h-6 text-[10px] px-2 bg-indigo-600 hover:bg-indigo-500 text-white"
+                                        onClick={() =>
+                                            executeInstantRoll({
+                                                rollType: "concentration",
+                                                targetId: concentrationFollowUpAction.id,
+                                                label: concentrationFollowUpAction.name
+                                            })
+                                        }
+                                        title={`Trigger ${concentrationFollowUpAction.name} (${concentrationFollowUpAction.castingTime} • 0 Spell Slots)`}
+                                    >
+                                        {concentrationFollowUpAction.healingDice
+                                            ? `⚡ Heal (${concentrationFollowUpAction.healingDice})`
+                                            : `⚡ Trigger (${concentrationFollowUpAction.baseDamageDice || "Effect"})`}
+                                    </Button>
+                                )}
                                 <Button
                                     size="sm"
                                     className="h-6 text-[10px] px-2 bg-purple-600 hover:bg-purple-500 text-white"
@@ -224,13 +245,14 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                                     <span className="text-[10px] font-mono text-amber-700 dark:text-amber-300">
                                         (
                                         {source.modifiers
-                                            .map(
-                                                (m) =>
-                                                    `${m.target}${
-                                                        m.value !== undefined && m.value !== 0
-                                                            ? ` ${m.value > 0 ? `+${m.value}` : m.value}`
-                                                            : ""
-                                                    }`
+                                            .map((m) =>
+                                                m.target === "celestial_revelation"
+                                                    ? "+PB dmg 1/turn"
+                                                    : `${m.target}${
+                                                          m.value !== undefined && m.value !== 0
+                                                              ? ` ${m.value > 0 ? `+${m.value}` : m.value}`
+                                                              : ""
+                                                      }`
                                             )
                                             .join(", ")}
                                         )

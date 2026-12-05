@@ -8,6 +8,124 @@ import org.dndcharacter.shared.mechanics.*
 import org.dndcharacter.shared.model.*
 
 internal object CombatRules {
+
+    internal data class ConcentrationFollowUpSpec(
+        val spellId: String,
+        val actionType: String, // "auto_damage", "save", "attack", "heal"
+        val castingTime: String,
+        val baseDice: String? = null,
+        val damageType: String? = null,
+        val addSpellMod: Boolean = false,
+        val saveAbility: String? = null,
+        val saveHalfDamage: Boolean = false,
+        val upcastBonusDice: String? = null, // null = recurring tick does NOT scale on upcast (e.g. 2024 Witch Bolt)
+        val upcastPerSlot: Int = 1,
+        val healingDice: String? = null,
+        val selfHealHalfDamage: Boolean = false,
+        val triggerSummary: String = ""
+    )
+
+    internal data class NormalizedSpellMechanics(
+        val actionType: String,
+        val saveAbility: String?,
+        val saveHalfDamage: Boolean
+    )
+
+    private val concentrationSpecs: Map<String, ConcentrationFollowUpSpec> = listOf(
+        // Auto-Damage (0 slots)
+        ConcentrationFollowUpSpec("witch-bolt", "auto_damage", "1 Bonus Action", baseDice = "1d12", damageType = "lightning", upcastBonusDice = null, triggerSummary = "Automatic 1d12 Lightning to tethered target (no attack roll, 0 slots)"),
+        ConcentrationFollowUpSpec("heat-metal", "auto_damage", "1 Bonus Action", baseDice = "2d8", damageType = "fire", upcastBonusDice = "1d8", triggerSummary = "Automatic Fire damage; target CON save or drop/disadvantage (0 slots)"),
+        ConcentrationFollowUpSpec("cloud-of-daggers", "auto_damage", "On Enter / End Turn", baseDice = "4d4", damageType = "slashing", upcastBonusDice = "2d4", triggerSummary = "Automatic Slashing damage when entering or ending turn in cube (0 slots)"),
+        ConcentrationFollowUpSpec("spike-growth", "auto_damage", "Per 5 ft. Moved", baseDice = "2d4", damageType = "piercing", upcastBonusDice = null, triggerSummary = "Automatic 2d4 Piercing per 5 ft. moved in area (0 slots)"),
+        ConcentrationFollowUpSpec("hunger-of-hadar", "auto_damage", "Start / End of Turn", baseDice = "2d6", damageType = "cold", upcastBonusDice = null, triggerSummary = "2d6 Cold at start of turn (auto) or 2d6 Acid at end of turn (DEX save) (0 slots)"),
+
+        // Save-Based (0 slots)
+        ConcentrationFollowUpSpec("call-lightning", "save", "1 Magic Action", baseDice = "3d10", damageType = "lightning", saveAbility = "DEX", saveHalfDamage = true, upcastBonusDice = "1d10", triggerSummary = "Call another bolt: DEX Save (half on success; +1d10 outdoors in storm) (0 slots)"),
+        ConcentrationFollowUpSpec("moonbeam", "save", "1 Magic Action (Move)", baseDice = "2d10", damageType = "radiant", saveAbility = "CON", saveHalfDamage = true, upcastBonusDice = "1d10", triggerSummary = "Move beam 60 ft.: CON Save (half on success; Shapechangers Disadv) (0 slots)"),
+        ConcentrationFollowUpSpec("flaming-sphere", "save", "1 Bonus Action", baseDice = "2d6", damageType = "fire", saveAbility = "DEX", saveHalfDamage = true, upcastBonusDice = "1d6", triggerSummary = "Move/ram sphere 30 ft.: DEX Save (half on success) (0 slots)"),
+        ConcentrationFollowUpSpec("sunbeam", "save", "1 Magic Action", baseDice = "6d8", damageType = "radiant", saveAbility = "CON", saveHalfDamage = true, upcastBonusDice = null, triggerSummary = "60-ft. line of radiance: CON Save (half + Blinded on fail) (0 slots)"),
+        ConcentrationFollowUpSpec("spirit-guardians", "save", "On Enter / End Turn", baseDice = "3d8", damageType = "radiant", saveAbility = "WIS", saveHalfDamage = true, upcastBonusDice = "1d8", triggerSummary = "15-ft. Emanation: WIS Save (half on success, Speed halved) (0 slots)"),
+        ConcentrationFollowUpSpec("wall-of-fire", "save", "Enter / End Turn", baseDice = "5d8", damageType = "fire", saveAbility = "DEX", saveHalfDamage = true, upcastBonusDice = "1d8", triggerSummary = "DEX Save when passing through or ending turn within 10 ft. (0 slots)"),
+        ConcentrationFollowUpSpec("blade-barrier", "save", "Enter / End Turn", baseDice = "6d10", damageType = "slashing", saveAbility = "DEX", saveHalfDamage = true, upcastBonusDice = null, triggerSummary = "DEX Save (half on success) when entering or ending turn in wall (0 slots)"),
+        ConcentrationFollowUpSpec("cloud-kill", "save", "Enter / End Turn", baseDice = "5d8", damageType = "poison", saveAbility = "CON", saveHalfDamage = true, upcastBonusDice = "1d8", triggerSummary = "CON Save (half on success) in toxic cloud (0 slots)"),
+        ConcentrationFollowUpSpec("cloudkill", "save", "Enter / End Turn", baseDice = "5d8", damageType = "poison", saveAbility = "CON", saveHalfDamage = true, upcastBonusDice = "1d8", triggerSummary = "CON Save (half on success) in toxic cloud (0 slots)"),
+        ConcentrationFollowUpSpec("conjure-animals", "save", "Enter / End Turn", baseDice = "3d10", damageType = "slashing", saveAbility = "DEX", saveHalfDamage = false, upcastBonusDice = "1d10", triggerSummary = "Spectral Pack: DEX Save or take Slashing damage (0 slots)"),
+        ConcentrationFollowUpSpec("insect-plague", "save", "Enter / End Turn", baseDice = "4d10", damageType = "piercing", saveAbility = "CON", saveHalfDamage = true, upcastBonusDice = "1d10", triggerSummary = "Swarming Locusts: CON Save (half on success) (0 slots)"),
+        ConcentrationFollowUpSpec("incendiary-cloud", "save", "Enter / End Turn", baseDice = "10d8", damageType = "fire", saveAbility = "DEX", saveHalfDamage = true, upcastBonusDice = null, triggerSummary = "Burning Cloud: DEX Save (half on success) (0 slots)"),
+        ConcentrationFollowUpSpec("evards-black-tentacles", "save", "Enter / End Turn", baseDice = "3d6", damageType = "bludgeoning", saveAbility = "STR", saveHalfDamage = false, upcastBonusDice = null, triggerSummary = "STR Save or Restrained + 3d6 Bludgeoning (0 slots)"),
+        ConcentrationFollowUpSpec("phantasmal-killer", "save", "End of Target's Turn", baseDice = "4d10", damageType = "psychic", saveAbility = "WIS", saveHalfDamage = true, upcastBonusDice = "1d10", triggerSummary = "WIS Save (half on success; spell ends on save) (0 slots)"),
+        ConcentrationFollowUpSpec("phantasmal-force", "save", "End of Target's Turn", baseDice = "2d8", damageType = "psychic", saveAbility = "INT", saveHalfDamage = false, upcastBonusDice = null, triggerSummary = "2024 PHB: 2d8 Psychic damage each turn from phantasm (0 slots)"),
+        ConcentrationFollowUpSpec("yolandes-regal-presence", "save", "Enter / End Turn", baseDice = "4d6", damageType = "psychic", saveAbility = "WIS", saveHalfDamage = true, upcastBonusDice = null, triggerSummary = "10-ft. Emanation: WIS Save (half on success, Prone + Push 10 ft. on fail) (0 slots)"),
+        ConcentrationFollowUpSpec("wall-of-ice", "save", "Enter / End Turn", baseDice = "5d6", damageType = "cold", saveAbility = "CON", saveHalfDamage = true, upcastBonusDice = "1d6", triggerSummary = "Frigid Air: CON Save (half on success) (0 slots)"),
+        ConcentrationFollowUpSpec("wall-of-thorns", "save", "Enter / End Turn", baseDice = "7d8", damageType = "slashing", saveAbility = "DEX", saveHalfDamage = true, upcastBonusDice = "1d8", triggerSummary = "Thorns Passage: DEX Save (half on success) (0 slots)"),
+        ConcentrationFollowUpSpec("weird", "save", "End of Target's Turn", baseDice = "4d10", damageType = "psychic", saveAbility = "WIS", saveHalfDamage = true, upcastBonusDice = null, triggerSummary = "Nightmare Terror: WIS Save (half on success) (0 slots)"),
+        ConcentrationFollowUpSpec("tsunami", "save", "Start of Your Turn", baseDice = "5d10", damageType = "bludgeoning", saveAbility = "STR", saveHalfDamage = true, upcastBonusDice = null, triggerSummary = "Crashing Wall: STR Save (half on success) (0 slots)"),
+        ConcentrationFollowUpSpec("delayed-blast-fireball", "save", "Release / End Conc.", baseDice = "12d6", damageType = "fire", saveAbility = "DEX", saveHalfDamage = true, upcastBonusDice = "1d6", triggerSummary = "Detonate bead (+1d6 per round held): DEX Save (half on success) (0 slots)"),
+        ConcentrationFollowUpSpec("ensnaring-strike", "save", "Start of Target's Turn", baseDice = "1d6", damageType = "piercing", saveAbility = "STR", saveHalfDamage = false, upcastBonusDice = "1d6", triggerSummary = "Restrained target takes Piercing damage at start of turn (0 slots)"),
+
+        // Spell Attack (0 slots)
+        ConcentrationFollowUpSpec("spiritual-weapon", "attack", "1 Bonus Action", baseDice = "1d8", damageType = "force", addSpellMod = true, upcastBonusDice = "1d8", triggerSummary = "Move 20 ft. & make Melee Spell Attack (0 slots)"),
+        ConcentrationFollowUpSpec("mordenkainens-sword", "attack", "1 Bonus Action", baseDice = "4d12", damageType = "force", addSpellMod = true, upcastBonusDice = null, triggerSummary = "Move 30 ft. & make Melee Spell Attack (4d12 + Spell Mod Force, 0 slots)"),
+        ConcentrationFollowUpSpec("flame-blade", "attack", "1 Magic Action", baseDice = "3d6", damageType = "fire", addSpellMod = true, upcastBonusDice = "1d6", triggerSummary = "Melee Spell Attack with fiery scimitar (3d6 + Spell Mod Fire, 0 slots)"),
+        ConcentrationFollowUpSpec("vampiric-touch", "attack", "1 Magic Action", baseDice = "3d6", damageType = "necrotic", upcastBonusDice = "1d6", selfHealHalfDamage = true, triggerSummary = "Melee Spell Attack + Self-Heal half Necrotic damage dealt (0 slots)"),
+        ConcentrationFollowUpSpec("bigbys-hand", "attack", "1 Bonus Action", baseDice = "4d8", damageType = "force", upcastBonusDice = "2d8", triggerSummary = "Clenched Fist Melee Spell Attack (0 slots)"),
+
+        // Healing (0 slots)
+        ConcentrationFollowUpSpec("aura-of-vitality", "heal", "1 Bonus Action", healingDice = "2d6", triggerSummary = "Heal one creature within 30 ft. for 2d6 HP (0 slots)")
+    ).associateBy { it.spellId }
+
+    fun resolveConcentrationFollowUpSpec(spellId: String): ConcentrationFollowUpSpec? =
+        concentrationSpecs[spellId.lowercase()]
+
+    fun scaleConcentrationDice(spec: ConcentrationFollowUpSpec, baseSpellLevel: Int, castSlotLevel: Int): String? {
+        val baseStr = spec.baseDice ?: return null
+        val upStr = spec.upcastBonusDice ?: return baseStr
+        val extraLevels = (castSlotLevel - baseSpellLevel).coerceAtLeast(0)
+        val steps = extraLevels / max(1, spec.upcastPerSlot)
+        if (steps <= 0) return baseStr
+        val baseParsed = RollResolver.parseDice(baseStr) ?: return baseStr
+        val upParsed = RollResolver.parseDice(upStr) ?: return baseStr
+        return if (baseParsed.sides == upParsed.sides) {
+            "${baseParsed.count + (upParsed.count * steps)}d${baseParsed.sides}"
+        } else {
+            baseStr
+        }
+    }
+
+    /**
+     * Defensive normalization for ongoing/AoE spells whose seed JSON or existing DB rows
+     * were mis-tagged with actionType="attack" instead of "save", "auto_damage", or "buff".
+     */
+    fun normalizeSpellActionMechanics(spellId: String, mech: SpellMechanics?): NormalizedSpellMechanics {
+        val override = when (spellId.lowercase()) {
+            "heat-metal", "cloud-of-daggers", "spike-growth", "hunger-of-hadar" ->
+                NormalizedSpellMechanics("auto_damage", null, false)
+            "moonbeam", "insect-plague", "cloud-kill", "cloudkill", "wall-of-ice" ->
+                NormalizedSpellMechanics("save", "CON", true)
+            "flaming-sphere", "wall-of-fire", "incendiary-cloud", "wall-of-thorns", "delayed-blast-fireball" ->
+                NormalizedSpellMechanics("save", "DEX", true)
+            "evards-black-tentacles" ->
+                NormalizedSpellMechanics("save", "STR", false)
+            "tsunami", "wind-wall" ->
+                NormalizedSpellMechanics("save", "STR", true)
+            "phantasmal-force" ->
+                NormalizedSpellMechanics("save", "INT", false)
+            "yolandes-regal-presence", "weird" ->
+                NormalizedSpellMechanics("save", "WIS", true)
+            "bestow-curse" ->
+                NormalizedSpellMechanics("save", "WIS", false)
+            "fount-of-moonlight", "crusaders-mantle" ->
+                NormalizedSpellMechanics("buff", null, false)
+            else -> null
+        }
+        if (override != null) return override
+        return NormalizedSpellMechanics(
+            actionType = mech?.actionType ?: "utility",
+            saveAbility = mech?.saveAbility,
+            saveHalfDamage = mech?.saveHalfDamage ?: false
+        )
+    }
+
     fun incrementClassHitDiceUsed(classes: Array<CharacterClass>?, targetClassId: String?): Array<CharacterClass>? {
         if (classes.isNullOrEmpty()) return classes
         val list = classes.toMutableList()
@@ -373,13 +491,29 @@ internal object CombatRules {
     ): Array<CombatRider> {
         val riders = mutableListOf<CombatRider>()
 
-        // 1. Class Riders (filtering mutually exclusive Cleric Blessed Strikes & Battle Master generic duplicate)
+        // Active state flags for strictly connected rider gating
+        val isRaging = (char.conditions?.any { it.conditionId.equals("raging", ignoreCase = true) } == true) ||
+            (char.activeModifiers?.any { it.sourceId.equals("rage", ignoreCase = true) } == true)
+        val isCelestialRevelationActive = char.activeModifiers?.any {
+            it.sourceId.equals("celestial-revelation", ignoreCase = true)
+        } == true
+        val activeConcSpell = knownSpells.find { it.isConcentrating }
+        val activeConcSpellId = activeConcSpell?.spell?.id?.lowercase()
+        val concSlotLevel = (char.proficiencies?.concentrationSlotLevel ?: activeConcSpell?.spell?.level ?: 1)
+            .coerceAtLeast(activeConcSpell?.spell?.level ?: 1)
+
+        // 1. Class Riders (filtering mutually exclusive Cleric Blessed Strikes, Battle Master generic duplicate & active-state-gated riders)
         val clericLvlForRiders = char.classes?.find { it.classId.equals("cleric", ignoreCase = true) }?.level ?: 0
         val hasClericDivineStrike = activeChosenFeatureIds.contains("cleric-divine-strike")
         val hasSpecificManeuvers = activeChosenFeatureIds.any { it.startsWith("man-") }
         char.classes?.forEach { cls ->
             val ruleClass = catalog.classes.find { it.id == cls.classId }
             ruleClass?.combatRiders?.filter { cls.level >= it.minLevel }?.forEach { rider ->
+                // Rage damage is auto-applied to STR weapon & unarmed attacks while Raging; never expose as a free toggleable rider
+                if (rider.id.equals("rider-rage", ignoreCase = true)) return@forEach
+                // Hunter's Mark class rider ONLY appears while actively concentrating on Hunter's Mark
+                if (rider.id.equals("rider-hunters-mark", ignoreCase = true) && activeConcSpellId != "hunters-mark") return@forEach
+
                 if (rider.id.equals("rider-divine-strike", ignoreCase = true)) {
                     // 2024 PHB Blessed Strikes: Mutually exclusive with Potent Spellcasting; scales to 2d8 at Cleric Lv 14
                     if (!hasClericDivineStrike) return@forEach
@@ -399,6 +533,10 @@ internal object CombatRules {
                 val sub = catalog.subclasses.find { it.id == cls.subclassId }
                 sub?.combatRiders?.filter { cls.level >= it.minLevel }?.forEach { rider ->
                     if (rider.id.equals("rider-maneuver", ignoreCase = true) && hasSpecificManeuvers) return@forEach
+                    // Rage-gated Barbarian subclass riders (Zealot Divine Fury, Berserker Frenzy) require active Rage
+                    if ((rider.id.equals("rider-divine-fury", ignoreCase = true) || rider.id.equals("rider-frenzy", ignoreCase = true)) && !isRaging) {
+                        return@forEach
+                    }
                     riders.add(rider.copy(source = "Subclass: ${sub.name}"))
                 }
             }
@@ -452,7 +590,7 @@ internal object CombatRules {
             riders.add(CombatRider("rider-giant-frost", "Giant Ancestry: Frost's Chill (+1d6 Cold & -10 ft.)", "Species: Goliath", dice = "1d6", damageType = "cold", appliesTo = "attack_damage", consumesResourceId = "giant-ancestry"))
         }
         val hasAasimarRevelation = (char.raceId.startsWith("aasimar", ignoreCase = true) || char.traits?.any { it.id.equals("celestial-revelation", ignoreCase = true) } == true) && char.level >= 3
-        if (hasAasimarRevelation) {
+        if (hasAasimarRevelation && isCelestialRevelationActive) {
             val isShroud = activeChosenFeatureIds.contains("aasimar-shroud")
             val revType = if (isShroud) "necrotic" else "radiant"
             val revLabel = revType.replaceFirstChar { it.uppercase() }
@@ -477,7 +615,7 @@ internal object CombatRules {
             }
         }
 
-        // 4. Active / Prepared Spell Riders (deduplicate against class Hunter's Mark & Divine Smite so neither stacks or bypasses slot cost!)
+        // 4. Active / Prepared Spell Riders (deduplicate against class Hunter's Mark & Divine Smite; gate leveled Concentration buff riders on active Concentration!)
         val hasClassHuntersMark = riders.any { it.id.equals("rider-hunters-mark", ignoreCase = true) }
         val hasClassDivineSmite = riders.any { it.id.equals("rider-divine-smite", ignoreCase = true) }
         knownSpells.filter { it.prepared || it.isConcentrating }.forEach { ks ->
@@ -495,8 +633,52 @@ internal object CombatRules {
                     )
                     return@let
                 }
-                riders.add(spRider.copy(source = "Spell: ${ks.spell.name}"))
+                // Connected Concentration Rule: Leveled Concentration buffs without a per-attack slot cost (Hex, Hunter's Mark,
+                // Bless, Conjure Minor Elementals, Fount of Moonlight, Crusader's Mantle, Elemental Weapon) ONLY appear while concentrating!
+                if (ks.spell.level > 0 && ks.spell.isConcentration && spRider.consumesSlotLevel == null && !ks.isConcentrating) {
+                    return@let
+                }
+                // Dynamic upcast scaling for active Concentration damage riders
+                val resolvedRider = when (ks.spell.id.lowercase()) {
+                    "conjure-minor-elementals" -> {
+                        val upLevels = (concSlotLevel - 4).coerceAtLeast(0)
+                        val scaledDice = "${2 + upLevels}d8"
+                        spRider.copy(
+                            name = "Conjure Minor Elementals (+$scaledDice Elemental)",
+                            dice = scaledDice,
+                            source = "Spell: ${ks.spell.name}"
+                        )
+                    }
+                    "elemental-weapon" -> {
+                        val scaledDice = when {
+                            concSlotLevel >= 7 -> "3d4"
+                            concSlotLevel >= 5 -> "2d4"
+                            else -> "1d4"
+                        }
+                        spRider.copy(
+                            name = "Elemental Weapon (+$scaledDice Elemental)",
+                            dice = scaledDice,
+                            source = "Spell: ${ks.spell.name}"
+                        )
+                    }
+                    else -> spRider.copy(source = "Spell: ${ks.spell.name}")
+                }
+                riders.add(resolvedRider)
             }
+        }
+
+        // 4b. Active Concentration spells that grant an on-hit rider but aren't seeded with mechanics.rider
+        if (activeConcSpellId == "bestow-curse") {
+            riders.add(
+                CombatRider(
+                    id = "conc-bestow-curse",
+                    name = "Bestow Curse (+1d8 Necrotic)",
+                    source = "Spell: Bestow Curse",
+                    dice = "1d8",
+                    damageType = "necrotic",
+                    appliesTo = "damage"
+                )
+            )
         }
 
         return riders.distinctBy { it.id }.toTypedArray()
@@ -1045,6 +1227,78 @@ internal object CombatRules {
             else -> 0
         }
 
+        // 0. Active Concentration Recurring Follow-Up Action (0-Slot Turn-2+ Trigger at TOP of Attacks list)
+        val activeConcKnownSpell = knownSpells.find { it.isConcentrating }
+        if (activeConcKnownSpell != null) {
+            val sp = activeConcKnownSpell.spell
+            val spec = resolveConcentrationFollowUpSpec(sp.id)
+            if (spec != null) {
+                val matchedCastStat = spellcastingStats.find { stat ->
+                    sp.classes.any { c -> c.equals(stat.classId, ignoreCase = true) } ||
+                        (stat.classId in listOf("fighter", "rogue") && sp.classes.any { c -> c.equals("wizard", ignoreCase = true) })
+                } ?: spellcastingStats.firstOrNull()
+                val spellAbilName = matchedCastStat?.ability ?: "INT"
+                val spellToHit = matchedCastStat?.attackBonus ?: (pb + 3)
+                val spellDc = matchedCastStat?.saveDC ?: (8 + pb + 3)
+                val spellMod = matchedCastStat?.modifier ?: 3
+                val castSlotLvl = (char.proficiencies?.concentrationSlotLevel ?: sp.level).coerceAtLeast(sp.level)
+                val scaledDice = scaleConcentrationDice(spec, sp.level, castSlotLvl)
+                val concDmgBonus = if (spec.addSpellMod) spellMod else 0
+
+                val concEligibleRiders = availableRiders.filter { r ->
+                    if (r.id in setOf("rider-agonizing-blast", "rider-empowered-evocation", "rider-elemental-affinity")) return@filter false
+                    when (r.appliesTo) {
+                        "spell_damage", "damage" -> scaledDice != null
+                        "attack_damage", "attack_roll", "spell_attack_roll", "attack_and_save" -> spec.actionType == "attack"
+                        else -> false
+                    }
+                }.toTypedArray()
+
+                val upcastTag = if (castSlotLvl > sp.level) " • Cast at Lvl $castSlotLvl" else ""
+                val concTriggers = buildList {
+                    add("Active Concentration (0 Spell Slots$upcastTag)")
+                    if (spec.triggerSummary.isNotBlank()) add(spec.triggerSummary)
+                    if (spec.addSpellMod) add("+$spellMod $spellAbilName Mod included in Damage")
+                    if (spec.selfHealHalfDamage) add("Self-Heal: Regain HP equal to half Necrotic damage dealt")
+                }.toTypedArray()
+
+                val concBreakdown = when (spec.actionType) {
+                    "attack" -> "Active Conc. (0 Slots) • Spell Attack +$spellToHit ($spellAbilName) • Dmg: ${scaledDice ?: ""}${if (concDmgBonus > 0) "+$concDmgBonus" else ""} ${spec.damageType ?: ""}${if (spec.selfHealHalfDamage) " + Half Self-Heal" else ""}"
+                    "save" -> "Active Conc. (0 Slots) • Save DC $spellDc ${spec.saveAbility ?: "DEX"}${if (spec.saveHalfDamage) " (Half)" else ""} • Dmg: ${scaledDice ?: ""} ${spec.damageType ?: ""}"
+                    "heal" -> "Active Conc. (0 Slots) • Heal: ${spec.healingDice ?: "2d6"} HP"
+                    else -> "Active Conc. (0 Slots) • Auto-Hit • Dmg: ${scaledDice ?: ""} ${spec.damageType ?: ""}"
+                }
+
+                actions.add(
+                    ResolvedAttackAction(
+                        id = "concentration:${sp.id}",
+                        name = "${sp.name} (Concentration)",
+                        actionCategory = "concentration",
+                        castingTime = spec.castingTime,
+                        range = sp.range,
+                        isProficient = true,
+                        attackAbility = spellAbilName,
+                        toHitBonus = if (spec.actionType == "attack") spellToHit else null,
+                        saveAbility = spec.saveAbility,
+                        saveDC = if (spec.saveAbility != null) spellDc else null,
+                        saveHalfDamage = spec.saveHalfDamage,
+                        baseDamageDice = scaledDice,
+                        damageBonus = concDmgBonus,
+                        damageType = spec.damageType,
+                        healingDice = spec.healingDice,
+                        healingBonus = 0,
+                        spellLevel = castSlotLvl,
+                        isConcentration = true,
+                        isRitual = false,
+                        eligibleRiders = concEligibleRiders,
+                        activeTriggers = concTriggers,
+                        freeCastAvailable = true,
+                        breakdown = concBreakdown
+                    )
+                )
+            }
+        }
+
         // 1. Equipped Weapons
         val equippedWeapons = inventory.filter {
             it.equipped && (it.item.category.equals("weapon", ignoreCase = true) || it.item.type.lowercase().contains("weapon"))
@@ -1487,7 +1741,10 @@ internal object CombatRules {
         knownSpells.filter { it.spell.level == 0 || it.prepared }.forEach { ks ->
             val sp = ks.spell
             val mech = sp.mechanics
-            val actType = mech?.actionType ?: "utility"
+            val normMech = normalizeSpellActionMechanics(sp.id, mech)
+            val actType = normMech.actionType
+            val resolvedSaveAbil = normMech.saveAbility
+            val resolvedSaveHalf = normMech.saveHalfDamage
             if (actType in listOf("attack", "save", "auto_damage", "heal") || sp.level == 0) {
                 // Multiclass-aware spellcasting stat lookup: match the spell's class list to the character's caster classes
                 val matchedCastStat = spellcastingStats.find { stat ->
@@ -1609,7 +1866,7 @@ internal object CombatRules {
 
                 val breakdownStr = when {
                     actType == "attack" -> "Spell Attack +$spellToHit ($spellAbilName ${if (spellMod >= 0) "+$spellMod" else "$spellMod"}, PB +$pb)${if (scaledDice != null) " • Dmg: $scaledDice${if (totalSpellDmgBonus > 0) "+$totalSpellDmgBonus" else ""}" else ""}"
-                    mech?.saveAbility != null -> "Save DC $spellDc ${mech.saveAbility} (8 + $spellAbilName ${if (spellMod >= 0) "+$spellMod" else "$spellMod"} + PB +$pb)${if (scaledDice != null) " • Dmg: $scaledDice${if (totalSpellDmgBonus > 0) "+$totalSpellDmgBonus" else ""}" else ""}"
+                    resolvedSaveAbil != null -> "Save DC $spellDc $resolvedSaveAbil (8 + $spellAbilName ${if (spellMod >= 0) "+$spellMod" else "$spellMod"} + PB +$pb)${if (scaledDice != null) " • Dmg: $scaledDice${if (totalSpellDmgBonus > 0) "+$totalSpellDmgBonus" else ""}" else ""}"
                     scaledDice != null -> "Auto-Hit • Dmg: $scaledDice${if (totalSpellDmgBonus > 0) "+$totalSpellDmgBonus" else ""}"
                     mech?.healing != null -> "Heal: ${mech.healing.dice}${if (totalSpellHealBonus > 0) "+$totalSpellHealBonus" else ""}"
                     else -> sp.school
@@ -1625,9 +1882,9 @@ internal object CombatRules {
                         isProficient = true,
                         attackAbility = spellAbilName,
                         toHitBonus = if (actType == "attack") spellToHit else null,
-                        saveAbility = mech?.saveAbility,
-                        saveDC = if (mech?.saveAbility != null) spellDc else null,
-                        saveHalfDamage = (mech?.saveHalfDamage == true) || (isEvoker && wizardLvl >= 3 && sp.level == 0 && firstDmg != null),
+                        saveAbility = resolvedSaveAbil,
+                        saveDC = if (resolvedSaveAbil != null) spellDc else null,
+                        saveHalfDamage = resolvedSaveHalf || (isEvoker && wizardLvl >= 3 && sp.level == 0 && firstDmg != null),
                         baseDamageDice = scaledDice,
                         damageBonus = totalSpellDmgBonus,
                         damageType = firstDmg?.type,

@@ -146,6 +146,9 @@ export function KmpConditionsPanel() {
 
     const activeConditions = state?.resolvedConditions || [];
     const activeIds = activeConditions.map((ac: any) => ac.condition.id);
+    const hasTrackedRageResource = (state?.resolvedResources || []).some(
+        (r: any) => String(r.resource?.id || "").toLowerCase() === "rage"
+    );
     const exhaustion: number = state?.character?.exhaustion ?? 0;
     const resolvedSkills: any[] = state?.resolvedSkills || [];
 
@@ -195,25 +198,44 @@ export function KmpConditionsPanel() {
                                     <div className="overflow-y-auto h-[380px] w-full pr-2 space-y-2">
                                         {filteredConditions.map((c) => {
                                             const isActive = activeIds.includes(c.id);
+                                            const isResourceLockedOn =
+                                                c.id === "raging" && !isActive && hasTrackedRageResource;
                                             return (
                                                 <div
                                                     key={c.id}
                                                     className={cn(
-                                                        "flex items-start p-3 rounded-lg cursor-pointer border transition-colors",
-                                                        isActive
-                                                            ? "bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-500"
-                                                            : "hover:bg-slate-50 dark:hover:bg-slate-900 border-slate-200 dark:border-slate-800"
+                                                        "flex items-start p-3 rounded-lg border transition-colors",
+                                                        isResourceLockedOn
+                                                            ? "bg-slate-50/70 dark:bg-slate-900/50 border-dashed border-slate-300 dark:border-slate-700 opacity-75 cursor-not-allowed"
+                                                            : isActive
+                                                              ? "bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-500 cursor-pointer"
+                                                              : "hover:bg-slate-50 dark:hover:bg-slate-900 border-slate-200 dark:border-slate-800 cursor-pointer"
                                                     )}
-                                                    onClick={() => viewModel?.toggleCondition(c.id)}
+                                                    onClick={() => {
+                                                        if (isResourceLockedOn) return;
+                                                        viewModel?.toggleCondition(c.id);
+                                                    }}
+                                                    title={
+                                                        isResourceLockedOn
+                                                            ? "Spend a Rage use in the Resources tab to enter Rage."
+                                                            : undefined
+                                                    }
                                                 >
                                                     <div className="flex-1">
-                                                        <div className="font-bold text-xs flex items-center justify-between">
+                                                        <div className="font-bold text-xs flex items-center justify-between gap-2">
                                                             <span>{c.name}</span>
-                                                            {isActive && (
+                                                            {isActive ? (
                                                                 <Badge className="bg-indigo-600 text-white text-[9px] h-4">
                                                                     Active ✓
                                                                 </Badge>
-                                                            )}
+                                                            ) : isResourceLockedOn ? (
+                                                                <Badge
+                                                                    variant="outline"
+                                                                    className="text-[9px] h-4 border-amber-500/50 text-amber-600 dark:text-amber-300"
+                                                                >
+                                                                    Activate via Rage in Resources
+                                                                </Badge>
+                                                            ) : null}
                                                         </div>
                                                         <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
                                                             {c.fullDesc}
