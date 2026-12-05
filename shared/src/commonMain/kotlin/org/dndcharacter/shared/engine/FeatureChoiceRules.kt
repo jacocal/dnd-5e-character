@@ -133,10 +133,19 @@ internal object FeatureChoiceRules {
                         lvl >= 2 -> 3
                         else -> 1
                     }
+                    val eligibleInvocations = ELDRITCH_INVOCATION_OPTIONS.filter { opt ->
+                        when (opt.id) {
+                            "inv-thirsting-blade", "inv-eldritch-smite" -> lvl >= 5
+                            "inv-lifedrinker" -> lvl >= 9
+                            "inv-devouring-blade" -> lvl >= 12
+                            "inv-lessons-first-ones" -> lvl >= 2
+                            else -> true
+                        }
+                    }.toTypedArray()
                     val defaults = listOf("inv-agonizing-blast", "inv-pact-of-the-blade", "inv-devils-sight", "inv-armor-of-shadows", "inv-thirsting-blade")
                     for (i in 1..invCount) {
                         val unlock = if (i == 1) 1 else if (i <= 3) 2 else if (i <= 5) 5 else if (i == 6) 7 else if (i == 7) 9 else if (i == 8) 12 else if (i == 9) 15 else 18
-                        addSlot("warlock:invocation:$i", "Eldritch Invocation #$i", "Warlock", unlock, ELDRITCH_INVOCATION_OPTIONS, defaults.getOrNull(i - 1))
+                        addSlot("warlock:invocation:$i", "Eldritch Invocation #$i", "Warlock", unlock, eligibleInvocations, defaults.getOrNull(i - 1)?.takeIf { id -> eligibleInvocations.any { it.id == id } })
                     }
                 }
                 "sorcerer" -> {
@@ -266,9 +275,14 @@ internal object FeatureChoiceRules {
         val isGloomStalker7PlusChoice = char.classes?.any {
             it.classId.equals("ranger", ignoreCase = true) && it.level >= 7 && (it.subclassId?.contains("gloom", ignoreCase = true) == true)
         } == true
-        val alreadyHasWisSave = char.classes?.any {
-            it.classId.lowercase() in setOf("cleric", "druid", "paladin", "warlock", "wizard")
-        } == true || char.proficiencies?.savingThrows?.entries?.any { it.key.equals("wis", ignoreCase = true) && it.value } == true
+        val startingClassId = char.classes?.firstOrNull()?.classId?.lowercase()
+        val hasMonk14OrRogue15 = (char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: 0) >= 14 ||
+            (char.classes?.find { it.classId.equals("rogue", ignoreCase = true) }?.level ?: 0) >= 15
+        val hasResilientWis = char.proficiencies?.featureChoices?.values?.any { it.equals("resilient-wis", ignoreCase = true) } == true
+        val alreadyHasWisSave = startingClassId in setOf("cleric", "druid", "paladin", "warlock", "wizard") ||
+            hasMonk14OrRogue15 ||
+            hasResilientWis ||
+            char.proficiencies?.savingThrows?.entries?.any { it.key.equals("wis", ignoreCase = true) && it.value } == true
         if (isGloomStalker7PlusChoice && alreadyHasWisSave) {
             addSlot(
                 "subclass:ranger-gloom:iron-mind:7",

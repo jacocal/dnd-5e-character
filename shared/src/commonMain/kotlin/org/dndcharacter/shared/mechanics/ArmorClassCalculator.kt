@@ -209,7 +209,13 @@ object ArmorClassCalculator {
         val ctx = conditionContext ?: ConditionEvaluator.buildContext(char, inventory ?: emptyArray())
         val wearingArmor = isWearingArmor(inventory)
         val wieldingShield = isWieldingShield(inventory)
-        val shieldBonus = getShieldBonus(inventory)
+        val equippedShield = inventory?.find { it.equipped && isShieldItem(it) }
+        val shieldHasMagicAcMod = equippedShield != null && (modifierSources?.any { src ->
+            src.id.equals(equippedShield.item.id, ignoreCase = true) &&
+                src.modifiers.any { it.target.equals("ac", ignoreCase = true) && it.type.equals("bonus", ignoreCase = true) }
+        } == true)
+        // Avoid double-counting Shield +1 (armorClass=3 + item bonus ac=1 -> use base +2 here and let the +1 bonus apply once below)
+        val shieldBonus = if (equippedShield == null) 0 else if (shieldHasMagicAcMod) 2 else (equippedShield.item.armorClass ?: 2)
 
         val hasMageArmor = (modifierSources?.any { src ->
             src.id.equals("mage-armor", ignoreCase = true) ||
@@ -226,50 +232,19 @@ object ArmorClassCalculator {
         var fullBreakdown = baseResult.breakdown
         var resolvedSource = baseResult.source
 
-        // Apply 'set' AC modifiers (e.g., Barkskin set AC 17 — highest wins before bonuses)
-        modifierSources?.forEach { source ->
-            source.modifiers.forEach { mod ->
-                if (mod.target.equals("ac", ignoreCase = true) && mod.type.equals("set", ignoreCase = true)) {
-                    if (!mod.condition.isNullOrEmpty()) {
-                        val cond = ModifierCondition.fromKey(mod.condition)
-                        if (!ConditionEvaluator.isConditionMet(cond, ctx)) return@forEach
-                    }
-                    val setVal = mod.valueStr.toIntOrNull() ?: 0
-                    if (setVal > totalAc) {
-                        totalAc = setVal
-                        resolvedSource = source.name
-                        fullBreakdown = "$setVal (${source.name})"
-                    }
-                }
-            }
-        }
-
         // Add shield bonus
         if (shieldBonus > 0) {
             totalAc += shieldBonus
             fullBreakdown += " + $shieldBonus (Shield)"
         }
 
-        // Dual Wielder feat: +1 AC while holding two separate one-handed melee weapons (no shield)
-        val hasDualWielder = char.feats?.any { it.id.equals("dual-wielder", ignoreCase = true) } == true
-        if (hasDualWielder && !wieldingShield) {
-            val equippedOneHandedMelee = (inventory ?: emptyArray()).filter { inv ->
-                inv.equipped &&
-                    (inv.item.category.equals("weapon", ignoreCase = true) || inv.item.type.lowercase().contains("weapon")) &&
-                    !inv.item.type.lowercase().contains("ranged") &&
-                    inv.item.properties.none { it.equals("two-handed", ignoreCase = true) }
-            }
-            val meleeWeaponHands = equippedOneHandedMelee.sumOf { it.quantity.coerceAtLeast(1) }
-            if (meleeWeaponHands >= 2) {
-                totalAc += 1
-                fullBreakdown += " + 1 (Dual Wielder)"
-            }
-        }
-
-        // Apply conditional 'bonus' AC modifiers (Defense Fighting Style, Ring of Protection, Shield spell, etc.)
-        // Note: inv-armor-of-shadows is already handled as Mage Armor base formula (13 + DEX) above so it doesn't double-stack with Unarmored Defense.
+        // Apply conditional 'bonus' AC modifiers (Defense Fighting Style, Ring of Protection, Shield spell, Shield +1 magic bonus, etc.)
+        // Note: mage-armor and inv-armor-of-shadows are base AC formulas (13 + DEX) handled above so they never double-count or stack with Unarmored Defense.
+        // Note: 2024 PHB Dual Wielder no longer grants +1 AC.
         modifierSources?.forEach { source ->
-            if (source.id.equals("inv-armor-of-shadows", ignoreCase = true)) return@forEach
+            if (source.id.equals("inv-armor-of-shadows", ignoreCase = true) ||
+                source.id.equals("mage-armor", ignoreCase = true)
+            ) return@forEach
             source.modifiers.forEach { mod ->
                 if (mod.target.equals("ac", ignoreCase = true) && mod.type.equals("bonus", ignoreCase = true)) {
                     if (!mod.condition.isNullOrEmpty()) {
@@ -285,9 +260,27 @@ object ArmorClassCalculator {
             }
         }
 
+        // 2024 PHB: Apply 'set' AC floors (e.g., Barkskin sets AC to 17 if total AC is lower than 17) AFTER shields & bonuses
+        modifierSources?.forEach { source ->
+            source.modifiers.forEach { mod ->
+                if (mod.target.equals("ac", ignoreCase = true) && mod.type.equals("set", ignoreCase = true)) {
+                    if (!mod.condition.isNullOrEmpty()) {
+                        val cond = ModifierCondition.fromKey(mod.condition)
+                        if (!ConditionEvaluator.isConditionMet(cond, ctx)) return@forEach
+                    }
+                    val setVal = mod.valueStr.toIntOrNull() ?: 0
+                    if (setVal > totalAc) {
+                        totalAc = setVal
+                        resolvedSource = source.name
+                        fullBreakdown = "$setVal (${source.name} AC Floor)"
+                    }
+                }
+            }
+        }
+
         return AcCalculationResult(
             value = totalAc,
-            source = if (shieldBonus > 0) "$resolvedSource + Shield" else resolvedSource,
+            source = if (shieldBonus > 0 && !fullBreakdown.contains("AC Floor")) "$resolvedSource + Shield" else resolvedSource,
             breakdown = fullBreakdown
         )
     }

@@ -37,7 +37,8 @@ internal object CompanionRules {
         val secondaryDamageType: String? = null,
         val traits: Array<String> = emptyArray(),
         val specialAction: String? = null,
-        val notes: String
+        val notes: String,
+        val skillBonuses: Map<String, Int> = emptyMap()
     )
 
     private val WILD_SHAPE_BEASTS = listOf(
@@ -48,7 +49,8 @@ internal object CompanionRules {
             str = 3, dex = 15, con = 10, int = 3, wis = 12, cha = 7,
             attackName = "Scratch", attackBonus = 0, damageDice = "1d4", damageBonus = -2, damageType = "slashing",
             traits = arrayOf("Jumper", "Stealthy Scout"),
-            notes = "Ideal Tiny infiltrator with Climb 40 ft. and Darkvision 60 ft."
+            notes = "Ideal Tiny infiltrator with Climb 40 ft. and Darkvision 60 ft.",
+            skillBonuses = mapOf("perception" to 3, "stealth" to 4)
         ),
         BeastSpec(
             id = "ws-wolf", name = "Wild Shape: Wolf", cr = 0.25, crLabel = "1/4", hasFly = false,
@@ -57,7 +59,8 @@ internal object CompanionRules {
             str = 14, dex = 15, con = 12, int = 3, wis = 12, cha = 6,
             attackName = "Bite (Auto-Prone)", attackBonus = 4, damageDice = "1d6", damageBonus = 2, damageType = "piercing",
             traits = arrayOf("Pack Tactics"),
-            notes = "Pack Tactics (Advantage near an ally); Bite knocks Medium or smaller targets Prone."
+            notes = "Pack Tactics (Advantage near an ally); Bite knocks Medium or smaller targets Prone.",
+            skillBonuses = mapOf("perception" to 5, "stealth" to 4)
         ),
         BeastSpec(
             id = "ws-panther", name = "Wild Shape: Panther", cr = 0.25, crLabel = "1/4", hasFly = false,
@@ -67,7 +70,8 @@ internal object CompanionRules {
             attackName = "Rend", attackBonus = 4, damageDice = "1d6", damageBonus = 2, damageType = "slashing",
             traits = arrayOf("Nimble Escape (Bonus Action Disengage/Hide)"),
             specialAction = "Nimble Escape: Disengage or Hide as a Bonus Action.",
-            notes = "Fast 50 ft. skirmisher with Climb 40 ft. and Bonus Action Disengage/Hide."
+            notes = "Fast 50 ft. skirmisher with Climb 40 ft. and Bonus Action Disengage/Hide.",
+            skillBonuses = mapOf("perception" to 4, "stealth" to 6)
         ),
         BeastSpec(
             id = "ws-riding-horse", name = "Wild Shape: Riding Horse", cr = 0.25, crLabel = "1/4", hasFly = false,
@@ -134,7 +138,8 @@ internal object CompanionRules {
             secondaryAttackName = "Web (Recharge 5-6, Restrained)", secondaryAttackBonus = 5, secondaryDamageDice = "2d6", secondaryDamageBonus = 0, secondaryDamageType = "poison",
             traits = arrayOf("Spider Climb", "Web Walker", "Darkvision 60 ft."),
             specialAction = "Web (Recharge 5-6): DEX Save DC 13 or Restrained (30/60 ft.).",
-            notes = "Bite adds +2d6 Poison damage; walks freely on ceilings and webs."
+            notes = "Bite adds +2d6 Poison damage; walks freely on ceilings and webs.",
+            skillBonuses = mapOf("perception" to 4, "stealth" to 7)
         ),
         BeastSpec(
             id = "ws-lion", name = "Wild Shape: Lion", cr = 1.0, crLabel = "1", hasFly = false,
@@ -245,18 +250,22 @@ internal object CompanionRules {
         }
     }
 
+    fun getBeastSkillBonus(formId: String, skillKey: String): Int? =
+        WILD_SHAPE_BEASTS.find { it.id == formId }?.skillBonuses?.get(skillKey.lowercase())
+
     private fun buildWildShapeForm(
         spec: BeastSpec,
         druidLvl: Int,
         isMoonDruid: Boolean,
         wisMod: Int,
-        spellAtk: Int
+        @Suppress("UNUSED_PARAMETER") spellAtk: Int
     ): CompanionForm {
         // 2024 PHB: Standard Druid Temp HP = Druid Level; Circle of the Moon = 3 * Druid Level & AC max(beast, 13 + WIS)
+        // Beast forms use the beast statblock's own attack bonus (2024 PHB does NOT substitute spellAtk).
         val wsTempHp = if (isMoonDruid) 3 * druidLvl else druidLvl
         val effectiveAc = if (isMoonDruid) max(spec.baseAc, 13 + wisMod) else spec.baseAc
-        val effectiveAtk = if (isMoonDruid) max(spec.attackBonus, spellAtk) else spec.attackBonus
-        val effectiveSecAtk = spec.secondaryAttackBonus?.let { if (isMoonDruid) max(it, spellAtk) else it }
+        val effectiveAtk = spec.attackBonus
+        val effectiveSecAtk = spec.secondaryAttackBonus
         val wsLabel = if (isMoonDruid) {
             "2024 Circle of the Moon: +$wsTempHp Temp HP, AC max(${spec.baseAc}, 13+WIS=$effectiveAc)${if (druidLvl >= 6) ", +WIS to CON Saves" else ""}"
         } else {
@@ -309,8 +318,21 @@ internal object CompanionRules {
     ): Array<CompanionForm> {
         val forms = mutableListOf<CompanionForm>()
         val primarySpellStat = spellcastingStats.firstOrNull()
-        val spellAtk = primarySpellStat?.attackBonus ?: (pb + 3)
-        val spellMod = primarySpellStat?.let { effModMap[it.ability.lowercase()] } ?: (effModMap["wis"] ?: 3)
+        // Summoned creatures are NOT penalized by the caster's Exhaustion! Add back exhaustion*2 cleanly.
+        val casterExhRestore = char.exhaustion * 2
+        fun classSpellAtk(classId: String?): Int {
+            val st = classId?.let { cid -> spellcastingStats.find { it.classId.equals(cid, ignoreCase = true) } } ?: primarySpellStat
+            return (st?.attackBonus?.plus(casterExhRestore)) ?: (pb + 3)
+        }
+        fun classSpellMod(classId: String?): Int {
+            val st = classId?.let { cid -> spellcastingStats.find { it.classId.equals(cid, ignoreCase = true) } } ?: primarySpellStat
+            return st?.let { effModMap[it.ability.lowercase()] } ?: (effModMap["wis"] ?: 3)
+        }
+        val spellAtk = classSpellAtk(null)
+        val spellMod = classSpellMod(null)
+        val druidSpellAtk = classSpellAtk("druid")
+        val rangerSpellAtk = classSpellAtk("ranger")
+        val paladinSpellAtk = classSpellAtk("paladin")
         val wisMod = effModMap["wis"] ?: 2
 
         val customName = char.proficiencies?.companionCustomName?.takeIf { it.isNotBlank() }
@@ -334,8 +356,9 @@ internal object CompanionRules {
         val hasChainPact = activeChosenFeatureIds.contains("inv-pact-of-the-chain")
         val knownSpellIds = knownSpells.map { it.spell.id.lowercase() }.toSet()
         val preparedSpellIds = knownSpells.filter { it.prepared || it.alwaysPrepared }.map { it.spell.id.lowercase() }.toSet()
+        // 2024 PHB: Only Wizards (Ritual Adept) can cast unprepared ritual spells from their spellbook!
         val activeSpellIds = knownSpellIds.filter { id ->
-            id in preparedSpellIds || knownSpells.any { it.spell.id.equals(id, ignoreCase = true) && it.spell.isRitual }
+            id in preparedSpellIds || (wizardLvl >= 1 && knownSpells.any { it.spell.id.equals(id, ignoreCase = true) && it.spell.isRitual })
         }.toSet()
 
         // 1. Druid Wild Shape (2024 PHB CR-gated Beast Roster)
@@ -349,10 +372,10 @@ internal object CompanionRules {
                 }
         }
 
-        // 1b. Druid Circle of the Stars — Starry Form (Lv 3+, Twinkling Constellations at Lv 10+)
+        // 1b. Druid Circle of the Stars — Starry Form (Lv 3+, Twinkling Constellations at Lv 10+: Fly 20 ft. Hover on Dragon ONLY)
         if (isStarsDruid) {
             val starDice = if (druidLvl >= 10) "2d8" else "1d8"
-            val flyNote = if (druidLvl >= 10) " • Twinkling Constellations: Fly 20 ft. (Hover)" else ""
+            val dragonFlyNote = if (druidLvl >= 10) " • Twinkling Constellations: Fly 20 ft. (Hover)" else ""
             forms.addAll(
                 listOf(
                     CompanionForm(
@@ -361,19 +384,19 @@ internal object CompanionRules {
                         category = "Starry Form",
                         maxHp = 0,
                         armorClass = 0,
-                        speed = if (druidLvl >= 10) "Your Speed, Fly 20 ft. (Hover)" else "Your Speed",
+                        speed = "Your Speed",
                         speedFt = 30,
                         sizeCategory = char.size,
                         sizeFt = 5.0,
                         senses = "Bright Light 10 ft. / Dim +10 ft.",
                         attackName = "Luminous Arrow (Bonus Action, 60 ft.)",
-                        attackBonus = spellAtk,
+                        attackBonus = druidSpellAtk,
                         damageDice = starDice,
                         damageBonus = max(1, wisMod),
                         damageType = "radiant",
                         traits = arrayOf("Spends 1 Wild Shape Charge", "10-Minute Duration (No Conc)", "Bonus Action Ranged Spell Attack (60 ft.)"),
-                        specialAction = "When you activate and as a Bonus Action on each turn, fire a luminous arrow (+$spellAtk, $starDice + ${max(1, wisMod)} Radiant).",
-                        notes = "2024 Circle of the Stars: Retain your own body, stats, and spellcasting$flyNote."
+                        specialAction = "When you activate and as a Bonus Action on each turn, fire a luminous arrow (+$druidSpellAtk, $starDice + ${max(1, wisMod)} Radiant).",
+                        notes = "2024 Circle of the Stars: Retain your own body, stats, and spellcasting."
                     ),
                     CompanionForm(
                         id = "starry-chalice",
@@ -381,7 +404,7 @@ internal object CompanionRules {
                         category = "Starry Form",
                         maxHp = 0,
                         armorClass = 0,
-                        speed = if (druidLvl >= 10) "Your Speed, Fly 20 ft. (Hover)" else "Your Speed",
+                        speed = "Your Speed",
                         speedFt = 30,
                         sizeCategory = char.size,
                         sizeFt = 5.0,
@@ -393,7 +416,7 @@ internal object CompanionRules {
                         damageType = "",
                         traits = arrayOf("Spends 1 Wild Shape Charge", "10-Minute Duration (No Conc)", "Triggers on Healing Spell Cast"),
                         specialAction = "Whenever you cast a leveled spell that restores HP, heal yourself or another creature within 30 ft. for an extra $starDice + ${max(1, wisMod)} HP.",
-                        notes = "2024 Circle of the Stars: Massive healing multiplier$flyNote."
+                        notes = "2024 Circle of the Stars: Massive healing multiplier."
                     ),
                     CompanionForm(
                         id = "starry-dragon",
@@ -413,7 +436,7 @@ internal object CompanionRules {
                         damageType = "",
                         traits = arrayOf("Spends 1 Wild Shape Charge", "Min 10 on INT/WIS Checks & Concentration Saves", if (druidLvl >= 10) "Fly 20 ft. (Hover)" else "Unbreakable Concentration"),
                         specialAction = "Treat any d20 roll of 9 or lower as a 10 on INT/WIS checks and Constitution saves to maintain Concentration.",
-                        notes = "2024 Circle of the Stars: Near-unbreakable Concentration$flyNote."
+                        notes = "2024 Circle of the Stars: Near-unbreakable Concentration$dragonFlyNote."
                     )
                 )
             )
@@ -465,7 +488,7 @@ internal object CompanionRules {
                     str = 14, dex = 14, con = 15, int = 8, wis = 14, cha = 11,
                     primalBondBonus = pb,
                     attackName = "Beast's Strike (Charge +1d6 & Prone)",
-                    attackBonus = spellAtk,
+                    attackBonus = rangerSpellAtk,
                     damageDice = "1d8",
                     damageBonus = 2 + max(1, wisMod),
                     damageType = "slashing",
@@ -490,7 +513,7 @@ internal object CompanionRules {
                     str = 14, dex = 14, con = 15, int = 8, wis = 14, cha = 11,
                     primalBondBonus = pb,
                     attackName = "Binding Strike (Auto-Grapple)",
-                    attackBonus = spellAtk,
+                    attackBonus = rangerSpellAtk,
                     damageDice = "1d6",
                     damageBonus = 2 + max(1, wisMod),
                     damageType = "piercing",
@@ -515,7 +538,7 @@ internal object CompanionRules {
                     str = 6, dex = 16, con = 13, int = 8, wis = 14, cha = 11,
                     primalBondBonus = pb,
                     attackName = "Beast's Strike (Flyby)",
-                    attackBonus = spellAtk,
+                    attackBonus = rangerSpellAtk,
                     damageDice = "1d4",
                     damageBonus = 3 + max(1, wisMod),
                     damageType = "slashing",
@@ -541,7 +564,7 @@ internal object CompanionRules {
                 "celestial" -> Triple(
                     "Celestial",
                     "radiant",
-                    "Healing Touch (1/LR): Bonus Action restore 2d8 + $spellMod HP to a creature within 5 ft."
+                    "Healing Touch (1/LR): Bonus Action restore 2d8 + $slotLvl HP to a creature within 5 ft."
                 )
                 "fiend" -> Triple(
                     "Fiend",
@@ -568,7 +591,7 @@ internal object CompanionRules {
                     senses = "Normal",
                     str = 18, dex = 12, con = 14, int = 6, wis = 12, cha = 8,
                     attackName = "Otherworldly Slam",
-                    attackBonus = spellAtk,
+                    attackBonus = paladinSpellAtk,
                     damageDice = "1d8",
                     damageBonus = slotLvl,
                     damageType = dmgType,
@@ -586,7 +609,7 @@ internal object CompanionRules {
         }
 
         // 4. Find Familiar (Standard CR 0 Familiars)
-        if (wizardLvl >= 1 || hasChainPact || knownSpellIds.contains("find-familiar")) {
+        if (wizardLvl >= 1 || hasChainPact || activeSpellIds.contains("find-familiar")) {
             val standardFamiliars = listOf(
                 CompanionForm(
                     id = "fam-owl", name = "Familiar: Owl", category = "Familiar",
@@ -671,8 +694,8 @@ internal object CompanionRules {
                         maxHp = 21, armorClass = 13, speed = "20 ft., Fly 40 ft.", speedFt = 40,
                         sizeCategory = "Tiny", sizeFt = 2.5, senses = "Darkvision 120 ft. (Devil's Sight)", darkvisionFt = 120,
                         str = 6, dex = 17, con = 13, int = 11, wis = 12, cha = 14,
-                        attackName = "Sting (+2d6 Poison)", attackBonus = max(5, spellAtk), damageDice = "1d6", damageBonus = 3, damageType = "piercing",
-                        secondaryAttackName = "Sting Poison Rider", secondaryAttackBonus = max(5, spellAtk), secondaryDamageDice = "2d6", secondaryDamageBonus = 0, secondaryDamageType = "poison",
+                        attackName = "Sting (+2d6 Poison)", attackBonus = 5, damageDice = "1d6", damageBonus = 3, damageType = "piercing",
+                        secondaryAttackName = "Sting Poison Rider", secondaryAttackBonus = 5, secondaryDamageDice = "2d6", secondaryDamageBonus = 0, secondaryDamageType = "poison",
                         traits = arrayOf("Devil's Sight 120 ft.", "Magic Resistance", "Invisibility (At Will)", "Shape-Shift", "Fire/Poison Immunity"),
                         specialAction = "Invisibility at will; Warlock can forgo 1 attack to let Imp attack via Reaction.",
                         notes = "2024 Pact of the Chain: Invisibility, Devil's Sight 120 ft., Magic Resistance, Sting 1d6+3 + 2d6 Poison."
@@ -682,8 +705,8 @@ internal object CompanionRules {
                         maxHp = 24, armorClass = 13, speed = "20 ft., Fly 40 ft.", speedFt = 40,
                         sizeCategory = "Tiny", sizeFt = 2.5, senses = "Darkvision 60 ft.", darkvisionFt = 60,
                         str = 6, dex = 17, con = 13, int = 15, wis = 12, cha = 11,
-                        attackName = "Rend (+2d6 Radiant)", attackBonus = max(5, spellAtk), damageDice = "1d4", damageBonus = 3, damageType = "slashing",
-                        secondaryAttackName = "Radiant Bonus", secondaryAttackBonus = max(5, spellAtk), secondaryDamageDice = "2d6", secondaryDamageBonus = 0, secondaryDamageType = "radiant",
+                        attackName = "Rend (+2d6 Radiant)", attackBonus = 5, damageDice = "1d4", damageBonus = 3, damageType = "slashing",
+                        secondaryAttackName = "Radiant Bonus", secondaryAttackBonus = 5, secondaryDamageDice = "2d6", secondaryDamageBonus = 0, secondaryDamageType = "radiant",
                         traits = arrayOf("Magic Resistance", "Burst of Ingenuity (2/Day)", "Necrotic/Psychic/Radiant Resistance"),
                         specialAction = "Burst of Ingenuity (Reaction, 2/Day): Add +2 to an ability check or saving throw within 30 ft.",
                         notes = "2024 PHB Celestial Familiar: Grants +2 Burst of Ingenuity (2/day) & deals Radiant Rend."
@@ -693,8 +716,8 @@ internal object CompanionRules {
                         maxHp = 10, armorClass = 14, speed = "15 ft., Fly 60 ft.", speedFt = 60,
                         sizeCategory = "Tiny", sizeFt = 2.5, senses = "Blindsight 10 ft., Darkvision 60 ft.", darkvisionFt = 60,
                         str = 6, dex = 15, con = 13, int = 10, wis = 12, cha = 10,
-                        attackName = "Bite", attackBonus = max(4, spellAtk), damageDice = "1d4", damageBonus = 2, damageType = "piercing",
-                        secondaryAttackName = "Sting (CON Save → Poisoned / Unconscious)", secondaryAttackBonus = max(4, spellAtk), secondaryDamageDice = "1d4", secondaryDamageBonus = 2, secondaryDamageType = "poison",
+                        attackName = "Bite", attackBonus = 4, damageDice = "1d4", damageBonus = 2, damageType = "piercing",
+                        secondaryAttackName = "Sting (CON Save → Poisoned / Unconscious)", secondaryAttackBonus = 4, secondaryDamageDice = "1d4", secondaryDamageBonus = 2, secondaryDamageType = "poison",
                         traits = arrayOf("Magic Resistance", "Blindsight 10 ft.", "Fly 60 ft.", "Limited Telepathy 100 ft."),
                         specialAction = "Sting: Target makes CON save (your Spell Save DC) or is Poisoned (Unconscious if failed by 5+).",
                         notes = "2024 Pact of the Chain: Sting uses your Warlock Spell Save DC to Poison or knock foes Unconscious."
@@ -704,7 +727,7 @@ internal object CompanionRules {
                         maxHp = 25, armorClass = 13, speed = "40 ft.", speedFt = 40,
                         sizeCategory = "Tiny", sizeFt = 2.5, senses = "Darkvision 120 ft.", darkvisionFt = 120,
                         str = 5, dex = 17, con = 10, int = 7, wis = 10, cha = 10,
-                        attackName = "Rend (Auto-Poisoned)", attackBonus = max(5, spellAtk), damageDice = "1d4", damageBonus = 3, damageType = "slashing",
+                        attackName = "Rend (Auto-Poisoned)", attackBonus = 5, damageDice = "1d4", damageBonus = 3, damageType = "slashing",
                         traits = arrayOf("Magic Resistance", "Invisibility (At Will)", "Shape-Shift", "Scare (1/Day)"),
                         specialAction = "Scare (1/Day): WIS Save (your Spell Save DC) or Frightened for 1 minute.",
                         notes = "2024 Pact of the Chain: Rend inflicts Poisoned; Scare & Invisibility."
@@ -714,8 +737,8 @@ internal object CompanionRules {
                         maxHp = 10, armorClass = 15, speed = "10 ft., Fly 40 ft.", speedFt = 40,
                         sizeCategory = "Tiny", sizeFt = 2.5, senses = "Normal",
                         str = 3, dex = 18, con = 10, int = 14, wis = 13, cha = 11,
-                        attackName = "Enchanting Bow (40/160 ft., Charmed)", attackBonus = max(6, spellAtk), damageDice = "1d4", damageBonus = 0, damageType = "piercing",
-                        secondaryAttackName = "Needle Sword", secondaryAttackBonus = max(6, spellAtk), secondaryDamageDice = "1d4", secondaryDamageBonus = 4, secondaryDamageType = "piercing",
+                        attackName = "Enchanting Bow (40/160 ft., Charmed)", attackBonus = 6, damageDice = "1d4", damageBonus = 0, damageType = "piercing",
+                        secondaryAttackName = "Needle Sword", secondaryAttackBonus = 6, secondaryDamageDice = "1d4", secondaryDamageBonus = 4, secondaryDamageType = "piercing",
                         traits = arrayOf("Invisibility (At Will)", "Heart Sight", "Fly 40 ft."),
                         specialAction = "Heart Sight: Touch a creature to sense its emotional state and alignment (CHA Save).",
                         notes = "2024 Pact of the Chain: Ranged Charmed bow, Heart Sight, and at-will Invisibility."
@@ -725,8 +748,8 @@ internal object CompanionRules {
                         maxHp = 13, armorClass = 14, speed = "30 ft.", speedFt = 30,
                         sizeCategory = "Medium", sizeFt = 5.0, senses = "Darkvision 60 ft.", darkvisionFt = 60,
                         str = 10, dex = 16, con = 15, int = 6, wis = 8, cha = 5,
-                        attackName = "Shortsword", attackBonus = max(5, spellAtk), damageDice = "1d6", damageBonus = 3, damageType = "piercing",
-                        secondaryAttackName = "Shortbow (80/320 ft.)", secondaryAttackBonus = max(5, spellAtk), secondaryDamageDice = "1d6", secondaryDamageBonus = 3, secondaryDamageType = "piercing",
+                        attackName = "Shortsword", attackBonus = 5, damageDice = "1d6", damageBonus = 3, damageType = "piercing",
+                        secondaryAttackName = "Shortbow (80/320 ft.)", secondaryAttackBonus = 5, secondaryDamageDice = "1d6", secondaryDamageBonus = 3, secondaryDamageType = "piercing",
                         traits = arrayOf("Undead", "Poison Immunity", "Bludgeoning Vulnerability", "Darkvision 60 ft."),
                         specialAction = "Medium humanoid undead capable of wielding weapons and triggering flanking.",
                         notes = "2024 Pact of the Chain: Medium undead skirmisher with melee Shortsword and ranged Shortbow."
@@ -736,7 +759,7 @@ internal object CompanionRules {
                         maxHp = 7, armorClass = 12, speed = "30 ft., Burrow 10 ft.", speedFt = 30,
                         sizeCategory = "Tiny", sizeFt = 2.5, senses = "Darkvision 60 ft.", darkvisionFt = 60,
                         str = 7, dex = 15, con = 10, int = 3, wis = 5, cha = 3,
-                        attackName = "Bite", attackBonus = max(4, spellAtk), damageDice = "1d6", damageBonus = 2, damageType = "piercing",
+                        attackName = "Bite", attackBonus = 4, damageDice = "1d6", damageBonus = 2, damageType = "piercing",
                         traits = arrayOf("Magic Resistance", "Burrow 10 ft.", "Elemental Resistances"),
                         specialAction = "Burrow 10 ft. with Acid/Cold/Fire/Lightning/Thunder resistance.",
                         notes = "2024 Pact of the Chain: Aberration familiar with Magic Resistance and Burrow speed."
@@ -746,8 +769,8 @@ internal object CompanionRules {
                         maxHp = 5, armorClass = 12, speed = "30 ft., Swim 30 ft.", speedFt = 30,
                         sizeCategory = "Tiny", sizeFt = 2.5, senses = "Blindsight 10 ft.", darkvisionFt = 10,
                         str = 2, dex = 15, con = 11, int = 1, wis = 10, cha = 3,
-                        attackName = "Bite (+1d6 Poison)", attackBonus = max(4, spellAtk), damageDice = "1d4", damageBonus = 2, damageType = "piercing",
-                        secondaryAttackName = "Venom Rider", secondaryAttackBonus = max(4, spellAtk), secondaryDamageDice = "1d6", secondaryDamageBonus = 0, secondaryDamageType = "poison",
+                        attackName = "Bite (+1d6 Poison)", attackBonus = 4, damageDice = "1d4", damageBonus = 2, damageType = "piercing",
+                        secondaryAttackName = "Venom Rider", secondaryAttackBonus = 4, secondaryDamageDice = "1d6", secondaryDamageBonus = 0, secondaryDamageType = "poison",
                         traits = arrayOf("Blindsight 10 ft.", "Swim 30 ft."),
                         specialAction = "Fast venomous ambush familiar.",
                         notes = "2024 Pact of the Chain: Tiny venomous beast with Blindsight 10 ft."

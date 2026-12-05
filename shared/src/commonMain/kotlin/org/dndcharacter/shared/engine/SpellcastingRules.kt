@@ -166,6 +166,18 @@ internal object SpellcastingRules {
         if (char.classes?.any { it.classId.equals("paladin", ignoreCase = true) && it.level >= 2 } == true) {
             ensureBoundChoiceSpell("divine-smite", "class:paladin:smite:divine-smite")
         }
+        // Paladin Lv 5+ (2024 PHB): Faithful Steed always prepares Find Steed + 1/LR Free Cast
+        if (char.classes?.any { it.classId.equals("paladin", ignoreCase = true) && it.level >= 5 } == true) {
+            ensureBoundChoiceSpell("find-steed", "class:paladin:steed:find-steed")
+        }
+        // Rogue Arcane Trickster Lv 3+ (2024 PHB): Always knows Mage Hand
+        if (char.classes?.any {
+                it.classId.equals("rogue", ignoreCase = true) && it.level >= 3 &&
+                    (it.subclassId?.contains("trickster", ignoreCase = true) == true || it.subclassId?.contains("arcane", ignoreCase = true) == true)
+            } == true
+        ) {
+            ensureFixedSpellGranted("mage-hand", "subclass_fixed")
+        }
         if (charFeatIdsLower.contains("fey-touched")) {
             ensureBoundChoiceSpell("misty-step", "feat:fey-touched:misty-step")
         }
@@ -429,7 +441,7 @@ internal object SpellcastingRules {
             )
         }
 
-        // 2d. Paladin Lv 2+ Paladin's Smite (2024 PHB: Always Prepared Divine Smite + 1/LR Free Cast)
+        // 2d. Paladin Lv 2+ Paladin's Smite & Lv 5+ Faithful Steed (2024 PHB: Always Prepared + 1/LR Free Cast)
         val paladinLvlForSmite = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.level ?: 0
         if (paladinLvlForSmite >= 2) {
             addChoiceSlot(
@@ -441,6 +453,46 @@ internal object SpellcastingRules {
                 spellLevel = 1,
                 grantsFreeCast = true
             )
+        }
+        if (paladinLvlForSmite >= 5) {
+            addChoiceSlot(
+                slotId = "class:paladin:steed:find-steed",
+                sourceType = "class",
+                sourceId = "paladin",
+                sourceName = "Faithful Steed — Find Steed (Fixed 1/LR Free Cast)",
+                spellClassFilter = "fixed:find-steed",
+                spellLevel = 2,
+                grantsFreeCast = true
+            )
+        }
+
+        // 2d2. Warlock Pact of the Tome (2024 PHB: 3 Cantrips + 2 Level 1 Ritual Spells from any class)
+        val hasPactOfTheTome = char.proficiencies?.featureChoices?.values?.any {
+            it.equals("inv-pact-of-the-tome", ignoreCase = true)
+        } == true
+        if (hasPactOfTheTome) {
+            for (cIdx in 1..3) {
+                addChoiceSlot(
+                    slotId = "class:warlock:pact-tome:cantrip:$cIdx",
+                    sourceType = "class",
+                    sourceId = "warlock",
+                    sourceName = "Pact of the Tome — Cantrip $cIdx/3 (Any Class)",
+                    spellClassFilter = "any",
+                    spellLevel = 0,
+                    grantsFreeCast = false
+                )
+            }
+            for (rIdx in 1..2) {
+                addChoiceSlot(
+                    slotId = "class:warlock:pact-tome:ritual:$rIdx",
+                    sourceType = "class",
+                    sourceId = "warlock",
+                    sourceName = "Pact of the Tome — Level 1 Ritual $rIdx/2 (Any Class)",
+                    spellClassFilter = "ritual",
+                    spellLevel = 1,
+                    grantsFreeCast = false
+                )
+            }
         }
 
         // 2e. College of Lore Bard Lv 6+ Magical Discoveries (2024 PHB: 2 Always-Prepared spells/cantrips from Cleric, Druid, or Wizard)
@@ -540,8 +592,18 @@ internal object SpellcastingRules {
     fun get2024PreparedSpellsCap(classId: String, level: Int, subclassId: String?): Int {
         val l = level.coerceIn(1, 20)
         return when (classId.lowercase()) {
-            "bard", "cleric", "druid", "sorcerer", "wizard" -> {
+            "bard", "cleric", "druid" -> {
                 val table = intArrayOf(0, 4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22)
+                table[l]
+            }
+            "sorcerer" -> {
+                // 2024 PHB Sorcerer Prepared Spells: Lv 1 = 2, Lv 2 = 4, Lv 3 = 6 ... Lv 20 = 22
+                val table = intArrayOf(0, 2, 4, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22)
+                table[l]
+            }
+            "wizard" -> {
+                // 2024 PHB Wizard Prepared Spells: Lv 14 = 18, Lv 15 = 19, Lv 16 = 20, Lv 17 = 21, Lv 18 = 22, Lv 19 = 24, Lv 20 = 25
+                val table = intArrayOf(0, 4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 18, 19, 20, 21, 22, 24, 25)
                 table[l]
             }
             "paladin", "ranger" -> {
@@ -552,8 +614,14 @@ internal object SpellcastingRules {
                 val table = intArrayOf(0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15)
                 table[l]
             }
-            "fighter", "rogue" -> {
-                if (l >= 3 && (subclassId?.contains("eldritch", ignoreCase = true) == true || subclassId?.contains("arcane", ignoreCase = true) == true)) {
+            "fighter" -> {
+                if (l >= 3 && subclassId?.contains("eldritch", ignoreCase = true) == true) {
+                    val table = intArrayOf(0, 0, 0, 3, 4, 4, 4, 5, 6, 6, 7, 8, 8, 9, 10, 10, 11, 11, 11, 12, 13)
+                    table[l]
+                } else 0
+            }
+            "rogue" -> {
+                if (l >= 3 && (subclassId?.contains("trickster", ignoreCase = true) == true || subclassId?.contains("arcane", ignoreCase = true) == true)) {
                     val table = intArrayOf(0, 0, 0, 3, 4, 4, 4, 5, 6, 6, 7, 8, 8, 9, 10, 10, 11, 11, 11, 12, 13)
                     table[l]
                 } else 0
@@ -568,8 +636,15 @@ internal object SpellcastingRules {
             "sorcerer" -> if (l >= 10) 6 else if (l >= 4) 5 else 4
             "cleric", "wizard" -> if (l >= 10) 5 else if (l >= 4) 4 else 3
             "bard", "druid", "warlock" -> if (l >= 10) 4 else if (l >= 4) 3 else 2
-            "fighter", "rogue" -> {
-                if (l >= 3 && (subclassId?.contains("eldritch", ignoreCase = true) == true || subclassId?.contains("arcane", ignoreCase = true) == true)) {
+            "fighter" -> {
+                if (l >= 3 && subclassId?.contains("eldritch", ignoreCase = true) == true) {
+                    if (l >= 10) 3 else 2
+                } else 0
+            }
+            "rogue" -> {
+                // 2024 PHB Arcane Trickster: auto-granted Mage Hand (subclass_fixed) + 2 additional cantrips (3 at Lv 10+)
+                // Since knownCantripsCount excludes subclass_fixed spells, cap for player-chosen cantrips is 2 (3 at Lv 10+).
+                if (l >= 3 && (subclassId?.contains("trickster", ignoreCase = true) == true || subclassId?.contains("arcane", ignoreCase = true) == true)) {
                     if (l >= 10) 3 else 2
                 } else 0
             }

@@ -81,13 +81,18 @@ object SpellSlotCalculator {
         var ecl = 0.0
         var warlockLevel = 0
 
+        val standardCasterClasses = classes.filter { it.spellcastingType in setOf("full", "half", "artificer", "third") }
+        val isSingleThirdCaster = standardCasterClasses.size == 1 && standardCasterClasses.first().spellcastingType == "third"
+
         for (info in classes) {
             when (info.spellcastingType) {
                 "full" -> ecl += info.level
-                // D&D 5e (2024): Half-casters (Paladin, Ranger) cast at Lv 1 and round UP
+                // D&D 5e (2024): Half-casters (Paladin, Ranger) cast at Lv 1 and round UP per class
                 "half" -> ecl += ceil(info.level / 2.0)
                 "artificer" -> ecl += ceil(info.level / 2.0)
-                "third" -> ecl += floor(info.level / 3.0)
+                // Single-class Eldritch Knight / Arcane Trickster follows ceil(level/3) at Lv 3+ (reaching 4th-level slots at Lv 19-20);
+                // Multiclassed third-casters divide by 3 rounded down per 2024 PHB p. 45.
+                "third" -> ecl += if (isSingleThirdCaster && info.level >= 3) ceil(info.level / 3.0) else floor(info.level / 3.0)
                 "pact" -> warlockLevel += info.level
             }
         }
