@@ -1058,7 +1058,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "melee_spell",
         "damage": [
           {
@@ -1069,7 +1069,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d8"
-        }
+        },
+        "saveAbility": "WIS",
+        "saveHalfDamage": false
       }
     },
     {
@@ -1896,7 +1898,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -1907,7 +1909,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d8"
-        }
+        },
+        "saveAbility": "CON",
+        "saveHalfDamage": true
       }
     },
     {
@@ -1941,7 +1945,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "auto_damage",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -2963,7 +2967,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "buff",
         "attackType": "melee_spell",
         "damage": [
           {
@@ -3213,7 +3217,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -3224,7 +3228,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d6"
-        }
+        },
+        "saveAbility": "DEX",
+        "saveHalfDamage": true
       }
     },
     {
@@ -4393,7 +4399,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -4404,7 +4410,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d6"
-        }
+        },
+        "saveAbility": "STR",
+        "saveHalfDamage": false
       }
     },
     {
@@ -5094,7 +5102,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -5105,7 +5113,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d6"
-        }
+        },
+        "saveAbility": "DEX",
+        "saveHalfDamage": true
       }
     },
     {
@@ -5343,7 +5353,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "buff",
         "attackType": "melee_spell",
         "damage": [
           {
@@ -6313,7 +6323,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "auto_damage",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -6596,7 +6606,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "auto_damage",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -6888,7 +6898,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -6899,7 +6909,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d8"
-        }
+        },
+        "saveAbility": "DEX",
+        "saveHalfDamage": true
       }
     },
     {
@@ -6972,7 +6984,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -6983,7 +6995,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d10"
-        }
+        },
+        "saveAbility": "CON",
+        "saveHalfDamage": true
       }
     },
     {
@@ -8473,7 +8487,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -8484,7 +8498,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d10"
-        }
+        },
+        "saveAbility": "CON",
+        "saveHalfDamage": true
       }
     },
     {
@@ -8921,7 +8937,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -8932,7 +8948,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d6"
-        }
+        },
+        "saveAbility": "INT",
+        "saveHalfDamage": false
       }
     },
     {
@@ -11138,7 +11156,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "auto_damage",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -12874,7 +12892,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -12885,7 +12903,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d10"
-        }
+        },
+        "saveAbility": "STR",
+        "saveHalfDamage": true
       }
     },
     {
@@ -13074,7 +13094,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -13085,7 +13105,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d8"
-        }
+        },
+        "saveAbility": "DEX",
+        "saveHalfDamage": true
       }
     },
     {
@@ -13147,7 +13169,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -13158,7 +13180,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d6"
-        }
+        },
+        "saveAbility": "CON",
+        "saveHalfDamage": true
       }
     },
     {
@@ -13222,7 +13246,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -13233,7 +13257,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d8"
-        }
+        },
+        "saveAbility": "DEX",
+        "saveHalfDamage": true
       }
     },
     {
@@ -13390,7 +13416,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -13401,7 +13427,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d10"
-        }
+        },
+        "saveAbility": "WIS",
+        "saveHalfDamage": true
       }
     },
     {
@@ -13462,7 +13490,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "ranged_spell",
         "damage": [
           {
@@ -13473,7 +13501,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d8"
-        }
+        },
+        "saveAbility": "STR",
+        "saveHalfDamage": true
       }
     },
     {
@@ -13694,7 +13724,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "save",
         "attackType": "melee_spell",
         "damage": [
           {
@@ -13705,7 +13735,9 @@
         "upcast": {
           "perSlotLevel": 1,
           "bonusDice": "1d6"
-        }
+        },
+        "saveAbility": "WIS",
+        "saveHalfDamage": true
       }
     },
     {

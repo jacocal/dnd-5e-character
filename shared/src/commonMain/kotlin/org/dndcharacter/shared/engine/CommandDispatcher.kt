@@ -66,7 +66,12 @@ internal object CommandDispatcher {
                 val clearedMods = (next.activeModifiers ?: emptyArray()).filterNot {
                     it.getExpiration() == ExpirationTrigger.CONCENTRATION
                 }.toTypedArray()
-                next = next.copy(spells = clearedSpells, activeModifiers = clearedMods)
+                val clearedProfs = if (next.proficiencies?.concentrationSlotLevel != null) {
+                    next.proficiencies!!.copy(concentrationSlotLevel = null)
+                } else {
+                    next.proficiencies
+                }
+                next = next.copy(spells = clearedSpells, activeModifiers = clearedMods, proficiencies = clearedProfs)
             }
             if (dropRage) {
                 val clearedConds = (next.conditions ?: emptyArray()).filterNot {
@@ -148,8 +153,8 @@ internal object CommandDispatcher {
                     char = char.copy(resources = currentRes.toTypedArray())
                 }
 
-                // 3. Apply Self-Healing if spell is a heal, Hit Die is rolled, or Death Save outcomes
-                if (outcome.totalHealing > 0 && req.rollType == "spell") {
+                // 3. Apply Self-Healing if spell/concentration is a heal, Hit Die is rolled, or Death Save outcomes
+                if (outcome.totalHealing > 0 && (req.rollType == "spell" || req.rollType == "concentration")) {
                     val prevHp = char.hpCurrent
                     val newHp = (char.hpCurrent + outcome.totalHealing).coerceAtMost(char.hpMax)
                     char = clearUnconsciousIfRevived(char, prevHp, newHp)
@@ -195,7 +200,20 @@ internal object CommandDispatcher {
                     val cleanedActive = (char.activeModifiers ?: emptyArray()).filter {
                         it.getExpiration() != ExpirationTrigger.CONCENTRATION || it.sourceId == outcome.concentrationSpellId
                     }.toMutableList()
-                    char = char.copy(spells = updatedSpells, activeModifiers = cleanedActive.toTypedArray())
+                    val castSlotLvl = when {
+                        outcome.consumedSlotLevel != null && outcome.consumedSlotLevel > 0 -> outcome.consumedSlotLevel
+                        outcome.consumedPactSlot -> preSheet.spellSlots.pactSlotLevel.coerceAtLeast(1)
+                        req.slotLevel != null && req.slotLevel > 0 -> req.slotLevel
+                        else -> preSheet.knownSpells.find { it.spell.id == outcome.concentrationSpellId }?.spell?.level
+                            ?: catalog.spells.find { it.id == outcome.concentrationSpellId }?.level
+                            ?: 1
+                    }
+                    val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(concentrationSlotLevel = castSlotLvl)
+                    char = char.copy(
+                        spells = updatedSpells,
+                        activeModifiers = cleanedActive.toTypedArray(),
+                        proficiencies = updatedProfs
+                    )
                 }
 
                 if (req.rollType == "spell") {
@@ -246,7 +264,7 @@ internal object CommandDispatcher {
 
                 val evtType = when (req.rollType) {
                     "weapon_attack" -> "attack"
-                    "spell" -> "spell_cast"
+                    "spell", "concentration" -> "spell_cast"
                     else -> "roll"
                 }
                 logEvent(evtType, outcome.title, outcome.summary)
@@ -590,11 +608,12 @@ internal object CommandDispatcher {
                         else -> res
                     }
                 }.toTypedArray()
-                // Expire short-rest buffs AND short-duration combat buffs (Rage, Innate Sorcery)
+                // Expire short-rest buffs AND short-duration combat buffs (Rage, Innate Sorcery, Celestial Revelation)
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     it.getExpiration() == ExpirationTrigger.SHORT_REST ||
                         it.sourceId.equals("rage", ignoreCase = true) ||
-                        it.sourceId.equals("innate-sorcery", ignoreCase = true)
+                        it.sourceId.equals("innate-sorcery", ignoreCase = true) ||
+                        it.sourceId.equals("celestial-revelation", ignoreCase = true)
                 }.toTypedArray()
                 val remainingConds = (char.conditions ?: emptyArray()).filterNot {
                     it.conditionId.equals("raging", ignoreCase = true)
@@ -644,7 +663,8 @@ internal object CommandDispatcher {
                         exp == ExpirationTrigger.SHORT_REST ||
                         exp == ExpirationTrigger.CONCENTRATION ||
                         it.sourceId.equals("rage", ignoreCase = true) ||
-                        it.sourceId.equals("innate-sorcery", ignoreCase = true)
+                        it.sourceId.equals("innate-sorcery", ignoreCase = true) ||
+                        it.sourceId.equals("celestial-revelation", ignoreCase = true)
                 }.toTypedArray()
                 val remainingConds = (char.conditions ?: emptyArray()).filterNot {
                     it.conditionId.equals("raging", ignoreCase = true)
@@ -675,9 +695,15 @@ internal object CommandDispatcher {
                 val totalLvlForHd = resetClasses.sumOf { it.level }.takeIf { it > 0 } ?: char.level.coerceAtLeast(1)
 
                 // Recompute post-rest effective Max HP AFTER expiring Long Rest buffs (e.g., Aid) so hpCurrent never exceeds post-rest hpMax
+                val clearedRestProfs = if (char.proficiencies?.concentrationSlotLevel != null) {
+                    char.proficiencies!!.copy(concentrationSlotLevel = null)
+                } else {
+                    char.proficiencies
+                }
                 val restedDraft = char.copy(
                     classes = resetClasses,
                     spells = clearedSpells,
+                    proficiencies = clearedRestProfs,
                     tempHp = 0,
                     hitDiceMax = totalLvlForHd,
                     hitDiceCurrent = totalLvlForHd,
@@ -779,6 +805,8 @@ internal object CommandDispatcher {
                     var newTempHp = char.tempHp
                     var newUsedPact = char.usedPactSlots
                     var newUsedSlots = char.usedSpellSlots
+                    var updatedSpellsForResource = char.spells
+                    var updatedProfsForResource = char.proficiencies
                     var extraEffectSummary = "${tracked.max - tracked.used - spendAmount}/${tracked.max} uses remaining."
 
                     when (resId) {
@@ -875,6 +903,46 @@ internal object CommandDispatcher {
                             }
                             extraEffectSummary = "Active: +1 Sorcerer Spell Save DC & Advantage on Sorcerer Spell Attacks!"
                         }
+                        "celestial-revelation" -> {
+                            if (activeMods.none { it.sourceId.equals("celestial-revelation", ignoreCase = true) }) {
+                                activeMods.add(
+                                    ActiveModifier(
+                                        sourceId = "celestial-revelation",
+                                        sourceName = "Celestial Revelation",
+                                        modifier = Modifier(type = "state", target = "celestial_revelation", value = 1, duration = "manual_disable"),
+                                        expiresOn = "manual_disable"
+                                    )
+                                )
+                            }
+                            extraEffectSummary = "Active: Once per turn, add +${preSheet.combatStats.proficiencyBonus} Radiant/Necrotic damage on a hit! • $extraEffectSummary"
+                        }
+                        "favored-enemy" -> {
+                            // 2024 PHB Ranger Favored Enemy: Cast Hunter's Mark without expending a Spell Slot (enters Concentration at Level 1)
+                            val hmRule = catalog.spells.find { it.id.equals("hunters-mark", ignoreCase = true) }
+                            val baseSpells = (updatedSpellsForResource?.toList() ?: emptyList()).map { sp ->
+                                sp.copy(isConcentrating = sp.spellId.equals("hunters-mark", ignoreCase = true))
+                            }.toMutableList()
+                            if (baseSpells.none { it.spellId.equals("hunters-mark", ignoreCase = true) }) {
+                                baseSpells.add(
+                                    CharacterSpell(
+                                        characterId = char.id,
+                                        spellId = "hunters-mark",
+                                        prepared = true,
+                                        isRitual = false,
+                                        isConcentrating = true,
+                                        source = "class_fixed",
+                                        alwaysPrepared = true,
+                                        spell = hmRule,
+                                        spellName = hmRule?.name ?: "Hunter's Mark",
+                                        spellLevel = 1
+                                    )
+                                )
+                            }
+                            activeMods.removeAll { it.getExpiration() == ExpirationTrigger.CONCENTRATION }
+                            updatedSpellsForResource = baseSpells.toTypedArray()
+                            updatedProfsForResource = (updatedProfsForResource ?: CharacterProficiencies()).copy(concentrationSlotLevel = 1)
+                            extraEffectSummary = "Cast Hunter's Mark (0 Spell Slots, Concentrating • +1d6 Force on hits) • $extraEffectSummary"
+                        }
                     }
 
                     char = clearUnconsciousIfRevived(
@@ -884,7 +952,9 @@ internal object CommandDispatcher {
                             usedSpellSlots = newUsedSlots,
                             resources = currentList.toTypedArray(),
                             activeModifiers = activeMods.toTypedArray(),
-                            conditions = updatedConditions
+                            conditions = updatedConditions,
+                            spells = updatedSpellsForResource,
+                            proficiencies = updatedProfsForResource
                         ),
                         prevHp,
                         newHp
@@ -919,6 +989,15 @@ internal object CommandDispatcher {
                 val current = (char.conditions?.toList() ?: emptyList())
                 val exists = current.any { it.conditionId.equals(condId, ignoreCase = true) }
                 val ruleCond = catalog.conditions.find { it.id.equals(condId, ignoreCase = true) }
+
+                // Connected Resource Rule: Characters with a tracked Rage resource must spend a Rage charge via USE_RESOURCE("rage") to enter Rage
+                // (Turning Raging OFF manually remains allowed!)
+                if (!exists && condId.equals("raging", ignoreCase = true) &&
+                    preSheet.trackedResources.any { it.resource.id.equals("rage", ignoreCase = true) }
+                ) {
+                    logEvent("condition", "Use Rage Resource to Enter Rage", "Use the Rage resource to enter Rage (cannot toggle ON without spending a use).")
+                    return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                }
 
                 // 2024 PHB: Cannot Rage while wearing Heavy Armor
                 if (!exists && condId.equals("raging", ignoreCase = true) && hasHeavyArmorEquipped(char.inventory)) {
@@ -968,6 +1047,7 @@ internal object CommandDispatcher {
                     "incapacitated", "paralyzed", "stunned", "unconscious", "petrified"
                 )
                 var updatedSpells = char.spells
+                var updatedProfs = char.proficiencies
                 if (breaksConcAndRage) {
                     updatedSpells = (char.spells ?: emptyArray()).map { it.copy(isConcentrating = false) }.toTypedArray()
                     activeMods.removeAll {
@@ -975,12 +1055,16 @@ internal object CommandDispatcher {
                             it.sourceId.equals("rage", ignoreCase = true)
                     }
                     updated.removeAll { it.conditionId.equals("raging", ignoreCase = true) }
+                    if (updatedProfs?.concentrationSlotLevel != null) {
+                        updatedProfs = updatedProfs.copy(concentrationSlotLevel = null)
+                    }
                 }
 
                 char = char.copy(
                     conditions = updated.toTypedArray(),
                     activeModifiers = activeMods.toTypedArray(),
                     spells = updatedSpells,
+                    proficiencies = updatedProfs,
                     exhaustion = nextExhaustion
                 )
                 val concNote = if (breaksConcAndRage && preSheet.concentrationSpellName != null) {
@@ -1181,11 +1265,22 @@ internal object CommandDispatcher {
                         it.copy(isConcentrating = false)
                     }
                 }.toTypedArray()
-                val activeConcSpellId = current.find { it.isConcentrating }?.spellId
+                val activeConcSpell = current.find { it.isConcentrating }
+                val activeConcSpellId = activeConcSpell?.spellId
                 val cleanedActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     it.getExpiration() == ExpirationTrigger.CONCENTRATION && it.sourceId != activeConcSpellId
                 }.toTypedArray()
-                char = char.copy(spells = current, activeModifiers = cleanedActive)
+                val nextConcSlotLvl = if (activeConcSpell != null) {
+                    val baseLvl = activeConcSpell.spell?.level
+                        ?: catalog.spells.find { it.id == activeConcSpell.spellId }?.level
+                        ?: activeConcSpell.spellLevel
+                        ?: 1
+                    (command.intValue ?: baseLvl).coerceAtLeast(baseLvl)
+                } else null
+                val updatedProfs = if (nextConcSlotLvl != null || char.proficiencies?.concentrationSlotLevel != null) {
+                    (char.proficiencies ?: CharacterProficiencies()).copy(concentrationSlotLevel = nextConcSlotLvl)
+                } else char.proficiencies
+                char = char.copy(spells = current, activeModifiers = cleanedActive, proficiencies = updatedProfs)
             }
 
             "ADD_ITEM" -> {

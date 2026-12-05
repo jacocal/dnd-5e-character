@@ -33,7 +33,8 @@ data class CharacterProficiencies(
     val companionHpCurrent: Int? = null,
     val companionCustomName: String? = null,
     val companionVariant: String? = null,
-    val companionUpcastLevel: Int? = null
+    val companionUpcastLevel: Int? = null,
+    val concentrationSlotLevel: Int? = null
 ) {
     // Manual equals/hashCode removed
 }

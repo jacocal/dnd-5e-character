@@ -152,9 +152,18 @@ export function ActionRollComposer({
         (effectiveRollType === "initiative" ? "Initiative Roll" : `${effectiveTargetId.toUpperCase()} Roll`);
 
     const toggleRider = (id: string) => {
-        setSelectedRiderIds((prev) =>
-            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-        );
+        setSelectedRiderIds((prev) => {
+            if (prev.includes(id)) {
+                return prev.filter((x) => x !== id);
+            }
+            let next = [...prev];
+            if (id === "rider-brutal-strike") {
+                next = next.filter((x) => x !== "rider-reckless");
+            } else if (id === "rider-reckless") {
+                next = next.filter((x) => x !== "rider-brutal-strike");
+            }
+            return [...next, id];
+        });
     };
 
     const handleRoll = async (overrideMode?: "SIMULATED" | "PHYSICAL") => {
@@ -219,6 +228,7 @@ export function ActionRollComposer({
     const hasDamageOrHealing =
         effectiveRollType === "weapon_attack" ||
         effectiveRollType === "spell" ||
+        effectiveRollType === "concentration" ||
         effectiveRollType === "hit_die" ||
         effectiveRollType === "custom_dice" ||
         !!matchedAction?.baseDamageDice ||
@@ -232,7 +242,7 @@ export function ActionRollComposer({
                         <DialogTitle className="flex items-center gap-2 text-base font-bold text-white">
                             {effectiveRollType === "weapon_attack" ? (
                                 <Swords className="w-4 h-4 text-amber-400" />
-                            ) : effectiveRollType === "spell" ? (
+                            ) : effectiveRollType === "spell" || effectiveRollType === "concentration" ? (
                                 <Flame className="w-4 h-4 text-purple-400" />
                             ) : (
                                 <Dices className="w-4 h-4 text-indigo-400" />
@@ -240,7 +250,7 @@ export function ActionRollComposer({
                             <span>{title}</span>
                         </DialogTitle>
                         <Badge variant="outline" className="text-[10px] border-indigo-500/40 text-indigo-300 uppercase">
-                            {effectiveRollType.replace("_", " ")}
+                            {effectiveRollType === "concentration" ? "Active Conc. • 0 Slots" : effectiveRollType.replace("_", " ")}
                         </Badge>
                     </div>
                     {matchedAction?.breakdown && (
@@ -352,8 +362,19 @@ export function ActionRollComposer({
                         </div>
                     </div>
 
+                    {effectiveRollType === "concentration" && (
+                        <div className="p-2.5 rounded-lg bg-purple-950/60 border border-purple-500/40 text-purple-200 flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2">
+                                <Sparkles className="w-4 h-4 text-purple-400 shrink-0" />
+                                <span>
+                                    <strong>Active Concentration Follow-Up</strong> — 0 Spell Slots expended; Concentration remains active.
+                                </span>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Versatile 2H, 1/Long Rest Free Cast, Spellcasting Mod to Damage & Spell Slot Upcast Selector */}
-                    {(matchedAction?.versatileDamageDice ||
+                    {effectiveRollType !== "concentration" && (matchedAction?.versatileDamageDice ||
                         matchingGrantSlot ||
                         availableSlotLevels.length > 0 ||
                         (effectiveRollType === "spell" && matchedAction?.baseDamageDice)) && (
