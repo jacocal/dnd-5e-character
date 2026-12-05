@@ -33,8 +33,8 @@ object Leveling {
     }
 
     fun calculateProficiencyBonus(totalLevel: Int): Int {
-        if (totalLevel <= 0) return 2
-        return kotlin.math.ceil(1 + totalLevel / 4.0).toInt()
+        val clamped = totalLevel.coerceIn(1, MAX_LEVEL)
+        return kotlin.math.ceil(1 + clamped / 4.0).toInt()
     }
 
     fun getXpForLevel(level: Int): Int {

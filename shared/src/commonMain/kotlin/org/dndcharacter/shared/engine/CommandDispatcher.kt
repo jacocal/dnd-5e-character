@@ -30,18 +30,82 @@ internal object CommandDispatcher {
             emittedEvents.add(evt)
         }
 
+        fun clearUnconsciousIfRevived(c: Character, prevHp: Int, nextHp: Int): Character {
+            if (prevHp == 0 && nextHp > 0) {
+                val cleanedConds = (c.conditions ?: emptyArray()).filterNot {
+                    it.conditionId.equals("unconscious", ignoreCase = true)
+                }.toTypedArray()
+                return c.copy(
+                    hpCurrent = nextHp,
+                    conditions = cleanedConds,
+                    deathSaveSuccess = 0,
+                    deathSaveFailure = 0
+                )
+            }
+            return c.copy(hpCurrent = nextHp)
+        }
+
+        fun ensureCondition(c: Character, condId: String): Character {
+            val existing = c.conditions ?: emptyArray()
+            if (existing.any { it.conditionId.equals(condId, ignoreCase = true) }) return c
+            val ruleCond = catalog.conditions.find { it.id.equals(condId, ignoreCase = true) }
+            val added = CharacterCondition(
+                id = 0,
+                characterId = c.id,
+                conditionId = condId,
+                condition = ruleCond,
+                conditionName = ruleCond?.name ?: condId.replaceFirstChar { it.uppercase() }
+            )
+            return c.copy(conditions = existing + added)
+        }
+
+        fun dropConcentrationAndRage(c: Character, dropConc: Boolean = true, dropRage: Boolean = true): Character {
+            var next = c
+            if (dropConc) {
+                val clearedSpells = (next.spells ?: emptyArray()).map { it.copy(isConcentrating = false) }.toTypedArray()
+                val clearedMods = (next.activeModifiers ?: emptyArray()).filterNot {
+                    it.getExpiration() == ExpirationTrigger.CONCENTRATION
+                }.toTypedArray()
+                next = next.copy(spells = clearedSpells, activeModifiers = clearedMods)
+            }
+            if (dropRage) {
+                val clearedConds = (next.conditions ?: emptyArray()).filterNot {
+                    it.conditionId.equals("raging", ignoreCase = true)
+                }.toTypedArray()
+                val clearedMods = (next.activeModifiers ?: emptyArray()).filterNot {
+                    it.sourceId.equals("rage", ignoreCase = true)
+                }.toTypedArray()
+                next = next.copy(conditions = clearedConds, activeModifiers = clearedMods)
+            }
+            return next
+        }
+
+        fun hasHeavyArmorEquipped(inv: Array<CharacterInventoryItem>?): Boolean {
+            return (inv ?: emptyArray()).any { entry ->
+                if (!entry.equipped) return@any false
+                val rItem = entry.item ?: catalog.items.find { it.id == entry.itemId }
+                rItem != null && (
+                    rItem.type.contains("heavy", ignoreCase = true) ||
+                        rItem.tags.any { t -> t.equals("armor:heavy", ignoreCase = true) }
+                    )
+            }
+        }
+
         when (command.type.uppercase()) {
             "EXECUTE_ROLL" -> {
                 val req = command.rollRequest ?: return EngineResult(char, preSheet)
                 val outcome = RollResolver.executeRoll(preSheet, req)
                 rollOutcome = outcome
 
-                // 1. Consume Spell Slot, Pact Slot, or 1/Long Rest Free Cast if applicable
+                // 1. Consume Spell Slot, Pact Slot, Item Charges, or 1/Long Rest Free Cast if applicable
                 if (outcome.consumedFreeCastSlotId != null) {
-                    val freeKey = "free:${outcome.consumedFreeCastSlotId}"
-                    val currentSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
-                    currentSlots[freeKey] = 1
-                    char = char.copy(usedSpellSlots = SpellSlotMap(currentSlots))
+                    // 2024 PHB Wizard Lv 18 Spell Mastery is At-Will (does NOT consume a 1/LR counter)
+                    if (!outcome.consumedFreeCastSlotId.startsWith("class:wizard:spell-mastery:")) {
+                        val freeKey = "free:${outcome.consumedFreeCastSlotId}"
+                        val currentSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
+                        currentSlots[freeKey] = 1
+                        char = char.copy(usedSpellSlots = SpellSlotMap(currentSlots))
+                    }
                 } else if (outcome.consumedSlotLevel != null && outcome.consumedSlotLevel > 0) {
                     val lvlKey = outcome.consumedSlotLevel.toString()
                     val currentSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
@@ -50,6 +114,24 @@ internal object CommandDispatcher {
                 }
                 if (outcome.consumedPactSlot) {
                     char = char.copy(usedPactSlots = char.usedPactSlots + 1)
+                }
+
+                // Deduct charges for item-granted spells ("item-spell-<itemId>-<spellId>")
+                if (req.rollType == "spell" && req.targetId.startsWith("item-spell-")) {
+                    val invList = (char.inventory?.toList() ?: emptyList()).toMutableList()
+                    for (i in invList.indices) {
+                        val entry = invList[i]
+                        val rItem = entry.item ?: catalog.items.find { it.id == entry.itemId }
+                        val matchedGs = rItem?.mechanics?.grantedSpells?.find { gs ->
+                            "item-spell-${rItem.id}-${gs.spellId}" == req.targetId
+                        }
+                        if (matchedGs != null && (rItem.usesMax ?: 0) > 0) {
+                            val curr = entry.currentUses ?: rItem.uses ?: rItem.usesMax ?: 0
+                            invList[i] = entry.copy(currentUses = (curr - matchedGs.chargeCost).coerceAtLeast(0))
+                            char = char.copy(inventory = invList.toTypedArray())
+                            break
+                        }
+                    }
                 }
 
                 // 2. Consume Class Resources if applicable
@@ -68,26 +150,30 @@ internal object CommandDispatcher {
 
                 // 3. Apply Self-Healing if spell is a heal, Hit Die is rolled, or Death Save outcomes
                 if (outcome.totalHealing > 0 && req.rollType == "spell") {
+                    val prevHp = char.hpCurrent
                     val newHp = (char.hpCurrent + outcome.totalHealing).coerceAtMost(char.hpMax)
-                    char = char.copy(hpCurrent = newHp, deathSaveSuccess = 0, deathSaveFailure = 0)
+                    char = clearUnconsciousIfRevived(char, prevHp, newHp)
                 }
                 if (req.rollType.equals("hit_die", ignoreCase = true)) {
                     if (char.hitDiceCurrent > 0) {
+                        val prevHp = char.hpCurrent
                         val newHp = (char.hpCurrent + outcome.totalHealing).coerceAtMost(char.hpMax)
                         val updatedClasses = CombatRules.incrementClassHitDiceUsed(char.classes, req.targetId)
-                        char = char.copy(
-                            classes = updatedClasses,
-                            hitDiceCurrent = (char.hitDiceCurrent - 1).coerceAtLeast(0),
-                            hpCurrent = newHp,
-                            deathSaveSuccess = if (newHp > 0) 0 else char.deathSaveSuccess,
-                            deathSaveFailure = if (newHp > 0) 0 else char.deathSaveFailure
+                        char = clearUnconsciousIfRevived(
+                            char.copy(
+                                classes = updatedClasses,
+                                hitDiceCurrent = (char.hitDiceCurrent - 1).coerceAtLeast(0)
+                            ),
+                            prevHp,
+                            newHp
                         )
                     }
                 }
                 if (req.rollType.equals("death_save", ignoreCase = true)) {
                     when {
                         outcome.isCriticalHit -> {
-                            char = char.copy(hpCurrent = max(1, char.hpCurrent), deathSaveSuccess = 0, deathSaveFailure = 0)
+                            val prevHp = char.hpCurrent
+                            char = clearUnconsciousIfRevived(char, prevHp, max(1, prevHp))
                         }
                         outcome.isCriticalFail -> {
                             char = char.copy(deathSaveFailure = (char.deathSaveFailure + 2).coerceAtMost(3))
@@ -107,14 +193,23 @@ internal object CommandDispatcher {
                         sp.copy(isConcentrating = sp.spellId == outcome.concentrationSpellId)
                     }.toTypedArray()
                     val cleanedActive = (char.activeModifiers ?: emptyArray()).filter {
-                        it.expiresOn != "concentration" || it.sourceId == outcome.concentrationSpellId
+                        it.getExpiration() != ExpirationTrigger.CONCENTRATION || it.sourceId == outcome.concentrationSpellId
                     }.toMutableList()
                     char = char.copy(spells = updatedSpells, activeModifiers = cleanedActive.toTypedArray())
                 }
 
                 if (req.rollType == "spell") {
-                    val castSpell = preSheet.knownSpells.find { it.spell.id == req.targetId }?.spell
-                        ?: catalog.spells.find { it.id == req.targetId }
+                    val itemSpellId = if (req.targetId.startsWith("item-spell-")) {
+                        char.inventory?.firstNotNullOfOrNull { entry ->
+                            val rItem = entry.item ?: catalog.items.find { it.id == entry.itemId }
+                            rItem?.mechanics?.grantedSpells?.find { gs ->
+                                "item-spell-${rItem.id}-${gs.spellId}" == req.targetId
+                            }?.spellId
+                        }
+                    } else null
+                    val lookupId = itemSpellId ?: req.targetId
+                    val castSpell = preSheet.knownSpells.find { it.spell.id == lookupId }?.spell
+                        ?: catalog.spells.find { it.id == lookupId }
                     val appliedMods = castSpell?.mechanics?.appliesModifiers
                     if (!appliedMods.isNullOrEmpty()) {
                         val baseLvl = castSpell.level
@@ -161,17 +256,20 @@ internal object CommandDispatcher {
                 val rawInputDmg = (command.amount ?: 0).coerceAtLeast(0)
                 val dmgType = (command.damageType ?: "physical").lowercase()
                 val isPhysicalDmg = dmgType in listOf("physical", "bludgeoning", "piercing", "slashing")
+                // 2024 PHB Heavy Armor Master: applies to B/P/S damage from attacks (boolValue == false marks non-attack damage)
+                val isAttackDamage = command.boolValue != false
+                val isCriticalHitDamage = command.boolValue2 == true
                 val hasHeavyArmorMaster = char.feats?.any { it.id.equals("heavy-armor-master", ignoreCase = true) } == true
-                val wearingHeavyArmor = preSheet.inventoryItems.any {
-                    it.equipped && (it.item.type.contains("heavy", ignoreCase = true) || it.item.tags.any { t -> t.equals("armor:heavy", ignoreCase = true) })
-                }
-                val hamReduction = if (hasHeavyArmorMaster && wearingHeavyArmor && isPhysicalDmg && rawInputDmg > 0) {
+                val wearingHeavyArmor = hasHeavyArmorEquipped(char.inventory)
+                val hamReduction = if (hasHeavyArmorMaster && wearingHeavyArmor && isPhysicalDmg && isAttackDamage && rawInputDmg > 0) {
                     preSheet.combatStats.proficiencyBonus
                 } else 0
                 val afterHamDmg = (rawInputDmg - hamReduction).coerceAtLeast(0)
 
-                val isRaging = preSheet.activeConditions.any { it.condition.id.equals("raging", ignoreCase = true) } ||
-                    (char.activeModifiers?.any { it.sourceId == "rage" } == true)
+                val isRaging = !wearingHeavyArmor && (
+                    preSheet.activeConditions.any { it.condition.id.equals("raging", ignoreCase = true) } ||
+                        (char.activeModifiers?.any { it.sourceId == "rage" } == true)
+                    )
                 val isPetrified = preSheet.activeConditions.any { it.condition.id.equals("petrified", ignoreCase = true) }
                 val isDwarf = char.raceId.startsWith("dwarf", ignoreCase = true) ||
                     (char.traits?.any { it.id.contains("dwarven-resilience", ignoreCase = true) } == true)
@@ -218,7 +316,7 @@ internal object CommandDispatcher {
                     }
                 }
 
-                // Collect dynamic damage resistances/immunities/vulnerabilities from explicit character fields & trait/feat/item modifiers
+                // Collect dynamic damage resistances/immunities/vulnerabilities from explicit character fields, gear, activeModifiers, traits, feats & races
                 val activeEquippedGear = preSheet.inventoryItems.filter {
                     it.equipped && (!it.item.requiresAttunement || it.isAttuned)
                 }
@@ -228,15 +326,29 @@ internal object CommandDispatcher {
                 val itemResistanceSource = activeEquippedGear.firstOrNull { inv ->
                     inv.item.mechanics?.resistances?.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) } == true
                 }
-                val hasExplicitImmunity = itemImmunitySource != null || char.immunities.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
-                val hasExplicitResistance = itemResistanceSource != null || char.resistances.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
-                val hasExplicitVulnerability = char.vulnerabilities.any { it.equals(dmgType, ignoreCase = true) }
-                val traitResMatch = (char.traits ?: emptyArray()).any { tr ->
-                    (tr.modifiers ?: catalog.traits.find { it.id == tr.id }?.modifiers ?: emptyArray()).any { m ->
-                        m.type.equals("damage_resistance", ignoreCase = true) &&
-                            (m.target.equals(dmgType, ignoreCase = true) || m.target.equals("all", ignoreCase = true))
+                val dynamicModifiers = buildList<Modifier> {
+                    (char.activeModifiers ?: emptyArray()).forEach { add(it.modifier) }
+                    (char.traits ?: emptyArray()).forEach { tr ->
+                        (tr.modifiers ?: catalog.traits.find { it.id == tr.id }?.modifiers ?: emptyArray()).forEach { add(it) }
                     }
+                    (char.feats ?: emptyArray()).forEach { ft ->
+                        (ft.modifiers ?: catalog.feats.find { it.id == ft.id }?.modifiers ?: emptyArray()).forEach { add(it) }
+                    }
+                    catalog.races.find { it.id.equals(char.raceId, ignoreCase = true) }?.modifiers?.forEach { add(it) }
                 }
+                val dynamicImmMatch = dynamicModifiers.any { m ->
+                    m.type.equals("damage_immunity", ignoreCase = true) &&
+                        (m.target.equals(dmgType, ignoreCase = true) || m.target.equals("all", ignoreCase = true))
+                }
+                val dynamicResMatch = dynamicModifiers.any { m ->
+                    m.type.equals("damage_resistance", ignoreCase = true) &&
+                        (m.target.equals(dmgType, ignoreCase = true) || m.target.equals("all", ignoreCase = true))
+                }
+                val hasExplicitImmunity = itemImmunitySource != null || dynamicImmMatch ||
+                    char.immunities.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
+                val hasExplicitResistance = itemResistanceSource != null || dynamicResMatch ||
+                    char.resistances.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
+                val hasExplicitVulnerability = char.vulnerabilities.any { it.equals(dmgType, ignoreCase = true) }
 
                 val resistReason = when {
                     itemImmunitySource != null -> "Item Immunity (${itemImmunitySource.item.name})"
@@ -246,10 +358,10 @@ internal object CommandDispatcher {
                     isDwarf && dmgType == "poison" -> "Dwarven Resilience (Poison Resistance)"
                     isAasimar && (dmgType == "necrotic" || dmgType == "radiant") -> "Celestial Resistance (${dmgType.replaceFirstChar { it.uppercase() }})"
                     tieflingElement != null && dmgType == tieflingElement -> "Fiendish Legacy (${tieflingElement.replaceFirstChar { it.uppercase() }} Resistance)"
-                    dragonbornElement != null && dmgType == dragonbornElement -> "Draconic Resistance (${dragonbornElement.replaceFirstChar { it.uppercase() }})"
+                    dragonbornElement != null && dmgType == dragonbornElement -> "Draconic Resistance (${dragonbornElement.replaceFirstChar { it.uppercase() }} Resistance)"
                     subclassResistReason != null -> subclassResistReason
                     itemResistanceSource != null -> "Item Resistance (${itemResistanceSource.item.name})"
-                    hasExplicitResistance || traitResMatch -> "Damage Resistance (${dmgType.replaceFirstChar { it.uppercase() }})"
+                    hasExplicitResistance -> "Damage Resistance (${dmgType.replaceFirstChar { it.uppercase() }})"
                     else -> null
                 }
                 val rawDmg = when {
@@ -269,14 +381,20 @@ internal object CommandDispatcher {
                     newTemp -= absorbed
                     remaining -= absorbed
                 }
-                var newHp = (char.hpCurrent - remaining).coerceAtLeast(0)
 
-                // Orc / Half-Orc Relentless Endurance (Drop to 1 HP instead of 0 HP once per Long Rest)
+                val prevHp = char.hpCurrent
+                // 2024 PHB Massive Damage Instant Death: leftover damage after reaching 0 HP >= HP Max
+                val massiveDamageDeath = char.hpMax > 0 && remaining > 0 && (remaining - prevHp) >= char.hpMax
+                var newHp = (prevHp - remaining).coerceAtLeast(0)
+                var addedDeathFailures = 0
+                var droppedToZero = false
+
+                // Orc / Half-Orc Relentless Endurance (Drop to 1 HP instead of 0 HP once per Long Rest; blocked by Massive Damage Instant Death per 2024 PHB p. 195)
                 val hasRelentlessEndurance = char.raceId.contains("orc", ignoreCase = true) ||
                     (char.traits?.any { it.id.contains("relentless-endurance", ignoreCase = true) } == true)
                 val relentlessUsed = (char.usedSpellSlots?.slots?.get("free:relentless-endurance") ?: 0) > 0
                 var relentlessTriggered = false
-                if (newHp == 0 && char.hpCurrent > 0 && hasRelentlessEndurance && !relentlessUsed) {
+                if (!massiveDamageDeath && newHp == 0 && prevHp > 0 && hasRelentlessEndurance && !relentlessUsed) {
                     newHp = 1
                     relentlessTriggered = true
                     val updatedSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
@@ -285,6 +403,20 @@ internal object CommandDispatcher {
                 }
 
                 char = char.copy(hpCurrent = newHp, tempHp = newTemp)
+
+                if (massiveDamageDeath) {
+                    char = dropConcentrationAndRage(char, dropConc = true, dropRage = true)
+                    char = ensureCondition(char, "unconscious").copy(deathSaveFailure = 3)
+                } else if (prevHp == 0 && remaining > 0) {
+                    // 2024 PHB: Taking damage at 0 HP inflicts 1 Death Save failure (2 on a Critical Hit)
+                    addedDeathFailures = if (isCriticalHitDamage) 2 else 1
+                    char = char.copy(deathSaveFailure = (char.deathSaveFailure + addedDeathFailures).coerceAtMost(3))
+                } else if (prevHp > 0 && newHp == 0) {
+                    // Dropping to 0 HP automatically applies Unconscious, breaks Concentration (no save!) & ends Rage
+                    droppedToZero = true
+                    char = dropConcentrationAndRage(char, dropConc = true, dropRage = true)
+                    char = ensureCondition(char, "unconscious")
+                }
 
                 val extraNotes = buildList {
                     if (hamReduction > 0) add("Heavy Armor Master (-$hamReduction dmg)")
@@ -295,12 +427,15 @@ internal object CommandDispatcher {
                         if (hasExplicitVulnerability) add("Vulnerability (${dmgType.replaceFirstChar { it.uppercase() }}) doubled damage")
                     }
                     if (relentlessTriggered) add("Relentless Endurance Triggered (1 HP instead of 0)!")
+                    if (massiveDamageDeath) add("MASSIVE DAMAGE — INSTANT DEATH (3/3 Death Save Failures)!")
+                    if (addedDeathFailures > 0) add("Damage at 0 HP: +$addedDeathFailures Death Save Failure(s) (${char.deathSaveFailure}/3)!")
+                    if (droppedToZero) add("Dropped to 0 HP: Unconscious (Concentration & Rage ended)")
                 }.joinToString(" • ")
 
-                // Check if concentrating on a spell -> trigger Concentration Save DC = max(10, damage / 2)
+                // Check if concentrating on a spell -> trigger Concentration Save DC = min(30, max(10, damage / 2)) ONLY when still > 0 HP
                 val concSpell = preSheet.knownSpells.find { it.isConcentrating }
-                if (concSpell != null && rawDmg > 0) {
-                    concDcRequired = max(10, rawDmg / 2)
+                if (concSpell != null && rawDmg > 0 && newHp > 0 && !massiveDamageDeath) {
+                    concDcRequired = min(30, max(10, rawDmg / 2))
                     logEvent(
                         "damage",
                         "Took $rawDmg Damage (Concentration Check!)",
@@ -309,7 +444,7 @@ internal object CommandDispatcher {
                 } else {
                     logEvent(
                         "damage",
-                        "Took $rawDmg Damage",
+                        if (massiveDamageDeath) "Took $rawDmg Damage (Instant Death!)" else "Took $rawDmg Damage",
                         "HP: ${char.hpCurrent}/${char.hpMax} (Temp HP: $newTemp)${if (extraNotes.isNotEmpty()) " • $extraNotes" else ""}"
                     )
                 }
@@ -317,20 +452,18 @@ internal object CommandDispatcher {
 
             "HEAL" -> {
                 val healAmt = (command.amount ?: 0).coerceAtLeast(0)
-                val wasZero = char.hpCurrent == 0
+                val prevHp = char.hpCurrent
                 val newHp = (char.hpCurrent + healAmt).coerceAtMost(char.hpMax)
-                char = char.copy(
-                    hpCurrent = newHp,
-                    deathSaveSuccess = if (wasZero && newHp > 0) 0 else char.deathSaveSuccess,
-                    deathSaveFailure = if (wasZero && newHp > 0) 0 else char.deathSaveFailure
-                )
+                char = clearUnconsciousIfRevived(char, prevHp, newHp)
                 logEvent("heal", "Healed $healAmt HP", "HP restored to ${char.hpCurrent}/${char.hpMax}")
             }
 
             "SET_TEMP_HP" -> {
                 val amt = (command.amount ?: 0).coerceAtLeast(0)
-                char = char.copy(tempHp = amt)
-                logEvent("heal", "Temporary HP Set", "Temporary HP is now $amt")
+                // 2024 PHB: Temp HP does not stack; keep the higher value unless clearing (0) or explicit override (boolValue == true)
+                val nextTemp = if (amt == 0 || command.boolValue == true) amt else max(char.tempHp, amt)
+                char = char.copy(tempHp = nextTemp)
+                logEvent("heal", "Temporary HP Set", "Temporary HP is now $nextTemp")
             }
 
             "SET_DEATH_SAVES" -> {
@@ -404,14 +537,16 @@ internal object CommandDispatcher {
                     }
                     rollOutcome = outcome
                     val healed = outcome.totalHealing
+                    val prevHp = char.hpCurrent
                     val newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
                     val updatedClasses = CombatRules.incrementClassHitDiceUsed(char.classes, targetClsId)
-                    char = char.copy(
-                        classes = updatedClasses,
-                        hitDiceCurrent = (char.hitDiceCurrent - 1).coerceAtLeast(0),
-                        hpCurrent = newHp,
-                        deathSaveSuccess = if (newHp > 0) 0 else char.deathSaveSuccess,
-                        deathSaveFailure = if (newHp > 0) 0 else char.deathSaveFailure
+                    char = clearUnconsciousIfRevived(
+                        char.copy(
+                            classes = updatedClasses,
+                            hitDiceCurrent = (char.hitDiceCurrent - 1).coerceAtLeast(0)
+                        ),
+                        prevHp,
+                        newHp
                     )
                     logEvent(
                         "heal",
@@ -455,9 +590,18 @@ internal object CommandDispatcher {
                         else -> res
                     }
                 }.toTypedArray()
-                val remainingActive = (char.activeModifiers ?: emptyArray()).filter {
-                    it.getExpiration() != ExpirationTrigger.SHORT_REST
+                // Expire short-rest buffs AND short-duration combat buffs (Rage, Innate Sorcery)
+                val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
+                    it.getExpiration() == ExpirationTrigger.SHORT_REST ||
+                        it.sourceId.equals("rage", ignoreCase = true) ||
+                        it.sourceId.equals("innate-sorcery", ignoreCase = true)
                 }.toTypedArray()
+                val remainingConds = (char.conditions ?: emptyArray()).filterNot {
+                    it.conditionId.equals("raging", ignoreCase = true)
+                }.toTypedArray()
+                // 2024 PHB Wizard Lv 20 Signature Spells recharge on Short Rest as well as Long Rest
+                val updatedUsedSlots = (char.usedSpellSlots?.slots ?: emptyMap())
+                    .filterKeys { !it.startsWith("free:class:wizard:signature-spell:") }
                 val rechargedInv = (char.inventory ?: emptyArray()).map { inv ->
                     val rItem = inv.item ?: catalog.items.find { it.id == inv.itemId }
                     val maxU = rItem?.usesMax
@@ -467,9 +611,11 @@ internal object CommandDispatcher {
                     } else inv
                 }.toTypedArray()
                 char = char.copy(
+                    usedSpellSlots = SpellSlotMap(updatedUsedSlots),
                     usedPactSlots = 0,
                     resources = newResources,
                     activeModifiers = remainingActive,
+                    conditions = remainingConds,
                     inventory = rechargedInv
                 )
                 logEvent(
@@ -480,11 +626,28 @@ internal object CommandDispatcher {
             }
 
             "LONG_REST" -> {
+                // 2024 PHB: A creature must have at least 1 HP (and < 6 Exhaustion) to gain the benefits of a Long Rest (DM override via boolValue == true)
+                if ((char.hpCurrent == 0 || char.exhaustion >= 6) && command.boolValue != true) {
+                    logEvent(
+                        "rest",
+                        "Cannot Complete Long Rest",
+                        if (char.exhaustion >= 6) "Character has Exhaustion Level 6 (Dead)." else "Character must have at least 1 HP to benefit from a Long Rest."
+                    )
+                    return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                }
                 val newResources = (char.resources ?: emptyArray()).map { it.copy(usedUses = 0) }.toTypedArray()
                 val resetClasses = (char.classes ?: emptyArray()).map { it.copy(hitDiceUsed = 0) }.toTypedArray()
-                val remainingActive = (char.activeModifiers ?: emptyArray()).filter {
+                val clearedSpells = (char.spells ?: emptyArray()).map { it.copy(isConcentrating = false) }.toTypedArray()
+                val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     val exp = it.getExpiration()
-                    exp != ExpirationTrigger.LONG_REST && exp != ExpirationTrigger.SHORT_REST
+                    exp == ExpirationTrigger.LONG_REST ||
+                        exp == ExpirationTrigger.SHORT_REST ||
+                        exp == ExpirationTrigger.CONCENTRATION ||
+                        it.sourceId.equals("rage", ignoreCase = true) ||
+                        it.sourceId.equals("innate-sorcery", ignoreCase = true)
+                }.toTypedArray()
+                val remainingConds = (char.conditions ?: emptyArray()).filterNot {
+                    it.conditionId.equals("raging", ignoreCase = true)
                 }.toTypedArray()
                 val rechargedInv = (char.inventory ?: emptyArray()).map { inv ->
                     val rItem = inv.item ?: catalog.items.find { it.id == inv.itemId }
@@ -509,11 +672,15 @@ internal object CommandDispatcher {
                 val isHumanResourceful = char.raceId.startsWith("human", ignoreCase = true) ||
                     (char.traits?.any { it.id.contains("resourceful", ignoreCase = true) } == true)
                 val nextInspiration = if (isHumanResourceful) true else char.inspiration
-                char = char.copy(
+                val totalLvlForHd = resetClasses.sumOf { it.level }.takeIf { it > 0 } ?: char.level.coerceAtLeast(1)
+
+                // Recompute post-rest effective Max HP AFTER expiring Long Rest buffs (e.g., Aid) so hpCurrent never exceeds post-rest hpMax
+                val restedDraft = char.copy(
                     classes = resetClasses,
-                    hpCurrent = char.hpMax,
+                    spells = clearedSpells,
                     tempHp = 0,
-                    hitDiceCurrent = char.hitDiceMax,
+                    hitDiceMax = totalLvlForHd,
+                    hitDiceCurrent = totalLvlForHd,
                     deathSaveSuccess = 0,
                     deathSaveFailure = 0,
                     exhaustion = newExh,
@@ -522,18 +689,26 @@ internal object CommandDispatcher {
                     usedPactSlots = 0,
                     resources = newResources,
                     activeModifiers = remainingActive,
+                    conditions = remainingConds,
                     inventory = rechargedInv
                 )
+                val postRestMaxHp = GameEngine.resolve(restedDraft, catalog).character.hpMax
+                char = restedDraft.copy(hpCurrent = postRestMaxHp, hpMax = postRestMaxHp)
                 logEvent(
                     "rest",
                     "Completed Long Rest (2024 Rules)",
-                    "Restored full HP (${char.hpMax}), all ${char.hitDiceMax} Hit Dice, Spell Slots, Charged Gear & Class Resources${if (isHumanResourceful) " • Human Resourceful: Gained Heroic Inspiration!" else ""}."
+                    "Restored full HP ($postRestMaxHp), all $totalLvlForHd Hit Dice, Spell Slots, Charged Gear & Class Resources${if (isHumanResourceful) " • Human Resourceful: Gained Heroic Inspiration!" else ""}."
                 )
             }
 
             "USE_RESOURCE" -> {
                 val resId = command.targetId ?: return EngineResult(char, preSheet)
                 val tracked = preSheet.trackedResources.find { it.resource.id == resId } ?: return EngineResult(char, preSheet)
+                // 2024 PHB: Barbarian cannot enter Rage while wearing Heavy Armor
+                if (resId == "rage" && hasHeavyArmorEquipped(char.inventory)) {
+                    logEvent("resource", "Cannot Rage in Heavy Armor", "2024 PHB: You cannot enter Rage while wearing Heavy Armor.")
+                    return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                }
                 if (tracked.used < tracked.max) {
                     val currentList = (char.resources?.toList() ?: emptyList()).toMutableList()
                     val idx = currentList.indexOfFirst { it.resourceId == resId }
@@ -599,7 +774,9 @@ internal object CommandDispatcher {
                     }
 
                     // Execute Automatic Mechanical Effects for Healing / Slot Recovery / Buff Class Resources
+                    val prevHp = char.hpCurrent
                     var newHp = char.hpCurrent
+                    var newTempHp = char.tempHp
                     var newUsedPact = char.usedPactSlots
                     var newUsedSlots = char.usedSpellSlots
                     var extraEffectSummary = "${tracked.max - tracked.used - spendAmount}/${tracked.max} uses remaining."
@@ -651,6 +828,22 @@ internal object CommandDispatcher {
                             newUsedPact = (char.usedPactSlots - rec).coerceAtLeast(0)
                             extraEffectSummary = "Recovered $rec Pact Magic Slot(s)!"
                         }
+                        "sorcerous-restoration" -> {
+                            // 2024 PHB Sorcerer Lv 5+: Regain expended Sorcery Points up to floor(Sorcerer level / 2)
+                            val sorcLvl = char.classes?.find { it.classId == "sorcerer" }?.level ?: char.level
+                            val rec = (sorcLvl / 2).coerceAtLeast(1)
+                            val spIdx = currentList.indexOfFirst { it.resourceId == "sorcery-points" }
+                            if (spIdx >= 0) {
+                                currentList[spIdx] = currentList[spIdx].copy(usedUses = (currentList[spIdx].usedUses - rec).coerceAtLeast(0))
+                            }
+                            extraEffectSummary = "Restored up to $rec Sorcery Point(s)!"
+                        }
+                        "adrenaline-rush" -> {
+                            // 2024 PHB Orc Adrenaline Rush: Dash as Bonus Action & gain Temp HP equal to PB
+                            val pbGrant = preSheet.combatStats.proficiencyBonus
+                            newTempHp = max(char.tempHp, pbGrant)
+                            extraEffectSummary = "Dashed & gained $pbGrant Temp HP (now $newTempHp Temp HP) • $extraEffectSummary"
+                        }
                         "arcane-recovery" -> {
                             val wizLvl = char.classes?.find { it.classId == "wizard" }?.level ?: char.level
                             var budget = ceil(wizLvl / 2.0).toInt().coerceAtLeast(1)
@@ -684,15 +877,17 @@ internal object CommandDispatcher {
                         }
                     }
 
-                    char = char.copy(
-                        hpCurrent = newHp,
-                        deathSaveSuccess = if (newHp > 0 && char.hpCurrent == 0) 0 else char.deathSaveSuccess,
-                        deathSaveFailure = if (newHp > 0 && char.hpCurrent == 0) 0 else char.deathSaveFailure,
-                        usedPactSlots = newUsedPact,
-                        usedSpellSlots = newUsedSlots,
-                        resources = currentList.toTypedArray(),
-                        activeModifiers = activeMods.toTypedArray(),
-                        conditions = updatedConditions
+                    char = clearUnconsciousIfRevived(
+                        char.copy(
+                            tempHp = newTempHp,
+                            usedPactSlots = newUsedPact,
+                            usedSpellSlots = newUsedSlots,
+                            resources = currentList.toTypedArray(),
+                            activeModifiers = activeMods.toTypedArray(),
+                            conditions = updatedConditions
+                        ),
+                        prevHp,
+                        newHp
                     )
                     logEvent("resource", "Used ${tracked.resource.name}", extraEffectSummary)
                 }
@@ -724,6 +919,13 @@ internal object CommandDispatcher {
                 val current = (char.conditions?.toList() ?: emptyList())
                 val exists = current.any { it.conditionId.equals(condId, ignoreCase = true) }
                 val ruleCond = catalog.conditions.find { it.id.equals(condId, ignoreCase = true) }
+
+                // 2024 PHB: Cannot Rage while wearing Heavy Armor
+                if (!exists && condId.equals("raging", ignoreCase = true) && hasHeavyArmorEquipped(char.inventory)) {
+                    logEvent("condition", "Cannot Rage in Heavy Armor", "2024 PHB: You cannot enter Rage while wearing Heavy Armor.")
+                    return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                }
+
                 val updated = if (exists) {
                     current.filter { !it.conditionId.equals(condId, ignoreCase = true) }
                 } else {
@@ -734,10 +936,10 @@ internal object CommandDispatcher {
                         condition = ruleCond,
                         conditionName = ruleCond?.name ?: condId
                     )
-                }
+                }.toMutableList()
 
                 // Sync Raging Condition with Rage Active Modifiers
-                var activeMods = (char.activeModifiers?.toList() ?: emptyList()).toMutableList()
+                val activeMods = (char.activeModifiers?.toList() ?: emptyList()).toMutableList()
                 if (condId.equals("raging", ignoreCase = true)) {
                     if (exists) {
                         activeMods.removeAll { it.sourceId.equals("rage", ignoreCase = true) }
@@ -755,22 +957,33 @@ internal object CommandDispatcher {
                     }
                 }
 
-                // 2024 PHB: Incapacitated (and Paralyzed/Stunned/Unconscious/Petrified) immediately breaks Concentration!
-                val breaksConcentration = !exists && condId.lowercase() in setOf(
+                // Sync Exhaustion condition badge with char.exhaustion level (0 <-> 1)
+                var nextExhaustion = char.exhaustion
+                if (condId.equals("exhaustion", ignoreCase = true)) {
+                    nextExhaustion = if (exists) 0 else max(1, char.exhaustion)
+                }
+
+                // 2024 PHB: Incapacitated (and Paralyzed/Stunned/Unconscious/Petrified) immediately breaks BOTH Concentration AND Rage!
+                val breaksConcAndRage = !exists && condId.lowercase() in setOf(
                     "incapacitated", "paralyzed", "stunned", "unconscious", "petrified"
                 )
                 var updatedSpells = char.spells
-                if (breaksConcentration) {
+                if (breaksConcAndRage) {
                     updatedSpells = (char.spells ?: emptyArray()).map { it.copy(isConcentrating = false) }.toTypedArray()
-                    activeMods.removeAll { it.expiresOn.equals("concentration", ignoreCase = true) }
+                    activeMods.removeAll {
+                        it.getExpiration() == ExpirationTrigger.CONCENTRATION ||
+                            it.sourceId.equals("rage", ignoreCase = true)
+                    }
+                    updated.removeAll { it.conditionId.equals("raging", ignoreCase = true) }
                 }
 
                 char = char.copy(
                     conditions = updated.toTypedArray(),
                     activeModifiers = activeMods.toTypedArray(),
-                    spells = updatedSpells
+                    spells = updatedSpells,
+                    exhaustion = nextExhaustion
                 )
-                val concNote = if (breaksConcentration && preSheet.concentrationSpellName != null) {
+                val concNote = if (breaksConcAndRage && preSheet.concentrationSpellName != null) {
                     " • Lost Concentration on ${preSheet.concentrationSpellName}!"
                 } else ""
                 logEvent("condition", "${if (exists) "Removed" else "Applied"} Condition: ${ruleCond?.name ?: condId}", (ruleCond?.description ?: "") + concNote)
@@ -779,7 +992,14 @@ internal object CommandDispatcher {
             "SET_EXHAUSTION" -> {
                 val lvl = (command.intValue ?: 0).coerceIn(0, 6)
                 char = char.copy(exhaustion = lvl)
-                logEvent("condition", "Exhaustion Level $lvl", "d20 Tests penalty: -${lvl * 2}, Speed penalty: -${lvl * 5} ft.")
+                if (lvl >= 6) {
+                    // 2024 PHB: Exhaustion Level 6 = Death
+                    char = dropConcentrationAndRage(char, dropConc = true, dropRage = true)
+                    char = ensureCondition(char, "unconscious").copy(hpCurrent = 0, deathSaveFailure = 3)
+                    logEvent("condition", "Exhaustion Level 6 — Death!", "2024 PHB: Reaching Exhaustion Level 6 kills the character (0 HP, 3/3 Death Save Failures).")
+                } else {
+                    logEvent("condition", "Exhaustion Level $lvl", "d20 Tests penalty: -${lvl * 2}, Speed penalty: -${lvl * 5} ft.")
+                }
             }
 
             "TOGGLE_INSPIRATION" -> {
@@ -961,7 +1181,11 @@ internal object CommandDispatcher {
                         it.copy(isConcentrating = false)
                     }
                 }.toTypedArray()
-                char = char.copy(spells = current)
+                val activeConcSpellId = current.find { it.isConcentrating }?.spellId
+                val cleanedActive = (char.activeModifiers ?: emptyArray()).filterNot {
+                    it.getExpiration() == ExpirationTrigger.CONCENTRATION && it.sourceId != activeConcSpellId
+                }.toTypedArray()
+                char = char.copy(spells = current, activeModifiers = cleanedActive)
             }
 
             "ADD_ITEM" -> {
@@ -1055,6 +1279,10 @@ internal object CommandDispatcher {
                         )
                     }
                     char = char.copy(inventory = current.toTypedArray())
+                    // 2024 PHB: Equipping Heavy Armor immediately ends Rage
+                    if (equip == true && hasHeavyArmorEquipped(char.inventory)) {
+                        char = dropConcentrationAndRage(char, dropConc = false, dropRage = true)
+                    }
                 }
             }
 
@@ -1177,21 +1405,33 @@ internal object CommandDispatcher {
             }
 
             "SET_LEVEL" -> {
-                val newLvl = (command.intValue ?: command.amount ?: char.level).coerceIn(1, 20)
+                val requestedLvl = (command.intValue ?: command.amount ?: char.level).coerceIn(1, Leveling.MAX_LEVEL)
                 val currentClasses = (char.classes?.toList() ?: emptyList()).toMutableList()
                 if (currentClasses.isNotEmpty()) {
-                    currentClasses[0] = currentClasses[0].copy(level = newLvl)
+                    val otherLevels = currentClasses.drop(1).sumOf { it.level }
+                    val primaryCap = (Leveling.MAX_LEVEL - otherLevels).coerceAtLeast(1)
+                    val primaryLvl = requestedLvl.coerceIn(1, primaryCap)
+                    currentClasses[0] = currentClasses[0].copy(
+                        level = primaryLvl,
+                        hitDiceUsed = currentClasses[0].hitDiceUsed.coerceAtMost(primaryLvl)
+                    )
                 }
+                val syncedTotal = if (currentClasses.isNotEmpty()) currentClasses.sumOf { it.level } else requestedLvl
                 char = char.copy(
-                    level = newLvl,
+                    level = syncedTotal,
                     classes = currentClasses.toTypedArray(),
-                    hitDiceMax = newLvl,
-                    hitDiceCurrent = char.hitDiceCurrent.coerceAtMost(newLvl)
+                    hitDiceMax = syncedTotal,
+                    hitDiceCurrent = char.hitDiceCurrent.coerceAtMost(syncedTotal)
                 )
             }
 
             "LEVEL_UP" -> {
                 val data = command.levelUpData ?: return EngineResult(char, preSheet)
+                val preTotalLevel = (char.classes?.sumOf { it.level } ?: char.level)
+                if (preTotalLevel >= Leveling.MAX_LEVEL) {
+                    logEvent("level_up", "Maximum Level Reached (20)", "Characters cannot advance beyond Level ${Leveling.MAX_LEVEL}.")
+                    return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                }
                 val currentClasses = (char.classes?.toList() ?: emptyList()).toMutableList()
                 val existingIdx = currentClasses.indexOfFirst { it.classId == data.classId }
                 val ruleClass = catalog.classes.find { it.id == data.classId }
@@ -1250,11 +1490,11 @@ internal object CommandDispatcher {
                     )
                 }
 
-                // Persist per-level raw Hit Die roll so custom rolled HP survives deterministic Max HP recomputation
+                // Persist per-level raw Hit Die roll using POST-ASI CON mod so custom rolled HP survives deterministic Max HP recomputation
                 val hd = ruleClass?.hitDie ?: 8
-                val preConMod = floor((char.con - 10) / 2.0).toInt()
+                val newConMod = floor((newCon - 10) / 2.0).toInt()
                 val rawRolledDie = if (data.hpMode.equals("manual", ignoreCase = true)) {
-                    (data.hpIncrease - preConMod).coerceIn(1, hd)
+                    (data.hpIncrease - newConMod).coerceIn(1, hd)
                 } else {
                     if (newTotalLevel == 1) hd else (hd / 2) + 1
                 }
@@ -1262,7 +1502,7 @@ internal object CommandDispatcher {
                     it.classId.equals(data.classId, ignoreCase = true) && it.level == newClassLevel
                 } + HpRollEntry(classId = data.classId, level = newClassLevel, rolled = rawRolledDie)).toTypedArray()
 
-                char = char.copy(
+                val draftLeveled = char.copy(
                     level = newTotalLevel,
                     classes = currentClasses.toTypedArray(),
                     str = newStr,
@@ -1271,14 +1511,20 @@ internal object CommandDispatcher {
                     int = newInt,
                     wis = newWis,
                     cha = newCha,
-                    hpMax = char.hpMax + data.hpIncrease,
-                    hpCurrent = char.hpCurrent + data.hpIncrease,
                     hpRolls = updatedHpRolls,
                     hitDiceMax = newTotalLevel,
-                    hitDiceCurrent = char.hitDiceCurrent + 1,
+                    hitDiceCurrent = (char.hitDiceCurrent + 1).coerceAtMost(newTotalLevel),
                     feats = currentFeats.toTypedArray()
                 )
-                logEvent("level_up", "Leveled Up to Level $newTotalLevel!", "Advanced in ${ruleClass?.name ?: data.classId} (+${data.hpIncrease} HP)")
+                // Recompute deterministic post-level Max HP so retroactive CON ASI / Tough / Boon of Fortitude HP increases also raise hpCurrent!
+                val postMaxHp = GameEngine.resolve(draftLeveled, catalog).character.hpMax
+                val actualHpIncrease = max(1, postMaxHp - preSheet.character.hpMax)
+
+                char = draftLeveled.copy(
+                    hpMax = postMaxHp,
+                    hpCurrent = (char.hpCurrent + actualHpIncrease).coerceAtMost(postMaxHp)
+                )
+                logEvent("level_up", "Leveled Up to Level $newTotalLevel!", "Advanced in ${ruleClass?.name ?: data.classId} (+$actualHpIncrease HP)")
             }
 
             "SELECT_FEATURE_CHOICE" -> {
@@ -1498,13 +1744,9 @@ internal object CommandDispatcher {
                                     } else {
                                         max(1, eff.flatAmount ?: 5)
                                     }
-                                    val wasZero = char.hpCurrent == 0
+                                    val prevHp = char.hpCurrent
                                     val newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
-                                    char = char.copy(
-                                        hpCurrent = newHp,
-                                        deathSaveSuccess = if (wasZero && newHp > 0) 0 else char.deathSaveSuccess,
-                                        deathSaveFailure = if (wasZero && newHp > 0) 0 else char.deathSaveFailure
-                                    )
+                                    char = clearUnconsciousIfRevived(char, prevHp, newHp)
                                     summaryParts.add("Restored +$healed HP ($newHp/${char.hpMax})")
                                 }
                                 "temp_hp" -> {
@@ -1601,13 +1843,9 @@ internal object CommandDispatcher {
                                 )
                             )
                             val healed = max(1, outcome.totalDamage)
-                            val wasZero = char.hpCurrent == 0
+                            val prevHp = char.hpCurrent
                             val newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
-                            char = char.copy(
-                                hpCurrent = newHp,
-                                deathSaveSuccess = if (wasZero && newHp > 0) 0 else char.deathSaveSuccess,
-                                deathSaveFailure = if (wasZero && newHp > 0) 0 else char.deathSaveFailure
-                            )
+                            char = clearUnconsciousIfRevived(char, prevHp, newHp)
                             rollOutcome = outcome.copy(
                                 title = "Used $itemName",
                                 totalHealing = healed,

@@ -92,34 +92,24 @@ object ModifierCalculator {
                         val v = mod.getNumberValue()
                         bonuses.add(v)
                         
-                        // Handle caps
+                        // Handle caps: highest explicit cap wins (e.g. Primal Champion 25 / Epic Boon 30 raises max 20)
                         if (mod.type == "ability_increase" && mod.max != null) {
-                            minMaxCap = if (minMaxCap == null) mod.max else min(minMaxCap!!, mod.max)
+                            minMaxCap = if (minMaxCap == null) mod.max else max(minMaxCap!!, mod.max)
                         }
                     }
                 }
             }
         }
 
-        // Priority resolution: override > set > base+bonuses
-        // 1. If any override exists, use highest override (bonuses don't apply)
-        if (overrideValues.isNotEmpty()) {
-            finalValue = overrideValues.maxOrNull() ?: baseValue
-        }
-        // 2. If set exists, compare (base + bonuses) vs set - use higher
-        else if (setValues.isNotEmpty()) {
-            val basePlusBonuses = baseValue + bonuses.sum()
-            val highestSet = setValues.maxOrNull() ?: baseValue
-            finalValue = max(basePlusBonuses, highestSet)
-        }
-        // 3. Otherwise, apply bonuses to base
-        else {
-            finalValue = baseValue + bonuses.sum()
-        }
+        // Priority resolution: override > set > capped(base + bonuses)
+        // Note: override and set magic items (e.g., Belt of Storm Giant Strength set 29) bypass ASI max caps.
+        val basePlusBonusesRaw = baseValue + bonuses.sum()
+        val basePlusBonusesCapped = if (minMaxCap != null) min(basePlusBonusesRaw, minMaxCap!!) else basePlusBonusesRaw
 
-        // Apply Max Cap (for ability_increase type modifiers)
-        if (minMaxCap != null) {
-            finalValue = min(finalValue, minMaxCap!!)
+        finalValue = when {
+            overrideValues.isNotEmpty() -> overrideValues.maxOrNull() ?: basePlusBonusesCapped
+            setValues.isNotEmpty() -> max(basePlusBonusesCapped, setValues.maxOrNull() ?: baseValue)
+            else -> basePlusBonusesCapped
         }
 
         return finalValue
@@ -225,15 +215,22 @@ object ModifierCalculator {
         val flatBonus = getHpMaxBonus(sources)
         return baseHpMax + (level * hpPerLvl) + flatBonus
     }
-    fun getSkillBonus(skillName: String, sources: Array<ModifierSource>): Int {
+    fun getSkillBonus(
+        skillName: String,
+        sources: Array<ModifierSource>,
+        conditionContext: ConditionEvaluator.ConditionContext? = null
+    ): Int {
         val target = skillName.replace("_", " ").lowercase()
         var total = 0
         for (source in sources) {
             for (mod in source.modifiers) {
-                // Check exact match or space/underscore replacement
                 val modTarget = mod.target.replace("_", " ").lowercase()
-                
                 if (mod.type == "bonus" && modTarget == target) {
+                    if (!mod.condition.isNullOrEmpty()) {
+                        if (conditionContext == null) continue
+                        val cond = org.dndcharacter.shared.model.ModifierCondition.fromKey(mod.condition)
+                        if (!ConditionEvaluator.isConditionMet(cond, conditionContext)) continue
+                    }
                     total += mod.getNumberValue()
                 }
             }
@@ -241,17 +238,24 @@ object ModifierCalculator {
         return total
     }
 
-    fun getSavingThrowBonus(ability: String, sources: Array<ModifierSource>): Int {
+    fun getSavingThrowBonus(
+        ability: String,
+        sources: Array<ModifierSource>,
+        conditionContext: ConditionEvaluator.ConditionContext? = null
+    ): Int {
         val targetAbil = ability.lowercase()
         val targetSave = "${targetAbil}_save"
         var total = 0
         for (source in sources) {
             for (mod in source.modifiers) {
                 val t = mod.target.lowercase()
-                if (mod.type == "bonus") {
-                    if (t == targetSave || t == "saving_throws" || t == "all_saving_throws") {
-                        total += mod.getNumberValue()
+                if (mod.type == "bonus" && (t == targetSave || t == "saving_throws" || t == "all_saving_throws")) {
+                    if (!mod.condition.isNullOrEmpty()) {
+                        if (conditionContext == null) continue
+                        val cond = org.dndcharacter.shared.model.ModifierCondition.fromKey(mod.condition)
+                        if (!ConditionEvaluator.isConditionMet(cond, conditionContext)) continue
                     }
+                    total += mod.getNumberValue()
                 }
             }
         }

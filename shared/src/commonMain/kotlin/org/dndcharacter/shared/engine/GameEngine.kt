@@ -45,7 +45,8 @@ object GameEngine {
      * Resolves the entire character sheet deterministically from Character + RulesCatalog.
      */
     fun resolve(rawCharacter: Character, catalog: RulesCatalog): ResolvedCharacterSheet {
-        val char = SpellcastingRules.syncAutoGrantedSpells(rawCharacter, catalog)
+        val totalLevel = (rawCharacter.classes?.sumOf { it.level } ?: rawCharacter.level).coerceAtLeast(1)
+        val char = SpellcastingRules.syncAutoGrantedSpells(rawCharacter.copy(level = totalLevel), catalog)
         val itemMap = catalog.items.associateBy { it.id }
         val spellMap = catalog.spells.associateBy { it.id }
         val conditionMap = catalog.conditions.associateBy { it.id }
@@ -55,7 +56,6 @@ object GameEngine {
         val featMap = catalog.feats.associateBy { it.id }
         val traitMap = catalog.traits.associateBy { it.id }
 
-        val totalLevel = (char.classes?.sumOf { it.level } ?: char.level).coerceAtLeast(1)
         val pb = Leveling.calculateProficiencyBonus(totalLevel)
 
         // 1. Resolve Inventory (preliminary, proficiency filled after proficiencies resolved)
@@ -97,8 +97,13 @@ object GameEngine {
                 }
                 if (row.extraAttacks > maxExtraAttacks) maxExtraAttacks = row.extraAttacks
                 if (row.subclassId == null && row.level == cls.level) {
-                    val rowCantrips = if (row.cantripsKnown > 0) row.cantripsKnown else SpellcastingRules.get2024CantripsCap(cls.classId, cls.level, cls.subclassId)
-                    val rowPrepared = if (row.spellsKnown > 0) row.spellsKnown else SpellcastingRules.get2024PreparedSpellsCap(cls.classId, cls.level, cls.subclassId)
+                    val use2024Table = cls.classId.lowercase() in setOf("wizard", "sorcerer", "rogue", "fighter")
+                    val rowCantrips = if (use2024Table || row.cantripsKnown <= 0) {
+                        SpellcastingRules.get2024CantripsCap(cls.classId, cls.level, cls.subclassId)
+                    } else row.cantripsKnown
+                    val rowPrepared = if (use2024Table || row.spellsKnown <= 0) {
+                        SpellcastingRules.get2024PreparedSpellsCap(cls.classId, cls.level, cls.subclassId)
+                    } else row.spellsKnown
                     maxCantrips += rowCantrips
                     maxPreparedSpells += rowPrepared
                 }
@@ -114,9 +119,10 @@ object GameEngine {
         val activeChosenFeatureIds = featureChoiceSlots.mapNotNull { it.selectedOptionId }.toSet()
         if (activeChosenFeatureIds.contains("cleric-thaumaturge")) maxCantrips += 1
         if (activeChosenFeatureIds.contains("druid-magician")) maxCantrips += 1
-        if (activeChosenFeatureIds.contains("inv-thirsting-blade") && maxExtraAttacks < 2) maxExtraAttacks = 2
+        val warlockLevel = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }?.level ?: 0
+        if (activeChosenFeatureIds.contains("inv-thirsting-blade") && warlockLevel >= 5 && maxExtraAttacks < 2) maxExtraAttacks = 2
         if (activeChosenFeatureIds.contains("inv-devouring-blade") &&
-            (char.classes?.find { it.classId == "warlock" }?.level ?: 0) >= 12 &&
+            warlockLevel >= 12 &&
             maxExtraAttacks < 3
         ) {
             maxExtraAttacks = 3
@@ -200,7 +206,8 @@ object GameEngine {
         val resolvedInventory = prelimInventory.map { inv ->
             inv.copy(isProficient = CombatRules.checkItemProficiency(inv.item, resolvedProfs))
         }.toTypedArray()
-        val hasArmorPenalty = resolvedInventory.any {
+        // 2024 PHB: Equipment merges into Wild Shape form and imposes no armor penalties while transformed
+        val hasArmorPenalty = activeWildShape == null && resolvedInventory.any {
             it.equipped && (it.item.category.equals("armor", ignoreCase = true) || it.item.type.lowercase().contains("armor") || it.item.type.lowercase().contains("shield")) && !it.isProficient
         }
         val weaponMasteryLimit = FeatureChoiceRules.calculateWeaponMasteryLimit(char)
@@ -242,12 +249,13 @@ object GameEngine {
         val isPoisoned = activeCondIds.contains("poisoned")
         val isFrightened = activeCondIds.contains("frightened")
         val isParalyzedOrStunnedOrUnconscious = activeCondIds.any { it in listOf("paralyzed", "stunned", "unconscious", "petrified") }
+        val isIncapacitated = isParalyzedOrStunnedOrUnconscious || activeCondIds.contains("incapacitated")
         val isRestrained = activeCondIds.contains("restrained")
         val isGrappled = activeCondIds.contains("grappled")
-        val isRaging = activeCondIds.contains("raging") || (char.activeModifiers?.any { it.sourceId == "rage" } == true)
+        val isRaging = conditionContext.isRaging
 
-        // 7. Resolve Skills (using Effective Ability Scores, Fey Wanderer Otherworldly Glamour & Condition Advantage/Disadvantage)
-        val stealthDisadvFromArmor = resolvedInventory.any { it.equipped && it.item.stealthDisadvantage }
+        // 7. Resolve Skills (using Effective Ability Scores, Wild Shape beast proficiencies, Fey Wanderer Otherworldly Glamour & Condition Adv/Disadv Cancellation)
+        val stealthDisadvFromArmor = activeWildShape == null && resolvedInventory.any { it.equipped && it.item.stealthDisadvantage }
         val isFeyWanderer = char.classes?.any {
             it.classId == "ranger" && it.level >= 3 && (it.subclassId?.contains("fey", ignoreCase = true) == true)
         } == true
@@ -297,17 +305,35 @@ object GameEngine {
                 hasDruidMagician && (key == "arcana" || key == "nature") -> wisSkillBonus
                 else -> 0
             }
-            val bonus = ModifierCalculator.getSkillBonus(key, modSources) + (if (ability == "cha") feyGlamourBonus else 0) + orderBonus
+            val bonus = ModifierCalculator.getSkillBonus(key, modSources, conditionContext) + (if (ability == "cha") feyGlamourBonus else 0) + orderBonus
             val exhPenalty = char.exhaustion * 2 // 2024 rules: -2 per Exhaustion level to all d20 tests
             var total = abilityMod + bonus - exhPenalty
             if (isExpertise) total += (pb * 2)
             else if (isProficient) total += pb
-            else if (hasJackOfAllTrades) total += (pb / 2) // 2024 PHB: Bard Lv 2 Jack of All Trades (+floor(PB/2))
+            else if (hasJackOfAllTrades) total += (pb / 2) // 2024 PHB: Bard Lv 2 Jack of All Trades (+floor(PB/2)) on non-proficient skills
 
+            // 2024 PHB Wild Shape: Retain your skill proficiencies AND use the beast's stat-block skill bonus if higher
+            if (activeWildShape != null) {
+                val beastSkill = CompanionRules.getBeastSkillBonus(activeWildShape.id, key)
+                if (beastSkill != null) {
+                    val beastTotal = beastSkill - exhPenalty
+                    if (beastTotal > total) total = beastTotal
+                }
+            }
+
+            // 2024 PHB p. 12: Advantage and Disadvantage cancel out to NORMAL
+            val hasDisadv = isPoisoned || isFrightened || (key == "stealth" && stealthDisadvFromArmor) || (hasArmorPenalty && (ability == "str" || ability == "dex"))
+            val hasAdv = (isRaging && ability == "str") || (isChampionFighter3Plus && key == "athletics")
             val advState = when {
-                isPoisoned || isFrightened || (key == "stealth" && stealthDisadvFromArmor) || (hasArmorPenalty && (ability == "str" || ability == "dex")) -> "DISADVANTAGE"
-                (isRaging && ability == "str") || (isChampionFighter3Plus && key == "athletics") -> "ADVANTAGE"
+                hasAdv && hasDisadv -> "NORMAL"
+                hasDisadv -> "DISADVANTAGE"
+                hasAdv -> "ADVANTAGE"
                 else -> "NORMAL"
+            }
+            val passiveAdj = when (advState) {
+                "ADVANTAGE" -> 5
+                "DISADVANTAGE" -> -5
+                else -> 0
             }
 
             ResolvedSkill(
@@ -318,15 +344,16 @@ object GameEngine {
                 isProficient = isProficient,
                 isExpertise = isExpertise,
                 hasBonus = bonus != 0,
-                passive = 10 + total,
+                passive = 10 + total + passiveAdj,
                 advantageState = advState
             )
         }.toTypedArray()
 
-        // 8. Resolve Saving Throws (using Effective Ability Scores, DB Class savingThrows, Resilient feat, Gloom Stalker Iron Mind, Monk Disciplined Survivor, Rogue Slippery Mind, Paladin Aura of Protection, Gnome Cunning)
-        val classSaves = char.classes?.flatMap { cls ->
-            classMap[cls.classId]?.savingThrows?.map { it.lowercase() } ?: emptyList()
-        }?.toMutableSet() ?: mutableSetOf()
+        // 8. Resolve Saving Throws (2024 PHB: Starting class only for multiclass saving throw proficiencies!)
+        val startingClassSaves = char.classes?.firstOrNull()?.let { firstCls ->
+            classMap[firstCls.classId]?.savingThrows?.map { it.lowercase() }
+        } ?: emptyList()
+        val classSaves = startingClassSaves.toMutableSet()
         val isMonk14Plus = (char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: 0) >= 14
         val isRogue15Plus = (char.classes?.find { it.classId.equals("rogue", ignoreCase = true) }?.level ?: 0) >= 15
         val isGloomStalker7Plus = char.classes?.any {
@@ -347,7 +374,8 @@ object GameEngine {
             .map { it.removePrefix("resilient-").removePrefix("iron-mind-").lowercase() }
             .toSet()
         val paladinLevel = char.classes?.find { it.classId == "paladin" }?.level ?: 0
-        val auraOfProtectionBonus = if (paladinLevel >= 6) max(1, effModMap["cha"] ?: 0) else 0
+        // 2024 PHB p. 112: Aura of Protection is inactive while you have the Incapacitated condition
+        val auraOfProtectionBonus = if (paladinLevel >= 6 && !isIncapacitated) max(1, effModMap["cha"] ?: 0) else 0
         val hasGnomishCunning = char.raceId.startsWith("gnome", ignoreCase = true) ||
             (char.traits?.any { it.id.contains("gnomish-cunning", ignoreCase = true) || it.name.contains("Gnomish Cunning", ignoreCase = true) } == true)
 
@@ -364,16 +392,18 @@ object GameEngine {
             val isProficient = explicitOverride ?: (modProf || classSaves.contains(ab) || resilientSaves.contains(ab))
             // 2024 PHB Circle of the Moon Lv 6 (Improved Circle Forms): Add WIS modifier to CON saves while Wild Shaped
             val moonConBonus = if (activeWildShape != null && isMoonDruid6Plus && ab == "con") max(0, baseWisMod) else 0
-            val bonus = ModifierCalculator.getSavingThrowBonus(ab, modSources) + auraOfProtectionBonus + moonConBonus
+            val bonus = ModifierCalculator.getSavingThrowBonus(ab, modSources, conditionContext) + auraOfProtectionBonus + moonConBonus
             val exhPenalty = char.exhaustion * 2
             var total = abilityMod + bonus - exhPenalty
             if (isProficient) total += pb
 
             val autoFail = isParalyzedOrStunnedOrUnconscious && (ab == "str" || ab == "dex")
+            val hasSaveDisadv = (isRestrained && ab == "dex") || (hasArmorPenalty && (ab == "str" || ab == "dex"))
+            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha"))
             val advState = when {
-                (isRestrained && ab == "dex") || (hasArmorPenalty && (ab == "str" || ab == "dex")) -> "DISADVANTAGE"
-                isRaging && ab == "str" -> "ADVANTAGE"
-                hasGnomishCunning && ab in listOf("int", "wis", "cha") -> "ADVANTAGE"
+                hasSaveAdv && hasSaveDisadv -> "NORMAL"
+                hasSaveDisadv -> "DISADVANTAGE"
+                hasSaveAdv -> "ADVANTAGE"
                 else -> "NORMAL"
             }
 
@@ -391,7 +421,11 @@ object GameEngine {
         val classSpellInfos = (char.classes ?: emptyArray()).map { cls ->
             val ruleClass = classMap[cls.classId]
             val sub = cls.subclassId?.let { subclassMap[it] }
+            val isThirdCasterSub = cls.subclassId?.contains("eldritch", ignoreCase = true) == true ||
+                cls.subclassId?.contains("trickster", ignoreCase = true) == true ||
+                cls.subclassId?.contains("arcane", ignoreCase = true) == true
             val effectiveType = sub?.spellcastingType?.takeIf { it.isNotBlank() && it != "none" }
+                ?: (if (isThirdCasterSub) "third" else null)
                 ?: ruleClass?.spellcastingType
                 ?: "none"
             ClassSpellcastingInfo(classId = cls.classId, level = cls.level, spellcastingType = effectiveType)
@@ -410,8 +444,10 @@ object GameEngine {
             if (effectiveType == "none") return@mapNotNull null
             val ability = (ruleClass?.spellcastingAbility ?: if (cls.classId in listOf("fighter", "rogue")) "INT" else null)?.lowercase() ?: return@mapNotNull null
             val mod = effModMap[ability] ?: 0
-            val dcBonus = ModifierCalculator.calculateStatWithModifiers(0, "spell_save_dc", modSources, conditionContext) +
-                (if (cls.classId == "sorcerer" && isInnateSorceryActive) 1 else 0)
+            // Exclude innate-sorcery from generic spell_save_dc bonuses so it applies ONLY once and ONLY to Sorcerer DC!
+            val nonInnateModSources = modSources.filterNot { it.id.equals("innate-sorcery", ignoreCase = true) }.toTypedArray()
+            val dcBonus = ModifierCalculator.calculateStatWithModifiers(0, "spell_save_dc", nonInnateModSources, conditionContext) +
+                (if (cls.classId.equals("sorcerer", ignoreCase = true) && isInnateSorceryActive) 1 else 0)
             val atkBonus = ModifierCalculator.calculateStatWithModifiers(0, "spell_attack", modSources, conditionContext)
             ResolvedSpellcastingStats(
                 classId = cls.classId,
@@ -442,35 +478,44 @@ object GameEngine {
 
         val primaryClass = char.classes?.firstOrNull()?.let { classMap[it.classId] }
         val spellPrepMode = primaryClass?.spellPrepMode ?: "none"
-        val standardHighestSlot = (1..9).lastOrNull { spellSlots.slots.getOrElse(it) { 0 } > 0 } ?: 0
-        val warlockLvlForArcanum = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }?.level ?: 0
-        val mysticArcanumMaxLvl = when {
-            warlockLvlForArcanum >= 17 -> 9
-            warlockLvlForArcanum >= 15 -> 8
-            warlockLvlForArcanum >= 13 -> 7
-            warlockLvlForArcanum >= 11 -> 6
-            else -> 0
-        }
-        val highestSlotLevel = max(standardHighestSlot, max(spellSlots.pactSlotLevel, mysticArcanumMaxLvl))
-
-        // Include "wizard" spell list for 2024 Third-Casters (Eldritch Knight & Arcane Trickster)
-        // and Cleric/Druid/Wizard for Bard Lv 10+ Magical Secrets (2024 PHB)
-        val spellListClassIds = (char.classes?.map { it.classId } ?: emptyList()).toMutableSet()
+        // 2024 PHB Multiclass Spellcasting p. 45: Determine preparable spell levels for each class individually!
+        val classMaxSpellLevelMap = mutableMapOf<String, Int>()
         char.classes?.forEach { cls ->
+            val ruleClass = classMap[cls.classId]
+            val sub = cls.subclassId?.let { subclassMap[it] }
             val isThirdCaster = cls.level >= 3 && (
                 cls.subclassId?.contains("eldritch", ignoreCase = true) == true ||
                     cls.subclassId?.contains("trickster", ignoreCase = true) == true ||
-                    subclassMap[cls.subclassId ?: ""]?.spellcastingType == "third"
+                    cls.subclassId?.contains("arcane", ignoreCase = true) == true ||
+                    sub?.spellcastingType == "third"
                 )
-            if (isThirdCaster) {
-                spellListClassIds.add("wizard")
+            val effType = when {
+                isThirdCaster -> "third"
+                !sub?.spellcastingType.isNullOrBlank() && sub?.spellcastingType != "none" -> sub!!.spellcastingType!!
+                else -> ruleClass?.spellcastingType ?: "none"
             }
-            if (cls.classId.equals("bard", ignoreCase = true) && cls.level >= 10) {
-                spellListClassIds.addAll(listOf("cleric", "druid", "wizard"))
+            val maxSpLvl = when (effType) {
+                "full" -> ((cls.level + 1) / 2).coerceIn(1, 9)
+                "half", "artificer" -> ((ceil(cls.level / 2.0).toInt() + 1) / 2).coerceIn(1, 5)
+                "third" -> if (cls.level >= 19) 4 else if (cls.level >= 13) 3 else if (cls.level >= 7) 2 else if (cls.level >= 3) 1 else 0
+                "pact" -> if (cls.level >= 9) 5 else ((cls.level + 1) / 2).coerceIn(1, 5) // 6th-9th via Mystic Arcanum slots
+                else -> 0
+            }
+            if (maxSpLvl > 0) {
+                val listKey = if (isThirdCaster) "wizard" else cls.classId.lowercase()
+                classMaxSpellLevelMap[listKey] = max(classMaxSpellLevelMap[listKey] ?: 0, maxSpLvl)
+                if (cls.classId.equals("bard", ignoreCase = true) && cls.level >= 10) {
+                    listOf("cleric", "druid", "wizard").forEach { msList ->
+                        classMaxSpellLevelMap[msList] = max(classMaxSpellLevelMap[msList] ?: 0, maxSpLvl)
+                    }
+                }
             }
         }
         val availableClassSpells = catalog.spells.filter { sp ->
-            sp.level <= highestSlotLevel && sp.classes.any { spellListClassIds.contains(it) }
+            sp.classes.any { spCls ->
+                val cap = classMaxSpellLevelMap[spCls.lowercase()] ?: 0
+                cap > 0 && sp.level <= cap
+            }
         }.sortedWith(compareBy({ it.level }, { it.name })).toTypedArray()
 
         val spellGrantSlots = SpellcastingRules.buildSpellGrantSlots(char, catalog, pb)
@@ -564,14 +609,16 @@ object GameEngine {
             it.classId == "ranger" && it.level >= 3 && (it.subclassId?.contains("gloom", ignoreCase = true) == true)
         } == true
         val gloomInitBonus = if (isGloomStalker) max(0, effModMap["wis"] ?: 0) else 0
-        val joatInitBonus = if (hasJackOfAllTrades) (pb / 2) else 0
+        // 2024 PHB p. 60: Jack of All Trades applies ONLY to skill proficiency checks, NOT Initiative
         val initExhPenalty = char.exhaustion * 2 // 2024 PHB: Initiative is a D20 Test, reduced by Exhaustion!
-        val initiative = dexMod + char.initiativeBonus + initModBonus + alertProfBonus + gloomInitBonus + joatInitBonus - initExhPenalty
+        val initiative = dexMod + char.initiativeBonus + initModBonus + alertProfBonus + gloomInitBonus - initExhPenalty
 
         val baseRaceSpeed = RaceLogic.resolve(char).speed
-        // 2024 PHB Monk Unarmored Movement scaling: Lv 2 (+10 in progression seed), Lv 6 (+15), Lv 10 (+20), Lv 14 (+25), Lv 18 (+30)
+        // 2024 PHB Monk Unarmored Movement: Lv 2 (+10), Lv 6 (+15), Lv 10 (+20), Lv 14 (+25), Lv 18 (+30) — NO armor AND NO shield!
         val monkLvlForSpeed = char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: 0
-        val extraMonkSpeed = if (monkLvlForSpeed >= 6 && !conditionContext.isWearingArmor && !conditionContext.isWieldingShield) {
+        val effectiveUnarmoredNoShield = if (activeWildShape != null) true else (!conditionContext.isWearingArmor && !conditionContext.isWieldingShield)
+        val effectiveNoHeavyArmor = if (activeWildShape != null) true else !conditionContext.isWearingHeavyArmor
+        val extraMonkSpeed = if (monkLvlForSpeed >= 6 && effectiveUnarmoredNoShield) {
             when {
                 monkLvlForSpeed >= 18 -> 20
                 monkLvlForSpeed >= 14 -> 15
@@ -579,10 +626,28 @@ object GameEngine {
                 else -> 5
             }
         } else 0
+        // Filter seed speed modifiers whose conditions aren't met (e.g., Monk Lv 2 Unarmored Movement with Shield, Barbarian Fast Movement / Ranger Roving in Heavy Armor)
+        val filteredSpeedSources = modSources.map { src ->
+            val srcNameLower = src.name.lowercase()
+            val blocked = when {
+                srcNameLower.contains("unarmored movement") && !effectiveUnarmoredNoShield -> true
+                (srcNameLower.contains("fast movement") || srcNameLower.contains("roving")) && !effectiveNoHeavyArmor -> true
+                else -> false
+            }
+            if (blocked) src.copy(modifiers = src.modifiers.filterNot { it.target.equals("speed", ignoreCase = true) }.toTypedArray()) else src
+        }.toTypedArray()
+        val speedCtx = if (activeWildShape != null) {
+            conditionContext.copy(isWearingArmor = false, isWearingHeavyArmor = false, isWieldingShield = false)
+        } else conditionContext
+        // 2024 PHB p. 219: Wearing Heavy Armor without meeting its STR requirement reduces Speed by 10 ft.
+        val heavyArmorStrPenalty = if (activeWildShape == null && resolvedInventory.any { inv ->
+                inv.equipped && (inv.item.strengthRequirement ?: 0) > (effScoreMap["str"] ?: 10)
+            }
+        ) 10 else 0
         val rawSpeed = if (activeWildShape != null) {
-            activeWildShape.speedFt
+            ModifierCalculator.calculateStatWithModifiers(activeWildShape.speedFt, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed
         } else {
-            ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", modSources, conditionContext) + extraMonkSpeed
+            ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed - heavyArmorStrPenalty
         }
         val speed = if (isGrappled || isRestrained || isParalyzedOrStunnedOrUnconscious || char.exhaustion >= 6) {
             0
@@ -596,21 +661,66 @@ object GameEngine {
             if (it.item.fixedWeight) it.item.weightAmount else it.item.weightAmount * it.quantity
         }
         val strScore = effScoreMap["str"] ?: 10
-        val powerfulBuildMultiplier = if (char.traits?.any { it.id == "powerful-build" } == true) 2 else 1
-        val maxCarryWeight = strScore * 15.0 * powerfulBuildMultiplier
+        val effectiveSizeCat = activeWildShape?.sizeCategory ?: char.size
+        val sizeCarryMult = when (effectiveSizeCat.lowercase()) {
+            "tiny" -> 0.5
+            "large" -> 2.0
+            "huge" -> 4.0
+            "gargantuan" -> 8.0
+            else -> 1.0
+        }
+        val hasPowerfulBuild = char.raceId.startsWith("goliath", ignoreCase = true) ||
+            (char.traits?.any { it.id.contains("powerful-build", ignoreCase = true) } == true)
+        val powerfulBuildMultiplier = if (hasPowerfulBuild) 2.0 else 1.0
+        val maxCarryWeight = strScore * 15.0 * sizeCarryMult * powerfulBuildMultiplier
         val passivePerception = skills.find { it.key == "perception" }?.passive ?: (10 + (effModMap["wis"] ?: 0))
 
+        // 2024 PHB Wild Shape AC: Retain Unarmored Defense (using beast STR/DEX/CON + Druid WIS) & active AC spells (Shield, Shield of Faith, Barkskin, Mage Armor)
+        val wsAcResult = if (activeWildShape != null) {
+            val wsUnarmoredCtx = conditionContext.copy(isWearingArmor = false, isWearingHeavyArmor = false, isWieldingShield = false)
+            val equippedItemIds = resolvedInventory.filter { it.equipped }.map { it.item.id }.toSet()
+            val wsSpellAndFeatureSources = modSources.filter { src ->
+                src.id !in equippedItemIds // Equipment merges into beast form
+            }.toTypedArray()
+            val wsUnarmoredRes = ArmorClassCalculator.calculateArmorClass(effChar, emptyArray(), wsSpellAndFeatureSources, wsUnarmoredCtx)
+            // Also compute beast base AC + active bonus AC spells + Barkskin set floor
+            var beastTotal = activeWildShape.armorClass
+            var beastBreak = "${activeWildShape.name} (${activeWildShape.armorClass})"
+            wsSpellAndFeatureSources.forEach { src ->
+                if (src.id.equals("mage-armor", ignoreCase = true) || src.id.equals("inv-armor-of-shadows", ignoreCase = true)) return@forEach
+                src.modifiers.forEach { mod ->
+                    if (mod.target.equals("ac", ignoreCase = true) && mod.type.equals("bonus", ignoreCase = true)) {
+                        if (!mod.condition.isNullOrEmpty() && !ConditionEvaluator.isConditionMet(ModifierCondition.fromKey(mod.condition), wsUnarmoredCtx)) return@forEach
+                        val b = mod.valueStr.toIntOrNull() ?: 0
+                        if (b != 0) {
+                            beastTotal += b
+                            beastBreak += " + $b (${src.name})"
+                        }
+                    }
+                }
+            }
+            wsSpellAndFeatureSources.forEach { src ->
+                src.modifiers.forEach { mod ->
+                    if (mod.target.equals("ac", ignoreCase = true) && mod.type.equals("set", ignoreCase = true)) {
+                        if (!mod.condition.isNullOrEmpty() && !ConditionEvaluator.isConditionMet(ModifierCondition.fromKey(mod.condition), wsUnarmoredCtx)) return@forEach
+                        val s = mod.valueStr.toIntOrNull() ?: 0
+                        if (s > beastTotal) {
+                            beastTotal = s
+                            beastBreak = "$s (${src.name} AC Floor)"
+                        }
+                    }
+                }
+            }
+            if (wsUnarmoredRes.value > beastTotal) wsUnarmoredRes else AcCalculationResult(beastTotal, activeWildShape.name, beastBreak)
+        } else null
+
         val effectiveAcValue = when {
-            activeWildShape != null -> activeWildShape.armorClass
+            wsAcResult != null -> wsAcResult.value
             char.armorClass != null -> char.armorClass
             else -> acResult.value
         }
-        val effectiveAcSource = activeWildShape?.name ?: acResult.source
-        val effectiveAcBreakdown = if (activeWildShape != null) {
-            "${activeWildShape.name} Form AC (${activeWildShape.armorClass})"
-        } else {
-            acResult.breakdown
-        }
+        val effectiveAcSource = wsAcResult?.source ?: acResult.source
+        val effectiveAcBreakdown = wsAcResult?.breakdown ?: acResult.breakdown
 
         val combatStats = ResolvedCombatStats(
             armorClass = effectiveAcValue,

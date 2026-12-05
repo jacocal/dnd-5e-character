@@ -127,9 +127,9 @@ object AcCalculator {
             return AcResult(10 + dexMod, "Unarmored (Base)")
         }
 
-        // Find max
-        var bestAc = 0
-        var bestSource = ""
+        // Find max (never lower than standard Unarmored 10 + DEX)
+        var bestAc = 10 + dexMod
+        var bestSource = "Unarmored (Base)"
 
         for (formula in applicable) {
             val ac = formula.calculate(abilities, dexMod)

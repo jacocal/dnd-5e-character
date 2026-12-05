@@ -21,11 +21,14 @@ object ConditionEvaluator {
      */
     data class ConditionContext(
         val isWearingArmor: Boolean = false,
+        val isWearingHeavyArmor: Boolean = false,
         val isWieldingShield: Boolean = false,
         val isRaging: Boolean = false,
-        val isConcentrating: Boolean = false
+        val isConcentrating: Boolean = false,
+        val isIncapacitated: Boolean = false
     ) {
         val isUnarmored: Boolean get() = !isWearingArmor
+        val isUnarmoredNoShield: Boolean get() = !isWearingArmor && !isWieldingShield
     }
     
     /**
@@ -35,44 +38,60 @@ object ConditionEvaluator {
         character: Character,
         resolvedItems: Array<InventoryItem>
     ): ConditionContext {
-        // Check equipped items for armor and shield
+        // Check equipped items for armor and shield (aligned with ArmorClassCalculator)
         val equippedItems = resolvedItems.filter { it.equipped }
         
         val isWearingArmor = equippedItems.any { item ->
             val categoryLower = item.item.category.lowercase()
             val typeLower = item.item.type.lowercase()
+            val slotLower = item.item.slot?.lowercase()
             val tags = item.item.tags.map { it.lowercase() }
             
-            // Armor category or has armor tags (but not shield)
             (categoryLower == "armor" || typeLower.contains("armor") ||
                 tags.any { it.startsWith("armor:") && !it.contains("shield") }) &&
-                !typeLower.contains("shield") && !tags.contains("armor:shield")
+                categoryLower != "shield" && !typeLower.contains("shield") && !tags.contains("armor:shield") &&
+                (slotLower == null || slotLower == "chest" || slotLower == "armor")
+        }
+
+        val isWearingHeavyArmor = equippedItems.any { item ->
+            val typeLower = item.item.type.lowercase()
+            val tags = item.item.tags.map { it.lowercase() }
+            (typeLower.contains("heavy") && typeLower.contains("armor")) || tags.contains("armor:heavy")
         }
         
         val isWieldingShield = equippedItems.any { item ->
+            val categoryLower = item.item.category.lowercase()
             val typeLower = item.item.type.lowercase()
             val tags = item.item.tags.map { it.lowercase() }
             
-            typeLower.contains("shield") || tags.contains("armor:shield")
+            categoryLower == "shield" || typeLower.contains("shield") || tags.contains("armor:shield")
         }
+
+        val incapacitatingIds = setOf("incapacitated", "paralyzed", "petrified", "stunned", "unconscious")
+        val isIncapacitated = character.conditions?.any {
+            it.conditionId.lowercase() in incapacitatingIds
+        } == true
         
-        // Check for Raging condition OR active Rage resource modifier
-        val isRaging = (character.conditions?.any { 
+        // 2024 PHB p. 51: Rage cannot be active while wearing Heavy Armor or Incapacitated
+        val rawRaging = (character.conditions?.any { 
             it.conditionId.equals("raging", ignoreCase = true) 
         } == true) || (character.activeModifiers?.any {
             it.sourceId.equals("rage", ignoreCase = true)
         } == true)
+        val isRaging = rawRaging && !isWearingHeavyArmor && !isIncapacitated
         
         // Check for concentration (any spell with isConcentrating)
-        val isConcentrating = character.spells?.any { 
+        val isConcentrating = !isIncapacitated && (character.spells?.any { 
             it.isConcentrating 
-        } == true
+        } == true)
         
         return ConditionContext(
             isWearingArmor = isWearingArmor,
+            isWearingHeavyArmor = isWearingHeavyArmor,
             isWieldingShield = isWieldingShield,
             isRaging = isRaging,
-            isConcentrating = isConcentrating
+            isConcentrating = isConcentrating,
+            isIncapacitated = isIncapacitated
         )
     }
     
@@ -83,10 +102,13 @@ object ConditionEvaluator {
         return when (condition) {
             ModifierCondition.WEARING_ARMOR -> context.isWearingArmor
             ModifierCondition.UNARMORED -> context.isUnarmored
+            ModifierCondition.UNARMORED_NO_SHIELD -> context.isUnarmoredNoShield
+            ModifierCondition.NO_HEAVY_ARMOR -> !context.isWearingHeavyArmor
             ModifierCondition.WIELDING_SHIELD -> context.isWieldingShield
             ModifierCondition.RAGING -> context.isRaging
             ModifierCondition.CONCENTRATING -> context.isConcentrating
             ModifierCondition.NONE -> true // No condition = always applies
+            ModifierCondition.UNKNOWN -> false // Unmodeled prose conditions fail closed
         }
     }
     

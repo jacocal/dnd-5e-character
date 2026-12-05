@@ -118,15 +118,18 @@ data class ResourceEffect(
 enum class ModifierCondition(val key: String) {
     WEARING_ARMOR("wearing_armor"),
     UNARMORED("unarmored"),
+    UNARMORED_NO_SHIELD("unarmored_no_shield"),
+    NO_HEAVY_ARMOR("no_heavy_armor"),
     WIELDING_SHIELD("wielding_shield"),
     RAGING("raging"),
     CONCENTRATING("concentrating"),
-    NONE("none");
+    NONE("none"),
+    UNKNOWN("unknown");
     
     companion object {
         fun fromKey(key: String?): ModifierCondition {
             if (key.isNullOrBlank()) return NONE
-            return entries.find { it.key.equals(key, ignoreCase = true) } ?: NONE
+            return entries.find { it.key.equals(key, ignoreCase = true) } ?: UNKNOWN
         }
     }
 }
@@ -138,6 +141,7 @@ enum class ModifierCondition(val key: String) {
 enum class ExpirationTrigger(val key: String) {
     SHORT_REST("short_rest"),
     LONG_REST("long_rest"),
+    CONCENTRATION("concentration"),
     MANUAL_DISABLE("manual_disable"),
     NEVER("never");
     
