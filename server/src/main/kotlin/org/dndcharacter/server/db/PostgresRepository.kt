@@ -12,7 +12,7 @@ import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.Statement
 
-class PostgresRepository(databaseUrl: String) {
+class PostgresRepository(databaseUrl: String) : EngineRepository {
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -61,12 +61,12 @@ class PostgresRepository(databaseUrl: String) {
         dataSource = HikariDataSource(config)
     }
 
-    fun invalidateCatalogCache() {
+    override fun invalidateCatalogCache() {
         cachedCatalog = null
         cachedCatalogTimestampMs = 0L
     }
 
-    fun getRulesCatalog(forceRefresh: Boolean = false): RulesCatalog {
+    override fun getRulesCatalog(forceRefresh: Boolean): RulesCatalog {
         val now = System.currentTimeMillis()
         if (!forceRefresh && (now - cachedCatalogTimestampMs) < catalogTtlMs) {
             cachedCatalog?.let { return it }
@@ -624,7 +624,7 @@ class PostgresRepository(databaseUrl: String) {
 
     // --- Character Load & Atomic Command Persistence ---
 
-    fun getCharacter(id: Int): Character? {
+    override fun getCharacter(id: Int): Character? {
         val catalog = getRulesCatalog()
         dataSource.connection.use { conn ->
             conn.prepareStatement("SELECT * FROM characters WHERE id = ?").use { ps ->
@@ -637,7 +637,7 @@ class PostgresRepository(databaseUrl: String) {
         }
     }
 
-    fun getAllCharacters(includeQuestsAndEvents: Boolean = true): List<ResolvedCharacterSheet> {
+    override fun getAllCharacters(includeQuestsAndEvents: Boolean): List<ResolvedCharacterSheet> {
         val catalog = getRulesCatalog()
         val baseChars = mutableListOf<Character>()
         dataSource.connection.use { conn ->
@@ -1246,7 +1246,7 @@ class PostgresRepository(databaseUrl: String) {
     /**
      * Persists the updated character state and any newly emitted CharacterEvents inside a single transaction.
      */
-    fun saveEngineResult(result: EngineResult): EngineResult {
+    override fun saveEngineResult(result: EngineResult): EngineResult {
         val char = result.character
         dataSource.connection.use { conn ->
             conn.autoCommit = false
@@ -1593,7 +1593,7 @@ class PostgresRepository(databaseUrl: String) {
 
     // --- Quest & DM Operations ---
 
-    fun handleQuestCommand(characterId: Int, command: GameCommandPayload): ResolvedCharacterSheet? {
+    override fun handleQuestCommand(characterId: Int, command: GameCommandPayload): ResolvedCharacterSheet? {
         dataSource.connection.use { conn ->
             when (command.type.uppercase()) {
                 "ADD_QUEST" -> {
@@ -1833,11 +1833,11 @@ class PostgresRepository(databaseUrl: String) {
         return GameEngine.resolve(char, getRulesCatalog())
     }
 
-    fun createGlobalItem(item: Item): Item {
+    override fun createGlobalItem(item: Item): Item {
         return createGlobalItemsBulk(listOf(item)).first()
     }
 
-    fun createGlobalItemsBulk(itemsToCreate: List<Item>): List<Item> {
+    override fun createGlobalItemsBulk(itemsToCreate: List<Item>): List<Item> {
         if (itemsToCreate.isEmpty()) return emptyList()
         val created = mutableListOf<Item>()
         val baseTs = System.currentTimeMillis() % 100000
@@ -1943,7 +1943,7 @@ class PostgresRepository(databaseUrl: String) {
         return created
     }
 
-    fun createGlobalSpell(spell: Spell): Spell {
+    override fun createGlobalSpell(spell: Spell): Spell {
         val baseSlug = spell.name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "custom-spell" }
         val uniqueId = if (spell.id.isNotBlank()) spell.id else "$baseSlug-${System.currentTimeMillis() % 10000}"
         val saved = spell.copy(id = uniqueId)
@@ -1981,7 +1981,7 @@ class PostgresRepository(databaseUrl: String) {
         return saved
     }
 
-    fun updateAlignment(characterId: Int, alignment: String): Boolean {
+    override fun updateAlignment(characterId: Int, alignment: String): Boolean {
         dataSource.connection.use { conn ->
             conn.prepareStatement("UPDATE characters SET alignment = ?, updated_at = NOW() WHERE id = ?").use { ps ->
                 ps.setString(1, alignment)
@@ -1991,7 +1991,7 @@ class PostgresRepository(databaseUrl: String) {
         }
     }
 
-    fun createCharacter(draft: Character): Character {
+    override fun createCharacter(draft: Character): Character {
         var newId = 0
         dataSource.connection.use { conn ->
             conn.prepareStatement(
@@ -2072,7 +2072,7 @@ class PostgresRepository(databaseUrl: String) {
      * missing catalog references (e.g., homebrew items/spells not present in this DB) and
      * returns non-fatal warnings alongside the freshly resolved sheet.
      */
-    fun importCharacter(rawDraft: Character, nameOverride: String? = null): Pair<ResolvedCharacterSheet, List<String>> {
+    override fun importCharacter(rawDraft: Character, nameOverride: String?): Pair<ResolvedCharacterSheet, List<String>> {
         val catalog = getRulesCatalog()
         val warnings = mutableListOf<String>()
 
@@ -2241,7 +2241,7 @@ class PostgresRepository(databaseUrl: String) {
         return finalSheet to warnings
     }
 
-    fun deleteCharacter(id: Int): Boolean {
+    override fun deleteCharacter(id: Int): Boolean {
         dataSource.connection.use { conn ->
             conn.prepareStatement("DELETE FROM characters WHERE id = ?").use { ps ->
                 ps.setInt(1, id)
@@ -2252,7 +2252,7 @@ class PostgresRepository(databaseUrl: String) {
 
     // ==================== Real-Time Shared Battle Map Persistence ====================
 
-    fun getBattleMapState(connectedClients: Int = 1, latestPing: BattleMapPing? = null): BattleMapStatePayload {
+    override fun getBattleMapState(connectedClients: Int, latestPing: BattleMapPing?): BattleMapStatePayload {
         val allSheets = getAllCharacters(includeQuestsAndEvents = false).associateBy { it.character.id }
         val summaries = mutableListOf<BattleMapSceneSummary>()
         var activeScene: BattleMapScene? = null
@@ -2418,10 +2418,10 @@ class PostgresRepository(databaseUrl: String) {
         }
     }
 
-    fun handleBattleMapCommand(
+    override fun handleBattleMapCommand(
         command: BattleMapCommand,
-        connectedClients: Int = 1,
-        latestPing: BattleMapPing? = null
+        connectedClients: Int,
+        latestPing: BattleMapPing?
     ): BattleMapStatePayload {
         val currentState = getBattleMapState(connectedClients, latestPing)
         var scene = currentState.activeScene

@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.dndcharacter.server.ai.AgUiChatRequest
 import org.dndcharacter.server.ai.DmAgUiChatRequest
 import org.dndcharacter.server.ai.KoogCoPilotService
+import org.dndcharacter.server.db.EngineRepository
 import org.dndcharacter.server.db.PostgresRepository
 import org.dndcharacter.shared.engine.GameEngine
 import org.dndcharacter.shared.engine.RollResolver
@@ -104,10 +105,19 @@ fun main() {
         ?: "postgres://postgres:postgres@localhost:5432/dnd_character_db"
 
     val repo = PostgresRepository(databaseUrl = databaseUrl)
+    embeddedServer(Netty, port = port, host = "0.0.0.0") {
+        configureDndServer(repo = repo, port = port)
+    }.start(wait = true)
+}
+
+fun Application.configureDndServer(
+    repo: EngineRepository,
+    port: Int = 8081,
+    battleMapFlow: MutableSharedFlow<BattleMapStatePayload> = MutableSharedFlow(replay = 1, extraBufferCapacity = 64),
+    characterUpdateFlow: MutableSharedFlow<ResolvedCharacterSheet> = MutableSharedFlow(extraBufferCapacity = 64),
+    connectedMapClients: AtomicInteger = AtomicInteger(0)
+) {
     val coPilotService = KoogCoPilotService(repo)
-    val battleMapFlow = MutableSharedFlow<BattleMapStatePayload>(replay = 1, extraBufferCapacity = 64)
-    val characterUpdateFlow = MutableSharedFlow<ResolvedCharacterSheet>(extraBufferCapacity = 64)
-    val connectedMapClients = AtomicInteger(0)
     var latestMapPing: BattleMapPing? = null
     val json = Json {
         ignoreUnknownKeys = true
@@ -115,26 +125,25 @@ fun main() {
         coerceInputValues = true
     }
 
-    embeddedServer(Netty, port = port, host = "0.0.0.0") {
-        install(ContentNegotiation) {
-            json(json)
-        }
-        install(CORS) {
-            anyHost()
-            allowHeader(HttpHeaders.ContentType)
-            allowHeader(HttpHeaders.Authorization)
-            allowHeader("X-LLM-Provider")
-            allowHeader("X-LLM-Base-Url")
-            allowHeader("X-LLM-Model")
-            allowHeader("X-LLM-Api-Key")
-            allowMethod(HttpMethod.Get)
-            allowMethod(HttpMethod.Post)
-            allowMethod(HttpMethod.Put)
-            allowMethod(HttpMethod.Delete)
-            allowMethod(HttpMethod.Options)
-        }
+    install(ContentNegotiation) {
+        json(json)
+    }
+    install(CORS) {
+        anyHost()
+        allowHeader(HttpHeaders.ContentType)
+        allowHeader(HttpHeaders.Authorization)
+        allowHeader("X-LLM-Provider")
+        allowHeader("X-LLM-Base-Url")
+        allowHeader("X-LLM-Model")
+        allowHeader("X-LLM-Api-Key")
+        allowMethod(HttpMethod.Get)
+        allowMethod(HttpMethod.Post)
+        allowMethod(HttpMethod.Put)
+        allowMethod(HttpMethod.Delete)
+        allowMethod(HttpMethod.Options)
+    }
 
-        routing {
+    routing {
             get("/api/engine/health") {
                 call.respond(
                     buildJsonObject {
@@ -773,5 +782,4 @@ fun main() {
                 }
             }
         }
-    }.start(wait = true)
 }

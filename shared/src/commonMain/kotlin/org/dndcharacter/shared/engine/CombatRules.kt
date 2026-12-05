@@ -1,0 +1,1672 @@
+package org.dndcharacter.shared.engine
+
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import org.dndcharacter.shared.mechanics.*
+import org.dndcharacter.shared.model.*
+
+internal object CombatRules {
+    fun incrementClassHitDiceUsed(classes: Array<CharacterClass>?, targetClassId: String?): Array<CharacterClass>? {
+        if (classes.isNullOrEmpty()) return classes
+        val list = classes.toMutableList()
+        val preferredIdx = if (!targetClassId.isNullOrBlank()) {
+            list.indexOfFirst { it.classId.equals(targetClassId, ignoreCase = true) && it.hitDiceUsed < it.level }
+        } else -1
+        val fallbackIdx = if (preferredIdx >= 0) preferredIdx else list.indexOfFirst { it.hitDiceUsed < it.level }
+        if (fallbackIdx >= 0) {
+            list[fallbackIdx] = list[fallbackIdx].copy(hitDiceUsed = (list[fallbackIdx].hitDiceUsed + 1).coerceAtMost(list[fallbackIdx].level))
+        }
+        return list.toTypedArray()
+    }
+
+    fun getRageCharges(level: Int): Int = when (level) {
+        in 1..2 -> 2
+        in 3..5 -> 3
+        in 6..11 -> 4
+        in 12..16 -> 5
+        in 17..19 -> 6
+        20 -> 99
+        else -> 2
+    }
+
+    fun buildModifierSources(
+        char: Character,
+        inventory: Array<InventoryItem>,
+        classFeatures: Array<RuleClassFeature>,
+        catalog: RulesCatalog,
+        includeActive: Boolean,
+        activeChosenFeatureIds: Set<String> = emptySet()
+    ): Array<ModifierSource> {
+        val sources = mutableListOf<ModifierSource>()
+        val formulaCtx = FormulaEvaluator.buildContext(char)
+
+        fun toRuleMod(m: Modifier): RuleModifier {
+            val evaluatedVal: String = when {
+                !m.formula.isNullOrBlank() -> (FormulaEvaluator.evaluate(m.formula, formulaCtx) ?: m.value ?: 0).toString()
+                m.value != null -> m.value.toString()
+                !m.valueString.isNullOrBlank() -> {
+                    val tokenVal = FormulaEvaluator.evaluate(m.valueString, formulaCtx)
+                    tokenVal?.toString() ?: m.valueString
+                }
+                else -> "0"
+            }
+            return RuleModifier(m.type.trim(), m.target.trim(), evaluatedVal, m.condition, m.max)
+        }
+
+        // 0. Selected Class Feature Sub-Choices (Defense Fighting Style +1 AC in armor, Armor of Shadows +3 AC unarmored)
+        if (activeChosenFeatureIds.contains("fs-defense")) {
+            sources.add(
+                ModifierSource(
+                    "fs-defense",
+                    "Fighting Style: Defense",
+                    arrayOf(RuleModifier("bonus", "ac", "1", "wearing_armor", null))
+                )
+            )
+        }
+        if (activeChosenFeatureIds.contains("inv-armor-of-shadows")) {
+            sources.add(
+                ModifierSource(
+                    "inv-armor-of-shadows",
+                    "Eldritch Invocation: Armor of Shadows",
+                    arrayOf(RuleModifier("bonus", "ac", "3", "unarmored", null))
+                )
+            )
+        }
+
+        // 1. Equipped Items (respecting attunement)
+        inventory.forEach { inv ->
+            if (inv.equipped && inv.item.modifiers.isNotEmpty() && (!inv.item.requiresAttunement || inv.isAttuned)) {
+                val mods = inv.item.modifiers.map { toRuleMod(it) }.toTypedArray()
+                sources.add(ModifierSource(inv.item.id, inv.item.name, mods))
+            }
+        }
+
+        // 2. Race
+        val race = catalog.races.find { it.id == char.raceId } ?: char.raceEntry
+        race?.modifiers?.let { mods ->
+            val rMods = mods.map { toRuleMod(it) }.toTypedArray()
+            sources.add(ModifierSource(race.id, race.name, rMods))
+        }
+
+        // 3. Feats
+        char.feats?.forEach { charFeat ->
+            val ruleFeat = catalog.feats.find { it.id == charFeat.id }
+            val modsToUse = ruleFeat?.modifiers ?: charFeat.modifiers
+            if (!modsToUse.isNullOrEmpty()) {
+                val rMods = modsToUse.map { toRuleMod(it) }.toTypedArray()
+                sources.add(ModifierSource(charFeat.id, charFeat.name, rMods))
+            }
+        }
+
+        // 4. Traits
+        char.traits?.forEach { charTrait ->
+            val ruleTrait = catalog.traits.find { it.id == charTrait.id }
+            val modsToUse = ruleTrait?.modifiers ?: charTrait.modifiers
+            if (!modsToUse.isNullOrEmpty()) {
+                val rMods = modsToUse.map { toRuleMod(it) }.toTypedArray()
+                sources.add(ModifierSource(charTrait.id, charTrait.name, rMods))
+            }
+        }
+
+        // 5. Background
+        val bg = catalog.backgrounds.find { it.id == char.backgroundId } ?: char.background
+        bg?.modifiers?.let { mods ->
+            val rMods = mods.map { toRuleMod(it) }.toTypedArray()
+            sources.add(ModifierSource(bg.id, bg.name, rMods))
+        }
+
+        // 6. Class Features
+        classFeatures.forEach { feat ->
+            if (!feat.modifiers.isNullOrEmpty()) {
+                val rMods = feat.modifiers.map { toRuleMod(it) }.toTypedArray()
+                sources.add(ModifierSource(feat.id, feat.name, rMods))
+            }
+        }
+
+        // 7. Active Resource / Spell Modifiers
+        if (includeActive) {
+            char.activeModifiers?.forEach { activeMod ->
+                val rMod = toRuleMod(activeMod.modifier)
+                sources.add(ModifierSource(activeMod.sourceId, activeMod.sourceName, arrayOf(rMod)))
+            }
+        }
+
+        return sources.toTypedArray()
+    }
+
+    fun calculateEffectiveMaxHp(
+        char: Character,
+        inventory: Array<InventoryItem>,
+        classFeatures: Array<RuleClassFeature>,
+        catalog: RulesCatalog
+    ): Int {
+        val classMap = catalog.classes.associateBy { it.id }
+        val conMod = floor((char.con - 10) / 2.0).toInt()
+        val rollLookup = char.hpRolls.associateBy { "${it.classId.lowercase()}:${it.level}" }
+        var baseHp = 0
+        var isFirst = true
+        char.classes?.forEach { cls ->
+            val hd = cls.hitDie ?: classMap[cls.classId]?.hitDie ?: 8
+            for (lvl in 1..cls.level) {
+                val explicitRoll = rollLookup["${cls.classId.lowercase()}:$lvl"]?.rolled
+                val levelGain = if (explicitRoll != null) {
+                    max(1, explicitRoll + conMod)
+                } else if (isFirst) {
+                    max(1, hd + conMod)
+                } else {
+                    max(1, (hd / 2) + 1 + conMod)
+                }
+                baseHp += levelGain
+                isFirst = false
+            }
+        }
+        val staticSources = buildModifierSources(char, inventory, classFeatures, catalog, includeActive = false)
+            .filter { !it.name.contains("Wild Shape", ignoreCase = true) }
+            .toTypedArray()
+        val hpPerLevel = ModifierCalculator.getHpPerLevelBonus(staticSources)
+        val flatBonus = ModifierCalculator.getHpMaxBonus(staticSources)
+        val totalLevel = (char.classes?.sumOf { it.level } ?: char.level).coerceAtLeast(1)
+        // Compute deterministically from class hit dice + CON + static bonuses (Tough, Dwarven Toughness, Boon of Fortitude)
+        // so active buffs like Aid never compound/ratchet hpMax across repeated resolve() calls.
+        val baseline = if (baseHp > 0) {
+            (baseHp + (hpPerLevel * totalLevel) + flatBonus).coerceAtLeast(1)
+        } else {
+            char.hpMax.coerceAtLeast(1)
+        }
+
+        val activeBonus = (char.activeModifiers ?: emptyArray())
+            .filter { it.modifier.target.equals("hp_max", ignoreCase = true) && it.modifier.type.equals("bonus", ignoreCase = true) }
+            .sumOf { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: 0 }
+
+        return (baseline + activeBonus).coerceAtLeast(1)
+    }
+
+    fun calculateDarkvision(
+        char: Character,
+        inventory: Array<InventoryItem>,
+        catalog: RulesCatalog,
+        activeChosenFeatureIds: Set<String> = emptySet()
+    ): Int {
+        val allMods = mutableListOf<Modifier>()
+        if (activeChosenFeatureIds.contains("inv-devils-sight")) {
+            allMods.add(Modifier(type = "set", target = "darkvision", value = 120))
+        }
+        val race = catalog.races.find { it.id == char.raceId } ?: char.raceEntry
+        race?.modifiers?.let { allMods.addAll(it) }
+        char.traits?.forEach { ct ->
+            val rt = catalog.traits.find { it.id == ct.id }
+            (rt?.modifiers ?: ct.modifiers)?.let { allMods.addAll(it) }
+        }
+        char.feats?.forEach { cf ->
+            val rf = catalog.feats.find { it.id == cf.id }
+            (rf?.modifiers ?: cf.modifiers)?.let { allMods.addAll(it) }
+        }
+        inventory.filter { it.equipped }.forEach { allMods.addAll(it.item.modifiers) }
+
+        val dvMods = allMods.filter { it.target.equals("darkvision", ignoreCase = true) }
+        val maxSet = dvMods.filter { it.type == "set" }.maxOfOrNull { it.value ?: it.valueString?.toIntOrNull() ?: 0 } ?: 0
+        val bonus = dvMods.filter { it.type == "bonus" }.sumOf { it.value ?: it.valueString?.toIntOrNull() ?: 0 }
+        return maxSet + bonus
+    }
+
+    fun resolveProficiencies(
+        char: Character,
+        inventory: Array<InventoryItem>,
+        catalog: RulesCatalog,
+        activeChosenFeatureIds: Set<String> = emptySet()
+    ): ResolvedProficiencies {
+        val armorList = mutableListOf<ResolvedProficiency>()
+        val weaponList = mutableListOf<ResolvedProficiency>()
+        val toolList = mutableListOf<ResolvedProficiency>()
+
+        char.manualProficiencies?.armor?.forEach { armorList.add(ResolvedProficiency(it, "Manual", "Armor")) }
+        char.manualProficiencies?.weapons?.forEach { weaponList.add(ResolvedProficiency(it, "Manual", "Weapon")) }
+        char.manualProficiencies?.tools?.forEach { toolList.add(ResolvedProficiency(it, "Manual", "Tool")) }
+        char.proficiencies?.tools?.forEach { toolList.add(ResolvedProficiency(it, "Background", "Tool")) }
+
+        if (activeChosenFeatureIds.contains("cleric-protector")) {
+            armorList.add(ResolvedProficiency("Heavy", "Divine Order: Protector", "Armor"))
+            weaponList.add(ResolvedProficiency("Martial", "Divine Order: Protector", "Weapon"))
+        }
+        if (activeChosenFeatureIds.contains("druid-warden")) {
+            armorList.add(ResolvedProficiency("Medium", "Primal Order: Warden", "Armor"))
+            weaponList.add(ResolvedProficiency("Martial", "Primal Order: Warden", "Weapon"))
+        }
+        // 2024 PHB: College of Valor Bard (Lv 3+) gains Medium Armor, Shields, and Martial Weapons
+        if (char.classes?.any { it.classId == "bard" && it.level >= 3 && (it.subclassId?.contains("valor", ignoreCase = true) == true) } == true) {
+            armorList.add(ResolvedProficiency("Medium", "Subclass: College of Valor", "Armor"))
+            armorList.add(ResolvedProficiency("Shields", "Subclass: College of Valor", "Armor"))
+            weaponList.add(ResolvedProficiency("Martial", "Subclass: College of Valor", "Weapon"))
+        }
+        // Way of Mercy Monk (Lv 3+): Implements of Mercy grants Herbalism Kit proficiency
+        if (char.classes?.any { it.classId == "monk" && it.level >= 3 && (it.subclassId?.contains("mercy", ignoreCase = true) == true) } == true) {
+            toolList.add(ResolvedProficiency("Herbalism Kit", "Subclass: Way of Mercy", "Tool"))
+        }
+        // Assassin Rogue (Lv 3+): Assassin's Tools grants Disguise Kit & Poisoner's Kit proficiencies
+        if (char.classes?.any { it.classId == "rogue" && it.level >= 3 && (it.subclassId?.contains("assassin", ignoreCase = true) == true) } == true) {
+            toolList.add(ResolvedProficiency("Disguise Kit", "Subclass: Assassin", "Tool"))
+            toolList.add(ResolvedProficiency("Poisoner's Kit", "Subclass: Assassin", "Tool"))
+        }
+        // Grant armor/weapon/tool proficiencies from feats (e.g., Lightly/Moderately/Heavily Armored, Martial Weapon Training, Poisoner)
+        char.feats?.forEach { cf ->
+            val rf = catalog.feats.find { it.id == cf.id }
+            (rf?.modifiers ?: cf.modifiers)?.forEach { mod ->
+                val enabled = (mod.value != null && mod.value != 0) || mod.valueString.equals("true", ignoreCase = true)
+                if (enabled) {
+                    val src = "Feat: ${cf.name}"
+                    when (mod.type) {
+                        "armor_proficiency" -> armorList.add(ResolvedProficiency(mod.target, src, "Armor"))
+                        "weapon_proficiency" -> weaponList.add(ResolvedProficiency(mod.target, src, "Weapon"))
+                        "tool_proficiency" -> toolList.add(ResolvedProficiency(mod.target, src, "Tool"))
+                    }
+                }
+            }
+        }
+
+        char.classes?.forEach { cls ->
+            val ruleClass = catalog.classes.find { it.id == cls.classId }
+            if (ruleClass != null) {
+                val src = "Class: ${ruleClass.name}"
+                ruleClass.armorProficiencies.forEach { armorList.add(ResolvedProficiency(it, src, "Armor")) }
+                ruleClass.weaponProficiencies.forEach { weaponList.add(ResolvedProficiency(it, src, "Weapon")) }
+                ruleClass.toolProficiencies.forEach { toolList.add(ResolvedProficiency(it, src, "Tool")) }
+            }
+        }
+
+        inventory.filter { it.equipped }.forEach { inv ->
+            val src = "Item: ${inv.item.name}"
+            inv.item.modifiers.forEach { mod ->
+                val enabled = (mod.value != null && mod.value != 0) || mod.valueString.equals("true", ignoreCase = true)
+                if (enabled) {
+                    when (mod.type) {
+                        "armor_proficiency" -> armorList.add(ResolvedProficiency(mod.target, src, "Armor"))
+                        "weapon_proficiency" -> weaponList.add(ResolvedProficiency(mod.target, src, "Weapon"))
+                        "tool_proficiency" -> toolList.add(ResolvedProficiency(mod.target, src, "Tool"))
+                    }
+                }
+            }
+        }
+
+        return ResolvedProficiencies(
+            armor = armorList.distinctBy { it.name.lowercase() }.toTypedArray(),
+            weapons = weaponList.distinctBy { it.name.lowercase() }.toTypedArray(),
+            tools = toolList.distinctBy { it.name.lowercase() }.toTypedArray()
+        )
+    }
+
+    fun matchesSpecificProficiencyName(itemName: String, profName: String): Boolean {
+        val normItem = itemName.lowercase().trim()
+        val normProf = profName.lowercase().trim().removeSuffix("s").trim()
+        if (normProf.length < 3) return false
+        if (normItem == normProf || normItem.removeSuffix("s") == normProf) return true
+        // Word-boundary match so "Longsword" matches "Longsword +1" or "Flame Tongue Longsword" without false substrings
+        val regex = Regex("""\b${Regex.escape(normProf)}s?\b""")
+        return regex.containsMatchIn(normItem)
+    }
+
+    fun checkItemProficiency(item: Item, profs: ResolvedProficiencies): Boolean {
+        val nameLower = item.name.lowercase()
+        val trueNameLower = (item.trueName ?: "").lowercase()
+        val typeLower = item.type.lowercase()
+        val catLower = item.category.lowercase()
+        val tags = item.tags.map { it.lowercase() }
+
+        if (catLower == "armor" || catLower == "shield" || typeLower.contains("armor") || typeLower.contains("shield")) {
+            if (profs.armor.any {
+                    it.name.equals("all armor", ignoreCase = true) ||
+                        matchesSpecificProficiencyName(nameLower, it.name) ||
+                        (trueNameLower.isNotBlank() && matchesSpecificProficiencyName(trueNameLower, it.name))
+                }
+            ) return true
+            if ((tags.contains("armor:light") || typeLower.contains("light")) && profs.armor.any { it.name.lowercase().startsWith("light") }) return true
+            if ((tags.contains("armor:medium") || typeLower.contains("medium")) && profs.armor.any { it.name.lowercase().startsWith("medium") }) return true
+            if ((tags.contains("armor:heavy") || typeLower.contains("heavy")) && profs.armor.any { it.name.lowercase().startsWith("heavy") }) return true
+            if ((catLower == "shield" || tags.contains("armor:shield") || typeLower.contains("shield")) && profs.armor.any { it.name.lowercase().startsWith("shield") }) return true
+            return false
+        }
+
+        if (catLower == "weapon" || typeLower.contains("weapon")) {
+            if (profs.weapons.any {
+                    it.name.equals("all weapons", ignoreCase = true) ||
+                        matchesSpecificProficiencyName(nameLower, it.name) ||
+                        (trueNameLower.isNotBlank() && matchesSpecificProficiencyName(trueNameLower, it.name))
+                }
+            ) return true
+            val props = item.properties.map { it.lowercase() }
+            val isSimple = tags.contains("weapon:simple") || typeLower.contains("simple")
+            val isMartial = tags.contains("weapon:martial") || typeLower.contains("martial")
+            if (isSimple && profs.weapons.any { it.name.lowercase().startsWith("simple") }) return true
+            if (isMartial) {
+                // Full Martial proficiency (exclude restricted strings like "Martial (Light)" or "Martial (Finesse/Light)")
+                val hasFullMartial = profs.weapons.any {
+                    val n = it.name.lowercase().trim()
+                    n == "martial" || n == "martial weapons"
+                }
+                if (hasFullMartial) return true
+                // 2024 Monk: "Martial (Light)" — only Martial Melee weapons with the Light property
+                val hasMartialLight = profs.weapons.any {
+                    val n = it.name.lowercase()
+                    n.contains("martial") && n.contains("light") && !n.contains("finesse")
+                }
+                if (hasMartialLight && props.contains("light") && !typeLower.contains("ranged")) return true
+                // 2024 Rogue: "Martial (Finesse/Light)" — only Martial weapons with Finesse or Light property
+                val hasMartialFinesseOrLight = profs.weapons.any {
+                    val n = it.name.lowercase()
+                    n.contains("martial") && n.contains("finesse")
+                }
+                if (hasMartialFinesseOrLight && (props.contains("finesse") || props.contains("light"))) return true
+            }
+            return false
+        }
+
+        return true
+    }
+
+    fun collectAvailableRiders(
+        char: Character,
+        knownSpells: Array<KnownSpell>,
+        catalog: RulesCatalog,
+        activeChosenFeatureIds: Set<String> = emptySet()
+    ): Array<CombatRider> {
+        val riders = mutableListOf<CombatRider>()
+
+        // 1. Class Riders
+        char.classes?.forEach { cls ->
+            val ruleClass = catalog.classes.find { it.id == cls.classId }
+            ruleClass?.combatRiders?.filter { cls.level >= it.minLevel }?.forEach {
+                riders.add(it.copy(source = "Class: ${ruleClass.name}"))
+            }
+            if (!cls.subclassId.isNullOrBlank()) {
+                val sub = catalog.subclasses.find { it.id == cls.subclassId }
+                sub?.combatRiders?.filter { cls.level >= it.minLevel }?.forEach {
+                    riders.add(it.copy(source = "Subclass: ${sub.name}"))
+                }
+            }
+        }
+
+        // 1b. Selected Feature Choice Riders (Battle Master Maneuvers, Lifedrinker, Primal Strike, Seeking Spell)
+        val fighterLvl = char.classes?.find { it.classId == "fighter" }?.level ?: 0
+        val supDie = if (fighterLvl >= 18) "1d12" else if (fighterLvl >= 10) "1d10" else "1d8"
+        if (activeChosenFeatureIds.contains("man-precision")) {
+            riders.add(CombatRider("man-precision", "Maneuver: Precision Attack (+$supDie To-Hit)", "Fighter (Battle Master)", dice = supDie, appliesTo = "attack_roll"))
+        }
+        if (activeChosenFeatureIds.contains("man-trip")) {
+            riders.add(CombatRider("man-trip", "Maneuver: Trip Attack (+$supDie + Prone)", "Fighter (Battle Master)", dice = supDie, damageType = "weapon", appliesTo = "weapon_damage"))
+        }
+        if (activeChosenFeatureIds.contains("man-menacing")) {
+            riders.add(CombatRider("man-menacing", "Maneuver: Menacing Attack (+$supDie + Frightened)", "Fighter (Battle Master)", dice = supDie, damageType = "weapon", appliesTo = "weapon_damage"))
+        }
+        if (activeChosenFeatureIds.contains("man-pushing")) {
+            riders.add(CombatRider("man-pushing", "Maneuver: Pushing Attack (+$supDie + Push 15ft)", "Fighter (Battle Master)", dice = supDie, damageType = "weapon", appliesTo = "weapon_damage"))
+        }
+        if (activeChosenFeatureIds.contains("man-feinting")) {
+            riders.add(CombatRider("man-feinting", "Maneuver: Feinting Attack (Adv + $supDie)", "Fighter (Battle Master)", dice = supDie, damageType = "weapon", appliesTo = "weapon_damage", grantsAdvantage = true))
+        }
+        if (activeChosenFeatureIds.contains("inv-lifedrinker")) {
+            riders.add(CombatRider("inv-lifedrinker", "Lifedrinker (+1d6 Necrotic/Radiant)", "Eldritch Invocation", dice = "1d6", damageType = "necrotic", appliesTo = "melee_damage"))
+        }
+        if (activeChosenFeatureIds.contains("druid-primal-strike")) {
+            val druidLvl = char.classes?.find { it.classId == "druid" }?.level ?: 7
+            val pDie = if (druidLvl >= 15) "2d8" else "1d8"
+            riders.add(CombatRider("druid-primal-strike", "Elemental Fury: Primal Strike (+$pDie Elemental)", "Class: Druid", dice = pDie, damageType = "fire", appliesTo = "weapon_damage"))
+        }
+        if (activeChosenFeatureIds.contains("mm-seeking")) {
+            riders.add(CombatRider("mm-seeking", "Metamagic: Seeking Spell (Reroll Attack)", "Class: Sorcerer", grantsAdvantage = true, appliesTo = "attack_roll"))
+        }
+        if (activeChosenFeatureIds.contains("giant-fire")) {
+            riders.add(CombatRider("rider-giant-fire", "Giant Ancestry: Fire's Burn (+1d10 Fire)", "Species: Goliath", dice = "1d10", damageType = "fire", appliesTo = "weapon_damage", consumesResourceId = "giant-ancestry"))
+        }
+        if (activeChosenFeatureIds.contains("giant-frost")) {
+            riders.add(CombatRider("rider-giant-frost", "Giant Ancestry: Frost's Chill (+1d6 Cold & -10 ft.)", "Species: Goliath", dice = "1d6", damageType = "cold", appliesTo = "weapon_damage", consumesResourceId = "giant-ancestry"))
+        }
+        if ((char.raceId.startsWith("aasimar", ignoreCase = true) || char.traits?.any { it.id.equals("celestial-revelation", ignoreCase = true) } == true) && char.level >= 3) {
+            val isShroud = activeChosenFeatureIds.contains("aasimar-shroud")
+            val revType = if (isShroud) "necrotic" else "radiant"
+            val revLabel = revType.replaceFirstChar { it.uppercase() }
+            riders.add(CombatRider("rider-celestial-revelation", "Celestial Revelation (+PB $revLabel, 1/Turn)", "Species: Aasimar", formula = "proficiency", damageType = revType, appliesTo = "damage"))
+        }
+
+        // 2. Feat Riders
+        char.feats?.forEach { cf ->
+            val rf = catalog.feats.find { it.id == cf.id }
+            rf?.combatRiders?.forEach {
+                riders.add(it.copy(source = "Feat: ${rf.name}"))
+            }
+        }
+
+        // 3. Trait Riders
+        char.traits?.forEach { ct ->
+            val rt = catalog.traits.find { it.id == ct.id }
+            rt?.combatRiders?.forEach {
+                riders.add(it.copy(source = "Trait: ${rt.name}"))
+            }
+        }
+
+        // 4. Active / Prepared Spell Riders (Hex, Hunter's Mark, Bless, Guidance, Divine Favor, Divine Smite)
+        knownSpells.filter { it.prepared || it.isConcentrating }.forEach { ks ->
+            ks.spell.mechanics?.rider?.let { spRider ->
+                riders.add(spRider.copy(source = "Spell: ${ks.spell.name}"))
+            }
+        }
+
+        return riders.distinctBy { it.id }.toTypedArray()
+    }
+
+    fun buildCausalTriggerMatrix(
+        char: Character,
+        inventory: Array<InventoryItem>,
+        classFeatures: Array<RuleClassFeature>,
+        availableRiders: Array<CombatRider>,
+        catalog: RulesCatalog,
+        masteredWeaponIds: Set<String> = emptySet(),
+        activeChosenFeatureIds: Set<String> = emptySet()
+    ): Array<CausalTriggerInfo> {
+        val triggers = mutableListOf<CausalTriggerInfo>()
+
+        // 1. Equipped Weapon Masteries (2024 Rules — only active if weapon is in character's masteredWeaponIds!)
+        inventory.filter { it.equipped && !it.item.weaponMastery.isNullOrBlank() && masteredWeaponIds.contains(it.item.id) }.forEach { inv ->
+            val m = inv.item.weaponMastery!!
+            val effect = when (m.lowercase()) {
+                "graze" -> "On a missed attack roll, automatically deals damage equal to your Attack Ability Modifier."
+                "vex" -> "On a hit, grants you Advantage on your next attack roll against that target before the end of your next turn."
+                "topple" -> "On a hit, forces target to make a CON Save (DC 8 + PB + Attack Mod) or fall Prone."
+                "sap" -> "On a hit, target has Disadvantage on its next attack roll before the start of your next turn."
+                "push" -> "On a hit, pushes target up to 10 ft. straight away (Large or smaller)."
+                "slow" -> "On a hit, reduces target's Speed by 10 ft. until the start of your next turn."
+                "nick" -> "On a hit, allows your Light weapon extra attack as part of the Attack action instead of a Bonus Action."
+                "cleave" -> "On a hit, allows a melee attack roll against a second creature within 5 ft. (weapon dice damage)."
+                else -> "Triggers 2024 Weapon Mastery effect on attack."
+            }
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "mastery-${inv.item.id}",
+                    sourceType = "Weapon Mastery",
+                    sourceName = "${inv.item.name} ($m)",
+                    triggerCondition = if (m.equals("Graze", ignoreCase = true)) "On Weapon Miss" else "On Weapon Hit",
+                    effectSummary = effect
+                )
+            )
+        }
+
+        // 1b. Equipped & Attuned Magic Item Mechanics (Resistances, Immunities, Advantage, Extra Damage, Granted Spells)
+        inventory.filter { it.equipped && (!it.item.requiresAttunement || it.isAttuned) && it.item.mechanics != null }.forEach { inv ->
+            val mech = inv.item.mechanics!!
+            val itemName = if (!inv.isIdentified && inv.item.isMagical) inv.item.name else (inv.item.trueName ?: inv.item.name)
+            mech.advantageOn.forEach { adv ->
+                triggers.add(
+                    CausalTriggerInfo(
+                        id = "item-adv-${inv.item.id}-${adv.lowercase()}",
+                        sourceType = "Magic Item",
+                        sourceName = itemName,
+                        triggerCondition = "On $adv",
+                        effectSummary = "Grants Advantage on $adv while equipped."
+                    )
+                )
+            }
+            if (mech.resistances.isNotEmpty()) {
+                triggers.add(
+                    CausalTriggerInfo(
+                        id = "item-res-${inv.item.id}",
+                        sourceType = "Magic Item",
+                        sourceName = itemName,
+                        triggerCondition = "When Taking Damage",
+                        effectSummary = "Damage Resistance: ${mech.resistances.joinToString(", ")}"
+                    )
+                )
+            }
+            if (mech.immunities.isNotEmpty()) {
+                triggers.add(
+                    CausalTriggerInfo(
+                        id = "item-imm-${inv.item.id}",
+                        sourceType = "Magic Item",
+                        sourceName = itemName,
+                        triggerCondition = "When Taking Damage",
+                        effectSummary = "Damage Immunity: ${mech.immunities.joinToString(", ")}"
+                    )
+                )
+            }
+        }
+
+        // 2. Feat Triggers
+        char.feats?.forEach { cf ->
+            when (cf.id) {
+                "savage-attacker" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-savage-attacker",
+                        sourceType = "Feat",
+                        sourceName = "Savage Attacker",
+                        triggerCondition = "On Weapon Damage Roll",
+                        effectSummary = "Automatically rolls weapon damage dice twice and uses the higher total."
+                    )
+                )
+                "great-weapon-master" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-gwm",
+                        sourceType = "Feat",
+                        sourceName = "Great Weapon Master",
+                        triggerCondition = "On Heavy Weapon Attack / Critical Hit",
+                        effectSummary = "Adds +Proficiency Bonus to Heavy weapon damage, and triggers Hew (1 Bonus Action Melee Attack) on a Critical Hit."
+                    )
+                )
+                "alert" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-alert",
+                        sourceType = "Feat",
+                        sourceName = "Alert",
+                        triggerCondition = "On Initiative Roll",
+                        effectSummary = "Automatically adds +Proficiency Bonus to Initiative."
+                    )
+                )
+                "healer" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-healer",
+                        sourceType = "Feat",
+                        sourceName = "Healer",
+                        triggerCondition = "On Healing Dice Roll",
+                        effectSummary = "Automatically rerolls any 1s rolled on healing dice."
+                    )
+                )
+                "tavern-brawler" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-tavern-brawler",
+                        sourceType = "Feat",
+                        sourceName = "Tavern Brawler",
+                        triggerCondition = "On Unarmed Strike",
+                        effectSummary = "Upgrades Unarmed Strike damage die to 1d4 + STR and automatically rerolls 1s on damage."
+                    )
+                )
+                "tough" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-tough",
+                        sourceType = "Feat",
+                        sourceName = "Tough",
+                        triggerCondition = "Passive / On Level Up",
+                        effectSummary = "Automatically increases Maximum HP by +2 per character level (+${char.level * 2} HP)."
+                    )
+                )
+                "magic-initiate" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-magic-initiate",
+                        sourceType = "Feat",
+                        sourceName = "Magic Initiate",
+                        triggerCondition = "On Casting Chosen Level 1 Spell",
+                        effectSummary = "Grants 2 swappable Cantrips + 1 Level 1 Spell with 1 Free Cast per Long Rest (0 spell slots expended)."
+                    )
+                )
+                "war-caster" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-war-caster",
+                        sourceType = "Feat",
+                        sourceName = "War Caster",
+                        triggerCondition = "On Concentration CON Saving Throw",
+                        effectSummary = "Automatically grants Advantage on Constitution saving throws made to maintain Concentration."
+                    )
+                )
+                "heavy-armor-master" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-heavy-armor-master",
+                        sourceType = "Feat",
+                        sourceName = "Heavy Armor Master",
+                        triggerCondition = "On Taking Physical Damage in Heavy Armor",
+                        effectSummary = "Automatically reduces incoming Bludgeoning, Piercing, and Slashing damage by your Proficiency Bonus."
+                    )
+                )
+                "fey-touched" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-fey-touched",
+                        sourceType = "Feat",
+                        sourceName = "Fey-Touched",
+                        triggerCondition = "Always Prepared (1/LR Free Cast)",
+                        effectSummary = "Auto-prepares Misty Step + 1 chosen Level 1 Divination/Enchantment spell, each castable once per Long Rest without a spell slot."
+                    )
+                )
+                "shadow-touched" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-shadow-touched",
+                        sourceType = "Feat",
+                        sourceName = "Shadow-Touched",
+                        triggerCondition = "Always Prepared (1/LR Free Cast)",
+                        effectSummary = "Auto-prepares Invisibility + 1 chosen Level 1 Illusion/Necromancy spell, each castable once per Long Rest without a spell slot."
+                    )
+                )
+                "ritual-caster" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-ritual-caster",
+                        sourceType = "Feat",
+                        sourceName = "Ritual Caster",
+                        triggerCondition = "Always Prepared Rituals",
+                        effectSummary = "Prepares Level 1 Ritual spells equal to your Proficiency Bonus (0 prep cost) + Quick Ritual 1/Long Rest."
+                    )
+                )
+                "telekinetic" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-telekinetic",
+                        sourceType = "Feat",
+                        sourceName = "Telekinetic",
+                        triggerCondition = "Bonus Action / Cantrip",
+                        effectSummary = "Grants invisible Mage Hand (+30 ft. range) and a Bonus Action Telekinetic Shove (STR save)."
+                    )
+                )
+                "telepathic" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-telepathic",
+                        sourceType = "Feat",
+                        sourceName = "Telepathic",
+                        triggerCondition = "Always Prepared (1/LR Free Cast)",
+                        effectSummary = "60 ft. telepathy and auto-prepares Detect Thoughts with 1 Free Cast per Long Rest."
+                    )
+                )
+                "dual-wielder" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-dual-wielder",
+                        sourceType = "Feat",
+                        sourceName = "Dual Wielder",
+                        triggerCondition = "While Dual-Wielding Melee Weapons",
+                        effectSummary = "Grants +1 AC while holding two one-handed melee weapons and unlocks Enhanced Dual Wielding Bonus Action attacks."
+                    )
+                )
+                "piercer" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-piercer",
+                        sourceType = "Feat",
+                        sourceName = "Piercer",
+                        triggerCondition = "On Piercing Hit / Critical Hit",
+                        effectSummary = "Once per turn reroll 1 Piercing damage die; automatically adds +1 extra weapon damage die on Piercing Critical Hits."
+                    )
+                )
+                "slasher" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-slasher",
+                        sourceType = "Feat",
+                        sourceName = "Slasher",
+                        triggerCondition = "On Slashing Hit / Critical Hit",
+                        effectSummary = "Reduces target Speed by 10 ft. on a Slashing hit; Critical Hits impose Disadvantage on target's attacks until your next turn."
+                    )
+                )
+                "elemental-adept" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-elemental-adept",
+                        sourceType = "Feat",
+                        sourceName = "Elemental Adept",
+                        triggerCondition = "On Chosen Elemental Spell Damage",
+                        effectSummary = "Spells of your chosen element ignore Resistance and automatically treat rolled 1s on damage dice as 2s."
+                    )
+                )
+                "spell-sniper" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-spell-sniper",
+                        sourceType = "Feat",
+                        sourceName = "Spell Sniper",
+                        triggerCondition = "On Spell Attack Roll",
+                        effectSummary = "Ignores Half/Three-Quarters Cover, no Disadvantage in melee, and doubles range on spell attacks."
+                    )
+                )
+                "polearm-master" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-polearm-master",
+                        sourceType = "Feat",
+                        sourceName = "Polearm Master",
+                        triggerCondition = "With Equipped Polearm",
+                        effectSummary = "Adds a Bonus Action 1d4 Bludgeoning Butt-Strike and grants Reaction attacks when enemies enter your reach."
+                    )
+                )
+                "fighting-style-blind-fighting" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-blind-fighting",
+                        sourceType = "Fighting Style",
+                        sourceName = "Blind Fighting",
+                        triggerCondition = "Passive Sense",
+                        effectSummary = "You have Blindsight out to 10 feet."
+                    )
+                )
+                "crossbow-expert" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-crossbow-expert",
+                        sourceType = "Feat",
+                        sourceName = "Crossbow Expert",
+                        triggerCondition = "With Crossbows / Light Crossbow Off-Hand",
+                        effectSummary = "Ignores Loading, no Disadvantage firing in melee, and adds your ability modifier to off-hand Light/Hand Crossbow Bonus Action damage."
+                    )
+                )
+                "shield-master" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-shield-master",
+                        sourceType = "Feat",
+                        sourceName = "Shield Master",
+                        triggerCondition = "With Equipped Shield / On DEX Save",
+                        effectSummary = "Shield Bash (Prone or Push 5 ft. on melee hit) and Interpose Shield (Reaction: take 0 damage on successful DEX saves for half)."
+                    )
+                )
+                "defensive-duelist" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-defensive-duelist",
+                        sourceType = "Feat",
+                        sourceName = "Defensive Duelist",
+                        triggerCondition = "Reaction When Hit by Melee Attack",
+                        effectSummary = "While holding a Finesse weapon, use your Reaction to add +Proficiency Bonus to AC against melee attacks until the start of your next turn."
+                    )
+                )
+            }
+        }
+
+        // 3. Species Trait Triggers
+        val raceId = char.raceId.lowercase()
+        val traitIds = (char.traits?.map { it.id.lowercase() } ?: emptyList()).toSet()
+        if (raceId.startsWith("halfling") || traitIds.any { it.contains("lucky") }) {
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "trait-halfling-lucky",
+                    sourceType = "Species Trait",
+                    sourceName = "Halfling Lucky",
+                    triggerCondition = "On Natural 1 (Any d20 Test)",
+                    effectSummary = "Automatically rerolls any Natural 1 rolled on an Attack, Ability Check, or Saving Throw."
+                )
+            )
+        }
+        if (raceId.startsWith("gnome") || traitIds.any { it.contains("gnomish-cunning") }) {
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "trait-gnomish-cunning",
+                    sourceType = "Species Trait",
+                    sourceName = "Gnomish Cunning",
+                    triggerCondition = "On INT / WIS / CHA Saving Throw",
+                    effectSummary = "Automatically grants Advantage on Intelligence, Wisdom, and Charisma saving throws."
+                )
+            )
+        }
+        if (raceId.startsWith("dwarf") || traitIds.any { it.contains("dwarven-resilience") }) {
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "trait-dwarven-resilience",
+                    sourceType = "Species Trait",
+                    sourceName = "Dwarven Resilience",
+                    triggerCondition = "On Taking Poison Damage",
+                    effectSummary = "Automatically halves incoming Poison damage and grants Advantage against the Poisoned condition."
+                )
+            )
+        }
+        if (raceId.contains("orc") || traitIds.any { it.contains("relentless-endurance") }) {
+            val used = (char.usedSpellSlots?.slots?.get("free:relentless-endurance") ?: 0) > 0
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "trait-relentless-endurance",
+                    sourceType = "Species Trait",
+                    sourceName = "Relentless Endurance",
+                    triggerCondition = "On Dropping to 0 HP (1/Long Rest)",
+                    effectSummary = if (used) "Used this Long Rest." else "Ready: Automatically drops you to 1 HP instead of 0 HP when taking lethal damage.",
+                    isActive = !used
+                )
+            )
+        }
+
+        // 4. Class & Subclass Feature Triggers
+        char.classes?.forEach { cls ->
+            when (cls.classId) {
+                "paladin" -> {
+                    if (cls.level >= 2) {
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "class-divine-smite",
+                                sourceType = "Class Feature",
+                                sourceName = "Divine Smite",
+                                triggerCondition = "On Melee Weapon Hit",
+                                effectSummary = "Stackable Combat Rider: Expend a spell slot to add +2d8 (+1d8/slot level) Radiant damage (doubled on Critical Hit)."
+                            )
+                        )
+                    }
+                    if (cls.level >= 6) {
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "class-aura-of-protection",
+                                sourceType = "Class Feature",
+                                sourceName = "Aura of Protection",
+                                triggerCondition = "On Any Saving Throw",
+                                effectSummary = "Automatically adds your Charisma modifier (min +1) to all 6 Saving Throws and Concentration checks."
+                            )
+                        )
+                    }
+                }
+                "rogue" -> {
+                    triggers.add(
+                        CausalTriggerInfo(
+                            id = "class-sneak-attack",
+                            sourceType = "Class Feature",
+                            sourceName = "Sneak Attack (${ceil(cls.level / 2.0).toInt()}d6)",
+                            triggerCondition = "On Finesse or Ranged Weapon Hit",
+                            effectSummary = "Stackable Combat Rider: Adds +${ceil(cls.level / 2.0).toInt()}d6 damage once per turn (doubled on Critical Hit)."
+                        )
+                    )
+                    if (cls.level >= 7) {
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "class-reliable-talent",
+                                sourceType = "Class Feature",
+                                sourceName = "Reliable Talent",
+                                triggerCondition = "On Proficient Skill / Tool Check",
+                                effectSummary = "Any d20 roll of 9 or lower on a proficient skill check is automatically elevated to 10."
+                            )
+                        )
+                    }
+                }
+                "barbarian" -> {
+                    val isRaging = (char.activeModifiers?.any { it.sourceId == "rage" } == true)
+                    triggers.add(
+                        CausalTriggerInfo(
+                            id = "class-rage",
+                            sourceType = "Class Feature",
+                            sourceName = "Rage",
+                            triggerCondition = "While Raging (Melee Attacks / Physical Damage / STR Tests)",
+                            effectSummary = "Grants Advantage on STR Checks & Saves, halves Bludgeoning/Piercing/Slashing damage, and adds Rage Damage rider.",
+                            isActive = isRaging
+                        )
+                    )
+                }
+                "fighter" -> {
+                    if (cls.subclassId?.contains("champion", ignoreCase = true) == true && cls.level >= 3) {
+                        val range = if (cls.level >= 15) "18–20" else "19–20"
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "subclass-improved-critical",
+                                sourceType = "Class Feature",
+                                sourceName = "Improved Critical (Champion)",
+                                triggerCondition = "On Weapon Attack d20 Roll ($range)",
+                                effectSummary = "Weapon attacks automatically score a Critical Hit (doubling all damage dice) on a roll of $range."
+                            )
+                        )
+                    }
+                }
+                "cleric" -> {
+                    if (cls.subclassId?.contains("life", ignoreCase = true) == true && cls.level >= 3) {
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "subclass-disciple-of-life",
+                                sourceType = "Class Feature",
+                                sourceName = "Disciple of Life (Life Domain)",
+                                triggerCondition = "On Casting a Leveled Healing Spell",
+                                effectSummary = "Automatically adds +(2 + Spell Slot Level) bonus HP to any leveled healing spell."
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Active Spell Riders (Bless, Guidance, Hex, Hunter's Mark)
+        availableRiders.filter { it.source.startsWith("Spell:") }.forEach { spRider ->
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "spell-rider-${spRider.id}",
+                    sourceType = "Active Spell",
+                    sourceName = spRider.name,
+                    triggerCondition = "On ${spRider.appliesTo.replace("_", " ")}",
+                    effectSummary = "Available in Action Composer: Adds ${spRider.dice ?: spRider.formula ?: ""} ${spRider.damageType ?: "bonus"}."
+                )
+            )
+        }
+
+        return triggers.toTypedArray()
+    }
+
+    fun buildActionCatalog(
+        char: Character,
+        effModMap: Map<String, Int>,
+        pb: Int,
+        inventory: Array<InventoryItem>,
+        knownSpells: Array<KnownSpell>,
+        spellcastingStats: Array<ResolvedSpellcastingStats>,
+        availableRiders: Array<CombatRider>,
+        spellGrantSlots: Array<SpellGrantSlot>,
+        modSources: Array<ModifierSource>,
+        conditionContext: ConditionEvaluator.ConditionContext,
+        catalog: RulesCatalog,
+        masteredWeaponIds: Set<String> = emptySet(),
+        activeChosenFeatureIds: Set<String> = emptySet()
+    ): Array<ResolvedAttackAction> {
+        val actions = mutableListOf<ResolvedAttackAction>()
+        val strMod = effModMap["str"] ?: 0
+        val dexMod = effModMap["dex"] ?: 0
+        val intMod = effModMap["int"] ?: 0
+        val wisMod = effModMap["wis"] ?: 0
+        val chaMod = effModMap["cha"] ?: 0
+        val exhPenalty = char.exhaustion * 2
+
+        val hasSavageAttacker = char.feats?.any { it.id == "savage-attacker" } == true
+        val hasGwm = char.feats?.any { it.id == "great-weapon-master" } == true
+        val hasHalflingLucky = char.raceId.startsWith("halfling", ignoreCase = true)
+        val isChampion = char.classes?.any { it.classId == "fighter" && it.level >= 3 && it.subclassId?.contains("champion", ignoreCase = true) == true } == true
+
+        val barbarianLvl = char.classes?.find { it.classId == "barbarian" }?.level ?: 0
+        val monkLvl = char.classes?.find { it.classId == "monk" }?.level ?: 0
+        val isMonk = monkLvl > 0
+        val paladinLvl = char.classes?.find { it.classId == "paladin" }?.level ?: 0
+        val warlockLvl = char.classes?.find { it.classId == "warlock" }?.level ?: 0
+        val wizardCls = char.classes?.find { it.classId == "wizard" }
+        val wizardLvl = wizardCls?.level ?: 0
+        val isEvoker = wizardCls?.subclassId?.contains("evoker", ignoreCase = true) == true
+        val sorcererCls = char.classes?.find { it.classId == "sorcerer" }
+        val sorcererLvl = sorcererCls?.level ?: 0
+        val isDraconicSorcerer = sorcererCls?.subclassId?.contains("draconic", ignoreCase = true) == true
+        val isCelestialWarlock = char.classes?.any { it.classId == "warlock" && it.subclassId?.contains("celestial", ignoreCase = true) == true } == true
+        val clericLvl = char.classes?.find { it.classId == "cleric" }?.level ?: 0
+        val druidLvl = char.classes?.find { it.classId == "druid" }?.level ?: 0
+
+        val isRaging = conditionContext.isRaging
+        val rageBonusValue = when {
+            barbarianLvl >= 16 -> 4
+            barbarianLvl >= 9 -> 3
+            else -> 2
+        }
+        val activeRageHasStrDmgMod = char.activeModifiers?.any {
+            it.sourceId.equals("rage", ignoreCase = true) && it.modifier.target.equals("str_damage", ignoreCase = true)
+        } == true
+
+        val hasDuelingStyle = activeChosenFeatureIds.contains("fs-dueling") || char.feats?.any { it.id.contains("dueling", ignoreCase = true) } == true
+        val hasArcheryFeat = char.feats?.any { it.id.equals("fighting-style-archery", ignoreCase = true) } == true
+        val hasArcheryChoiceOnly = activeChosenFeatureIds.contains("fs-archery") && !hasArcheryFeat
+        val hasGwfStyle = activeChosenFeatureIds.contains("fs-gwf") || char.feats?.any {
+            it.id.contains("great-weapon-fighting", ignoreCase = true) || it.id.equals("fighting-style-great-weapon", ignoreCase = true)
+        } == true
+        val hasUnarmedFightingStyle = activeChosenFeatureIds.contains("fs-unarmed") || char.feats?.any {
+            it.id.equals("fighting-style-unarmed", ignoreCase = true)
+        } == true
+        val hasTwfStyle = activeChosenFeatureIds.contains("fs-twf") || char.feats?.any {
+            it.id.equals("fighting-style-two-weapon", ignoreCase = true)
+        } == true
+        val hasThrownFeat = char.feats?.any { it.id.equals("fighting-style-thrown", ignoreCase = true) } == true
+        val hasThrownStyle = activeChosenFeatureIds.contains("fs-thrown") || hasThrownFeat
+        val hasThrownChoiceOnly = activeChosenFeatureIds.contains("fs-thrown") && !hasThrownFeat
+        val hasDualWielder = char.feats?.any { it.id.equals("dual-wielder", ignoreCase = true) } == true
+        val hasPolearmMaster = char.feats?.any { it.id.equals("polearm-master", ignoreCase = true) } == true
+        val hasCrossbowExpert = char.feats?.any { it.id.equals("crossbow-expert", ignoreCase = true) } == true
+        val hasPiercer = char.feats?.any { it.id.equals("piercer", ignoreCase = true) } == true
+        val hasSlasher = char.feats?.any { it.id.equals("slasher", ignoreCase = true) } == true
+        val hasSpellSniper = char.feats?.any { it.id.equals("spell-sniper", ignoreCase = true) } == true
+        val hasPactOfTheBlade = activeChosenFeatureIds.contains("inv-pact-of-the-blade")
+
+        val monkMartialArtsDieSides = when {
+            monkLvl >= 17 -> 12
+            monkLvl >= 11 -> 10
+            monkLvl >= 5 -> 8
+            monkLvl >= 1 -> 6
+            else -> 0
+        }
+
+        // 1. Equipped Weapons
+        val equippedWeapons = inventory.filter {
+            it.equipped && (it.item.category.equals("weapon", ignoreCase = true) || it.item.type.lowercase().contains("weapon"))
+        }
+        val totalLightWeaponCount = equippedWeapons
+            .filter { inv -> inv.item.properties.any { it.equals("light", ignoreCase = true) } }
+            .sumOf { it.quantity.coerceAtLeast(1) }
+        val totalOneHandedMeleeCount = equippedWeapons
+            .filter { inv ->
+                !inv.item.type.lowercase().contains("ranged") &&
+                    inv.item.properties.none { it.equals("two-handed", ignoreCase = true) }
+            }
+            .sumOf { it.quantity.coerceAtLeast(1) }
+        val totalEquippedWeaponHands = equippedWeapons.sumOf { it.quantity.coerceAtLeast(1) }
+        val seenActionIds = mutableSetOf<String>()
+        val emittedOffhandIds = mutableSetOf<String>()
+        val emittedThrownIds = mutableSetOf<String>()
+        val emittedPamIds = mutableSetOf<String>()
+
+        equippedWeapons.forEach { inv ->
+            val item = inv.item
+            val props = item.properties.map { it.lowercase() }
+            val isFinesse = props.contains("finesse") || (item.description?.lowercase()?.contains("finesse") == true)
+            val isRanged = item.type.lowercase().contains("ranged") || (item.tags.any { it.equals("weapon:ranged", ignoreCase = true) })
+            val isThrown = props.contains("thrown")
+            val isHeavy = props.contains("heavy")
+            val isTwoHanded = props.contains("two-handed")
+            val isLight = props.contains("light")
+            val isSimple = item.type.lowercase().contains("simple") || item.tags.any { it.equals("weapon:simple", ignoreCase = true) }
+
+            // Monk Weapon rule (5e 2024): Any Simple Melee weapon or Martial Melee weapon with Light property
+            val isMonkWeapon = isMonk && !isRanged && !isHeavy && !isTwoHanded && (isSimple || isLight)
+
+            val useCha = hasPactOfTheBlade && !isRanged && chaMod > max(strMod, if (isFinesse || isMonkWeapon) dexMod else -10)
+            val useDex = !useCha && (isRanged || ((isFinesse || isMonkWeapon) && dexMod > strMod))
+            val abil = if (useCha) "CHA" else if (useDex) "DEX" else "STR"
+            val abilMod = if (useCha) chaMod else if (useDex) dexMod else strMod
+            val activeMastery = item.weaponMastery?.takeIf { it.isNotBlank() && inv.isProficient && masteredWeaponIds.contains(item.id) }
+
+            val itemHitBonus = item.modifiers.filter { it.type.trim() == "bonus" && (it.target.trim() == "attack" || it.target.trim() == "weapon_attack") }
+                .sumOf { it.value ?: it.valueString?.toIntOrNull() ?: 0 }
+            val itemDmgBonus = item.modifiers.filter { it.type.trim() == "bonus" && (it.target.trim() == "damage" || it.target.trim() == "weapon_damage") }
+                .sumOf { it.value ?: it.valueString?.toIntOrNull() ?: 0 }
+
+            val globalHitBonus = ModifierCalculator.getAttackBonus(
+                modSources,
+                conditionContext,
+                isMelee = !isRanged,
+                isRanged = isRanged,
+                abilityUsed = abil,
+                excludeSourceId = item.id
+            ) + (if (hasArcheryChoiceOnly && isRanged) 2 else 0)
+
+            var globalDmgBonus = ModifierCalculator.getWeaponDamageBonus(
+                modSources,
+                conditionContext,
+                isMelee = !isRanged,
+                isRanged = isRanged,
+                abilityUsed = abil,
+                excludeSourceId = item.id,
+                isThrown = isRanged && isThrown
+            ) + (if (hasThrownChoiceOnly && isRanged && isThrown) 2 else 0)
+            // Ensure Barbarian Rage damage (+2/+3/+4) is ALWAYS applied when Raging with a Melee STR weapon
+            val rageApplied = isRaging && !isRanged && abil == "STR"
+            if (rageApplied && !activeRageHasStrDmgMod) {
+                globalDmgBonus += rageBonusValue
+            }
+            // Great Weapon Master (2024): +PB damage on Heavy weapons
+            val gwmBonus = if (hasGwm && isHeavy) pb else 0
+            // Dueling Fighting Style: +2 damage on single one-handed melee weapon (no other weapon in hand)
+            val duelingBonus = if (hasDuelingStyle && !isRanged && !isTwoHanded && totalEquippedWeaponHands == 1) 2 else 0
+
+            val toHit = abilMod + (if (inv.isProficient) pb else 0) + itemHitBonus + globalHitBonus - exhPenalty
+            val dmgBonus = abilMod + itemDmgBonus + globalDmgBonus + gwmBonus + duelingBonus
+
+            // Upgrade Monk weapon base die if Martial Arts die is larger
+            val rawWeaponDice = item.damageDice ?: "1d6"
+            val rawSpec = RollResolver.parseDice(rawWeaponDice)
+            val effectiveDamageDice = if (isMonkWeapon && rawSpec != null && rawSpec.count == 1 && monkMartialArtsDieSides > rawSpec.sides) {
+                "1d$monkMartialArtsDieSides"
+            } else {
+                rawWeaponDice
+            }
+
+            // Attach any structured extraDamage from item.mechanics (e.g. Flame Tongue +2d6 fire) as weapon riders!
+            val itemExtraRiders = if (!inv.item.requiresAttunement || inv.isAttuned) {
+                (item.mechanics?.extraDamage ?: emptyArray()).mapIndexed { edIdx, ed ->
+                    CombatRider(
+                        id = "item-extra-${item.id}-$edIdx",
+                        name = "${item.trueName ?: item.name}: +${ed.dice} ${ed.damageType}" +
+                            (ed.condition?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""),
+                        source = item.trueName ?: item.name,
+                        dice = ed.dice,
+                        damageType = ed.damageType,
+                        appliesTo = "weapon_damage",
+                        description = "Magic weapon bonus damage (+${ed.dice} ${ed.damageType}${ed.condition?.let { ", $it" } ?: ""})"
+                    )
+                }
+            } else emptyList()
+
+            // Exclude rider-rage and rider-gwm when already auto-applied in base damageBonus to prevent double-counting
+            val eligibleRiders = (itemExtraRiders + availableRiders.filter { r ->
+                if (r.id == "rider-rage" && rageApplied) return@filter false
+                if (r.id == "rider-gwm" && gwmBonus > 0) return@filter false
+                when (r.appliesTo) {
+                    "damage", "weapon_damage", "attack_roll", "attack_and_save", "d20_test" -> true
+                    "melee_damage", "melee_attack" -> !isRanged
+                    "finesse_or_ranged_damage" -> isFinesse || isRanged
+                    "heavy_weapon_damage" -> isHeavy
+                    else -> false
+                }
+            }).toTypedArray()
+
+            val dmgTypeLower = (item.damageType ?: "physical").lowercase()
+            val weaponTriggers = buildList {
+                activeMastery?.let { add("Mastery: $it") }
+                itemExtraRiders.forEach { r -> add("Item Bonus: ${r.dice} ${r.damageType}") }
+                if (useCha) add("Pact of the Blade (Using CHA)")
+                if (hasGwfStyle && !isRanged && (isTwoHanded || !item.versatileDice.isNullOrBlank())) add("Style: Great Weapon Fighting (Min 3 on Dice)")
+                if (rageApplied) add("Rage Active (+$rageBonusValue STR Melee Dmg)")
+                if (isMonkWeapon && effectiveDamageDice != rawWeaponDice) add("Martial Arts Die ($effectiveDamageDice)")
+                if (hasSavageAttacker) add("Feat: Savage Attacker (Reroll Dmg)")
+                if (hasGwm && isHeavy) add("Feat: Great Weapon Master (+$pb Dmg / Hew on Crit)")
+                if (hasPiercer && dmgTypeLower == "piercing") add("Feat: Piercer (+1 Crit Die & Reroll 1 Die/Turn)")
+                if (hasSlasher && dmgTypeLower == "slashing") add("Feat: Slasher (-10 ft. Speed / Crit Disadv)")
+                if (paladinLvl >= 11 && !isRanged) add("Feature: Radiant Strikes (+1d8 Radiant)")
+                if (isChampion) add("Feature: Improved Critical (19-20)")
+                if (hasHalflingLucky) add("Trait: Halfling Lucky (Reroll Nat 1)")
+                eligibleRiders.forEach { r -> add("${r.name} (${r.dice ?: r.diceFormula ?: r.formula ?: "Rider"})") }
+            }.toTypedArray()
+
+            val dmgModParts = buildList {
+                add("$abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})")
+                if (itemDmgBonus != 0) add("Item (+$itemDmgBonus)")
+                if (rageApplied) add("Rage (+$rageBonusValue)")
+                val otherGlobalDmg = globalDmgBonus - (if (rageApplied) rageBonusValue else 0)
+                if (otherGlobalDmg != 0) add("Mods (${if (otherGlobalDmg > 0) "+$otherGlobalDmg" else "$otherGlobalDmg"})")
+                if (gwmBonus > 0) add("GWM (+$gwmBonus)")
+                if (duelingBonus > 0) add("Dueling (+$duelingBonus)")
+            }.joinToString(" + ")
+
+            val weaponDisplayName = if (!inv.isIdentified && item.isMagical) item.name else (item.trueName ?: item.name)
+            val baseActionId = if (seenActionIds.add(item.id)) item.id else "${item.id}#${inv.instanceId}"
+
+            actions.add(
+                ResolvedAttackAction(
+                    id = baseActionId,
+                    name = weaponDisplayName,
+                    actionCategory = "weapon",
+                    castingTime = "1 Action",
+                    range = item.range ?: (if (isRanged) "80/320 ft." else if (props.contains("reach")) "10 ft." else "5 ft."),
+                    isProficient = inv.isProficient,
+                    attackAbility = abil,
+                    toHitBonus = toHit,
+                    baseDamageDice = effectiveDamageDice,
+                    versatileDamageDice = item.versatileDice,
+                    damageBonus = dmgBonus,
+                    damageType = item.damageType ?: "physical",
+                    weaponMastery = activeMastery,
+                    properties = item.properties,
+                    eligibleRiders = eligibleRiders,
+                    activeTriggers = weaponTriggers,
+                    breakdown = "Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else " (Not Proficient)"}${if (itemHitBonus + globalHitBonus != 0) " + Mods (+${itemHitBonus + globalHitBonus})" else ""} • Dmg: $effectiveDamageDice + [$dmgModParts]"
+                )
+            )
+
+            // 1b. Light Off-Hand / Nick Weapon Mastery Extra Attack (5e 2024 Two-Weapon Fighting Rules)
+            val isNickActive = isLight && activeMastery.equals("Nick", ignoreCase = true)
+            val canDualWieldLight = isLight && !conditionContext.isWieldingShield && (totalLightWeaponCount >= 2 || isNickActive)
+            val canDualWieldEnhanced = !isRanged && !isTwoHanded && hasDualWielder && !conditionContext.isWieldingShield && totalOneHandedMeleeCount >= 2
+            if ((canDualWieldLight || canDualWieldEnhanced) && emittedOffhandIds.add(item.id)) {
+                val offhandAbilDmg = if (hasTwfStyle) abilMod else min(0, abilMod)
+                val offhandDmgBonus = offhandAbilDmg + itemDmgBonus + globalDmgBonus
+                val offhandId = if (isNickActive) "${item.id}:nick" else "${item.id}:offhand"
+                val offhandName = when {
+                    isNickActive -> "$weaponDisplayName (Nick Extra Attack)"
+                    canDualWieldLight -> "$weaponDisplayName (Off-Hand Light)"
+                    else -> "$weaponDisplayName (Dual Wielder Off-Hand)"
+                }
+                val offhandCastingTime = if (isNickActive) "Part of Attack Action (Nick)" else "1 Bonus Action"
+                val offhandTriggers = buildList {
+                    if (isNickActive) add("Mastery: Nick (Extra Light Attack inside Attack Action — saves Bonus Action)")
+                    else if (canDualWieldLight) add("Property: Light (Bonus Action Extra Attack)")
+                    else add("Feat: Dual Wielder (Enhanced Dual Wielding Bonus Action)")
+                    if (hasTwfStyle) add("Style: Two-Weapon Fighting (+$abilMod $abil to Off-Hand Dmg)")
+                    else if (abilMod > 0) add("Off-Hand Rule: No +$abil Mod on Damage (needs Two-Weapon Fighting)")
+                    itemExtraRiders.forEach { r -> add("Item Bonus: ${r.dice} ${r.damageType}") }
+                    if (rageApplied) add("Rage Active (+$rageBonusValue STR Melee Dmg)")
+                    if (hasPiercer && dmgTypeLower == "piercing") add("Feat: Piercer (+1 Crit Die & Reroll 1 Die/Turn)")
+                    if (hasSlasher && dmgTypeLower == "slashing") add("Feat: Slasher (-10 ft. Speed / Crit Disadv)")
+                    eligibleRiders.forEach { r -> add("${r.name} (${r.dice ?: r.diceFormula ?: r.formula ?: "Rider"})") }
+                }.toTypedArray()
+                val offhandDmgParts = buildList {
+                    if (hasTwfStyle) add("TWF $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})")
+                    else if (offhandAbilDmg < 0) add("$abil ($offhandAbilDmg)")
+                    else add("No $abil Mod (Off-Hand)")
+                    if (itemDmgBonus != 0) add("Item (+$itemDmgBonus)")
+                    if (rageApplied) add("Rage (+$rageBonusValue)")
+                    val otherGlobalDmg = globalDmgBonus - (if (rageApplied) rageBonusValue else 0)
+                    if (otherGlobalDmg != 0) add("Mods (${if (otherGlobalDmg > 0) "+$otherGlobalDmg" else "$otherGlobalDmg"})")
+                }.joinToString(" + ")
+
+                actions.add(
+                    ResolvedAttackAction(
+                        id = offhandId,
+                        name = offhandName,
+                        actionCategory = "weapon",
+                        castingTime = offhandCastingTime,
+                        range = item.range ?: (if (isRanged) "80/320 ft." else "5 ft."),
+                        isProficient = inv.isProficient,
+                        attackAbility = abil,
+                        toHitBonus = toHit,
+                        baseDamageDice = effectiveDamageDice,
+                        damageBonus = offhandDmgBonus,
+                        damageType = item.damageType ?: "physical",
+                        weaponMastery = activeMastery,
+                        properties = item.properties,
+                        eligibleRiders = eligibleRiders,
+                        activeTriggers = offhandTriggers,
+                        breakdown = "Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else " (Not Proficient)"} • Dmg: $effectiveDamageDice + [$offhandDmgParts]"
+                    )
+                )
+            }
+
+            // 1c. Thrown Ranged Attack variant when character has Thrown Weapon Fighting (+2 Thrown Damage)
+            if (isThrown && !isRanged && hasThrownStyle && emittedThrownIds.add(item.id)) {
+                val thrownGlobalDmg = ModifierCalculator.getWeaponDamageBonus(
+                    modSources,
+                    conditionContext,
+                    isMelee = false,
+                    isRanged = true,
+                    abilityUsed = abil,
+                    excludeSourceId = item.id,
+                    isThrown = true
+                ) + (if (hasThrownChoiceOnly) 2 else 0)
+                val thrownDmgBonus = abilMod + itemDmgBonus + thrownGlobalDmg
+                actions.add(
+                    ResolvedAttackAction(
+                        id = "${item.id}:thrown",
+                        name = "$weaponDisplayName (Thrown)",
+                        actionCategory = "weapon",
+                        castingTime = "1 Action",
+                        range = item.range ?: "20/60 ft.",
+                        isProficient = inv.isProficient,
+                        attackAbility = abil,
+                        toHitBonus = toHit,
+                        baseDamageDice = effectiveDamageDice,
+                        damageBonus = thrownDmgBonus,
+                        damageType = item.damageType ?: "physical",
+                        weaponMastery = activeMastery,
+                        properties = item.properties,
+                        eligibleRiders = eligibleRiders,
+                        activeTriggers = (weaponTriggers.toList() + "Style: Thrown Weapon Fighting (+2 Thrown Dmg)").distinct().toTypedArray(),
+                        breakdown = "Thrown Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else ""} • Dmg: $effectiveDamageDice + $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"}) + Thrown Fighting (+2)"
+                    )
+                )
+            }
+
+            // 1d. Polearm Master Bonus Action Butt-Strike (1d4 + STR/Abil Bludgeoning)
+            val isPolearm = hasPolearmMaster && !isRanged && listOf("glaive", "halberd", "quarterstaff", "pike", "spear").any {
+                item.id.contains(it, ignoreCase = true) || item.name.contains(it, ignoreCase = true)
+            }
+            if (isPolearm && emittedPamIds.add(item.id)) {
+                val pamDmgBonus = abilMod + itemDmgBonus + globalDmgBonus + duelingBonus
+                actions.add(
+                    ResolvedAttackAction(
+                        id = "${item.id}:pam-butt",
+                        name = "$weaponDisplayName (Butt-Strike)",
+                        actionCategory = "weapon",
+                        castingTime = "1 Bonus Action",
+                        range = if (props.contains("reach")) "10 ft." else "5 ft.",
+                        isProficient = inv.isProficient,
+                        attackAbility = abil,
+                        toHitBonus = toHit,
+                        baseDamageDice = "1d4",
+                        damageBonus = pamDmgBonus,
+                        damageType = "bludgeoning",
+                        weaponMastery = activeMastery,
+                        properties = item.properties,
+                        eligibleRiders = eligibleRiders,
+                        activeTriggers = arrayOf("Feat: Polearm Master (Bonus Action 1d4 Bludgeoning Butt-Strike)"),
+                        breakdown = "PAM Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else ""} • Dmg: 1d4 + [$dmgModParts]"
+                    )
+                )
+            }
+
+            // 1e. Crossbow Expert Bonus Action Off-Hand Light Crossbow Attack (adds full ability modifier to damage per 2024 PHB)
+            val isLightCrossbow = isRanged && isLight && (item.id.contains("crossbow", ignoreCase = true) || item.name.contains("crossbow", ignoreCase = true))
+            if (hasCrossbowExpert && isLightCrossbow && emittedOffhandIds.add("${item.id}:cbe")) {
+                val cbeDmgBonus = abilMod + itemDmgBonus + globalDmgBonus
+                actions.add(
+                    ResolvedAttackAction(
+                        id = "${item.id}:cbe-offhand",
+                        name = "$weaponDisplayName (Crossbow Expert Off-Hand)",
+                        actionCategory = "weapon",
+                        castingTime = "1 Bonus Action",
+                        range = item.range ?: "30/120 ft.",
+                        isProficient = inv.isProficient,
+                        attackAbility = abil,
+                        toHitBonus = toHit,
+                        baseDamageDice = effectiveDamageDice,
+                        damageBonus = cbeDmgBonus,
+                        damageType = item.damageType ?: "piercing",
+                        weaponMastery = activeMastery,
+                        properties = item.properties,
+                        eligibleRiders = eligibleRiders,
+                        activeTriggers = (weaponTriggers.toList() + "Feat: Crossbow Expert (Bonus Action Off-Hand + Full $abil Mod)").distinct().toTypedArray(),
+                        breakdown = "CBE Off-Hand Hit: $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})${if (inv.isProficient) " + PB (+$pb)" else ""} • Dmg: $effectiveDamageDice + $abil (${if (abilMod >= 0) "+$abilMod" else "$abilMod"})"
+                    )
+                )
+            }
+        }
+
+        // 2. Always include Unarmed Strike
+        val hasTavernBrawler = char.feats?.any { it.id == "tavern-brawler" } == true
+        val unarmedAbil = if (isMonk && dexMod > strMod) "DEX" else "STR"
+        val unarmedMod = if (unarmedAbil == "DEX") dexMod else strMod
+        val unarmedDice = when {
+            isMonk -> "1d$monkMartialArtsDieSides"
+            hasUnarmedFightingStyle -> if (equippedWeapons.isEmpty() && !conditionContext.isWieldingShield) "1d8" else "1d6"
+            hasTavernBrawler -> "1d4"
+            else -> "1d1"
+        }
+        val unarmedRageApplied = isRaging && unarmedAbil == "STR"
+        var unarmedGlobalDmg = ModifierCalculator.getWeaponDamageBonus(
+            modSources,
+            conditionContext,
+            isMelee = true,
+            isRanged = false,
+            abilityUsed = unarmedAbil
+        )
+        if (unarmedRageApplied && !activeRageHasStrDmgMod) {
+            unarmedGlobalDmg += rageBonusValue
+        }
+        val unarmedGlobalHit = ModifierCalculator.getAttackBonus(
+            modSources,
+            conditionContext,
+            isMelee = true,
+            isRanged = false,
+            abilityUsed = unarmedAbil
+        )
+        val unarmedTriggers = buildList {
+            if (isMonk) add("Feature: Martial Arts ($unarmedDice)")
+            if (unarmedRageApplied) add("Rage Active (+$rageBonusValue STR Melee Dmg)")
+            if (hasTavernBrawler) add("Feat: Tavern Brawler (1d4 + Reroll 1s)")
+            if (paladinLvl >= 11) add("Feature: Radiant Strikes (+1d8 Radiant)")
+            if (hasHalflingLucky) add("Trait: Halfling Lucky (Reroll Nat 1)")
+        }.toTypedArray()
+
+        actions.add(
+            ResolvedAttackAction(
+                id = "unarmed-strike",
+                name = "Unarmed Strike",
+                actionCategory = "unarmed",
+                castingTime = "1 Action",
+                range = "5 ft.",
+                isProficient = true,
+                attackAbility = unarmedAbil,
+                toHitBonus = unarmedMod + pb + unarmedGlobalHit - exhPenalty,
+                baseDamageDice = unarmedDice,
+                damageBonus = unarmedMod + unarmedGlobalDmg,
+                damageType = "bludgeoning",
+                eligibleRiders = availableRiders.filter {
+                    if (it.id == "rider-rage" && unarmedRageApplied) return@filter false
+                    it.appliesTo in listOf("damage", "melee_damage", "attack_roll", "attack_and_save")
+                }.toTypedArray(),
+                activeTriggers = unarmedTriggers,
+                breakdown = "Hit: $unarmedAbil (${if (unarmedMod >= 0) "+$unarmedMod" else "$unarmedMod"}) + PB (+$pb) • Dmg: $unarmedDice + $unarmedAbil (${if (unarmedMod >= 0) "+$unarmedMod" else "$unarmedMod"})${if (unarmedRageApplied) " + Rage (+$rageBonusValue)" else ""}"
+            )
+        )
+        if (isMonk) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "unarmed-strike:martial-arts",
+                    name = "Unarmed Strike (Martial Arts)",
+                    actionCategory = "unarmed",
+                    castingTime = "1 Bonus Action",
+                    range = "5 ft.",
+                    isProficient = true,
+                    attackAbility = unarmedAbil,
+                    toHitBonus = unarmedMod + pb + unarmedGlobalHit - exhPenalty,
+                    baseDamageDice = unarmedDice,
+                    damageBonus = unarmedMod + unarmedGlobalDmg,
+                    damageType = "bludgeoning",
+                    eligibleRiders = availableRiders.filter {
+                        if (it.id == "rider-rage" && unarmedRageApplied) return@filter false
+                        it.appliesTo in listOf("damage", "melee_damage", "attack_roll", "attack_and_save")
+                    }.toTypedArray(),
+                    activeTriggers = (unarmedTriggers.toList() + "Feature: Martial Arts Bonus Action Strike").distinct().toTypedArray(),
+                    breakdown = "Bonus Action Hit: $unarmedAbil (${if (unarmedMod >= 0) "+$unarmedMod" else "$unarmedMod"}) + PB (+$pb) • Dmg: $unarmedDice + $unarmedAbil (${if (unarmedMod >= 0) "+$unarmedMod" else "$unarmedMod"})"
+                )
+            )
+        }
+
+        // 3. Prepared Combat & Healing Spells + Cantrips
+        val primarySpellStat = spellcastingStats.firstOrNull()
+        val hasHealerFeat = char.feats?.any { it.id == "healer" } == true
+        val isLifeCleric = char.classes?.any { it.classId == "cleric" && it.level >= 3 && it.subclassId?.contains("life", ignoreCase = true) == true } == true
+        val hasAgonizingBlastChoice = activeChosenFeatureIds.contains("inv-agonizing-blast")
+        val hasClericPotentChoice = activeChosenFeatureIds.contains("cleric-potent-spellcasting")
+        val hasDruidPotentChoice = activeChosenFeatureIds.contains("druid-potent-spellcasting")
+
+        knownSpells.filter { it.spell.level == 0 || it.prepared }.forEach { ks ->
+            val sp = ks.spell
+            val mech = sp.mechanics
+            val actType = mech?.actionType ?: "utility"
+            if (actType in listOf("attack", "save", "auto_damage", "heal") || sp.level == 0) {
+                // Multiclass-aware spellcasting stat lookup: match the spell's class list to the character's caster classes
+                val matchedCastStat = spellcastingStats.find { stat ->
+                    sp.classes.any { c -> c.equals(stat.classId, ignoreCase = true) } ||
+                        (stat.classId in listOf("fighter", "rogue") && sp.classes.any { c -> c.equals("wizard", ignoreCase = true) })
+                } ?: primarySpellStat
+                val spellAbilName = matchedCastStat?.ability ?: "INT"
+                val spellToHit = matchedCastStat?.attackBonus ?: (pb + 3)
+                val spellDc = matchedCastStat?.saveDC ?: (8 + pb + 3)
+                val spellMod = matchedCastStat?.modifier ?: 3
+
+                val firstDmg = mech?.damage?.firstOrNull()
+                val scaledDice = if (sp.level == 0 && firstDmg != null && !mech.cantripScaling.isNullOrEmpty()) {
+                    when {
+                        char.level >= 17 -> mech.cantripScaling["17"] ?: firstDmg.dice
+                        char.level >= 11 -> mech.cantripScaling["11"] ?: firstDmg.dice
+                        char.level >= 5 -> mech.cantripScaling["5"] ?: firstDmg.dice
+                        else -> firstDmg.dice
+                    }
+                } else firstDmg?.dice
+
+                // Global Spell Damage & Healing Modifiers from modSources (Items, Active Buffs, Feats, Class Features)
+                val globalSpellDmg = if (firstDmg != null) {
+                    ModifierCalculator.getSpellDamageBonus(
+                        modSources,
+                        conditionContext,
+                        isCantrip = sp.level == 0,
+                        damageType = firstDmg.type,
+                        school = sp.school
+                    )
+                } else 0
+                val globalSpellHeal = if (mech?.healing != null) {
+                    ModifierCalculator.getSpellHealingBonus(modSources, conditionContext)
+                } else 0
+
+                // Automatic Class & Subclass Spell Damage Modifiers (strictly gated on chosen 2024 options!)
+                val autoAgonizingBlast = hasAgonizingBlastChoice && warlockLvl >= 2 && sp.level == 0 && firstDmg != null && sp.classes.any { it.equals("warlock", ignoreCase = true) }
+                val autoEmpoweredEvocation = isEvoker && wizardLvl >= 10 && firstDmg != null && sp.school.equals("Evocation", ignoreCase = true)
+                val autoElementalAffinity = isDraconicSorcerer && sorcererLvl >= 6 && firstDmg != null &&
+                    firstDmg.type.lowercase() in listOf("acid", "cold", "fire", "lightning", "poison")
+                val autoRadiantSoul = isCelestialWarlock && warlockLvl >= 6 && firstDmg != null &&
+                    firstDmg.type.lowercase() in listOf("radiant", "fire")
+                val autoPotentSpellcasting = firstDmg != null && sp.level == 0 && (
+                    (hasClericPotentChoice && clericLvl >= 7 && sp.classes.any { it.equals("cleric", ignoreCase = true) }) ||
+                        (hasDruidPotentChoice && druidLvl >= 7 && sp.classes.any { it.equals("druid", ignoreCase = true) })
+                    )
+
+                var classFeatureSpellDmg = 0
+                val classFeatureDmgLabels = mutableListOf<String>()
+                if (autoAgonizingBlast) {
+                    val b = max(1, chaMod)
+                    classFeatureSpellDmg += b
+                    classFeatureDmgLabels.add("Agonizing Blast +$b CHA")
+                }
+                if (autoEmpoweredEvocation) {
+                    val b = max(1, intMod)
+                    classFeatureSpellDmg += b
+                    classFeatureDmgLabels.add("Empowered Evocation +$b INT")
+                }
+                if (autoElementalAffinity) {
+                    val b = max(1, chaMod)
+                    classFeatureSpellDmg += b
+                    classFeatureDmgLabels.add("Elemental Affinity +$b CHA")
+                }
+                if (autoRadiantSoul && !autoAgonizingBlast) {
+                    val b = max(1, chaMod)
+                    classFeatureSpellDmg += b
+                    classFeatureDmgLabels.add("Radiant Soul +$b CHA")
+                }
+                if (autoPotentSpellcasting) {
+                    val b = max(1, wisMod)
+                    classFeatureSpellDmg += b
+                    classFeatureDmgLabels.add("Potent Spellcasting +$b WIS")
+                }
+
+                val inherentSpellModOnDmg = firstDmg?.addSpellMod == true ||
+                    sp.id in setOf("true-strike", "shillelagh", "flame-blade", "spiritual-weapon")
+                val inherentSpellModOnHeal = mech?.healing?.addSpellMod == true ||
+                    sp.id in setOf("cure-wounds", "healing-word", "mass-cure-wounds", "mass-healing-word", "prayer-of-healing", "arcane-vigor")
+
+                val totalSpellDmgBonus = (firstDmg?.flatBonus ?: 0) +
+                    (if (inherentSpellModOnDmg) spellMod else 0) +
+                    globalSpellDmg +
+                    classFeatureSpellDmg
+
+                val totalSpellHealBonus = (mech?.healing?.flatBonus ?: 0) +
+                    (if (inherentSpellModOnHeal) spellMod else 0) +
+                    globalSpellHeal +
+                    (if (isLifeCleric && sp.level > 0 && mech?.healing != null) (2 + sp.level) else 0)
+
+                // Filter out riders already auto-applied above so they aren't double-counted
+                val eligibleRiders = availableRiders.filter { r ->
+                    if (r.id == "rider-agonizing-blast" && autoAgonizingBlast) return@filter false
+                    if (r.id == "rider-empowered-evocation" && autoEmpoweredEvocation) return@filter false
+                    if (r.id == "rider-elemental-affinity" && autoElementalAffinity) return@filter false
+                    when (r.appliesTo) {
+                        "spell_damage" -> true
+                        "cantrip_damage" -> sp.level == 0
+                        "attack_roll", "attack_and_save" -> actType == "attack"
+                        else -> false
+                    }
+                }.toTypedArray()
+
+                val grantSlot = spellGrantSlots.find { it.selectedSpellId == sp.id }
+                val freeCastAvail = grantSlot != null && grantSlot.grantsFreeCastPerLongRest && !grantSlot.freeCastUsed
+
+                val spellTriggers = buildList {
+                    if (freeCastAvail) add("${grantSlot!!.sourceName}: 1/LR Free Cast Ready")
+                    if (inherentSpellModOnDmg) add("+$spellMod $spellAbilName Mod included in Damage")
+                    classFeatureDmgLabels.forEach { add(it) }
+                    if (globalSpellDmg != 0) add("Active/Item Spell Dmg Mod (+$globalSpellDmg)")
+                    if (isEvoker && wizardLvl >= 3 && sp.level == 0 && firstDmg != null) add("Potent Cantrip (Half Dmg on Miss/Save)")
+                    if (sp.id == "sorcerous-burst") add("Exploding d8s on rolled 8s")
+                    if (actType == "heal" && hasHealerFeat) add("Feat: Healer (Reroll 1s)")
+                    if (actType == "attack" && hasSpellSniper) add("Feat: Spell Sniper (Ignore Cover, No Melee Disadv, 2× Range)")
+                    if (actType == "heal" && isLifeCleric && sp.level > 0) add("Feature: Disciple of Life (+${2 + sp.level} HP)")
+                    eligibleRiders.forEach { r -> add("${r.name} (${r.dice ?: r.formula ?: "Rider"})") }
+                }.toTypedArray()
+
+                val breakdownStr = when {
+                    actType == "attack" -> "Spell Attack +$spellToHit ($spellAbilName ${if (spellMod >= 0) "+$spellMod" else "$spellMod"}, PB +$pb)${if (scaledDice != null) " • Dmg: $scaledDice${if (totalSpellDmgBonus > 0) "+$totalSpellDmgBonus" else ""}" else ""}"
+                    mech?.saveAbility != null -> "Save DC $spellDc ${mech.saveAbility} (8 + $spellAbilName ${if (spellMod >= 0) "+$spellMod" else "$spellMod"} + PB +$pb)${if (scaledDice != null) " • Dmg: $scaledDice${if (totalSpellDmgBonus > 0) "+$totalSpellDmgBonus" else ""}" else ""}"
+                    scaledDice != null -> "Auto-Hit • Dmg: $scaledDice${if (totalSpellDmgBonus > 0) "+$totalSpellDmgBonus" else ""}"
+                    mech?.healing != null -> "Heal: ${mech.healing.dice}${if (totalSpellHealBonus > 0) "+$totalSpellHealBonus" else ""}"
+                    else -> sp.school
+                }
+
+                actions.add(
+                    ResolvedAttackAction(
+                        id = sp.id,
+                        name = sp.name,
+                        actionCategory = if (sp.level == 0) "cantrip" else "spell",
+                        castingTime = sp.castingTime,
+                        range = sp.range,
+                        isProficient = true,
+                        attackAbility = spellAbilName,
+                        toHitBonus = if (actType == "attack") spellToHit else null,
+                        saveAbility = mech?.saveAbility,
+                        saveDC = if (mech?.saveAbility != null) spellDc else null,
+                        saveHalfDamage = mech?.saveHalfDamage ?: (isEvoker && wizardLvl >= 3 && sp.level == 0),
+                        baseDamageDice = scaledDice,
+                        damageBonus = totalSpellDmgBonus,
+                        damageType = firstDmg?.type,
+                        healingDice = mech?.healing?.dice,
+                        healingBonus = totalSpellHealBonus,
+                        spellLevel = sp.level,
+                        isConcentration = sp.isConcentration,
+                        isRitual = sp.isRitual,
+                        eligibleRiders = eligibleRiders,
+                        activeTriggers = spellTriggers,
+                        freeCastAvailable = freeCastAvail,
+                        grantSlotId = grantSlot?.slotId,
+                        breakdown = breakdownStr
+                    )
+                )
+            }
+        }
+
+        // 4. Item-Granted Spells (Wands, Staves, Rings, Boots with mechanics.grantedSpells)
+        val spellById = catalog.spells.associateBy { it.id }
+        inventory.filter {
+            it.equipped && (!it.item.requiresAttunement || it.isAttuned) &&
+                it.isIdentified && !(it.item.mechanics?.grantedSpells.isNullOrEmpty())
+        }.forEach { inv ->
+            val itemName = inv.item.trueName ?: inv.item.name
+            val currCharges = inv.currentUses ?: inv.item.uses ?: inv.item.usesMax ?: 0
+            val maxCharges = inv.item.usesMax
+            inv.item.mechanics?.grantedSpells?.forEach { gs ->
+                val sp = spellById[gs.spellId]
+                val spellName = gs.spellName ?: sp?.name ?: gs.spellId
+                val mech = sp?.mechanics
+                val firstDmg = mech?.damage?.firstOrNull()
+                val spellDc = primarySpellStat?.saveDC ?: (8 + pb + 3)
+                val spellToHit = primarySpellStat?.attackBonus ?: (pb + 3)
+                val chargeTag = if (maxCharges != null && maxCharges > 0) " [$currCharges/$maxCharges chg]" else ""
+                actions.add(
+                    ResolvedAttackAction(
+                        id = "item-spell-${inv.item.id}-${gs.spellId}",
+                        name = "$spellName ($itemName)$chargeTag",
+                        actionCategory = "spell",
+                        castingTime = sp?.castingTime ?: "1 Action",
+                        range = sp?.range ?: "60 ft.",
+                        isProficient = true,
+                        attackAbility = primarySpellStat?.ability ?: "INT",
+                        toHitBonus = if (mech?.actionType == "attack") spellToHit else null,
+                        saveAbility = mech?.saveAbility,
+                        saveDC = if (mech?.saveAbility != null) spellDc else null,
+                        saveHalfDamage = mech?.saveHalfDamage ?: false,
+                        baseDamageDice = firstDmg?.dice,
+                        damageBonus = firstDmg?.flatBonus ?: 0,
+                        damageType = firstDmg?.type,
+                        healingDice = mech?.healing?.dice,
+                        healingBonus = mech?.healing?.flatBonus ?: 0,
+                        spellLevel = gs.castAtLevel ?: sp?.level ?: 1,
+                        isConcentration = sp?.isConcentration ?: false,
+                        isRitual = false,
+                        activeTriggers = arrayOf("Magic Item: $itemName (Cost: ${gs.chargeCost} charge${if (gs.chargeCost == 1) "" else "s"})"),
+                        freeCastAvailable = true,
+                        breakdown = "Cast via $itemName • Cost: ${gs.chargeCost} charge${if (gs.chargeCost == 1) "" else "s"}$chargeTag"
+                    )
+                )
+            }
+        }
+
+        // 5. Species Combat & Healing Feature Actions (Dragonborn Breath Weapon, Aasimar Healing Hands)
+        val raceLowerForActions = char.raceId.lowercase()
+        val traitIdsForActions = (char.traits?.map { it.id.lowercase() } ?: emptyList()).toSet()
+        if (raceLowerForActions.startsWith("dragonborn") || traitIdsForActions.contains("breath-weapon")) {
+            val chosenDragonElem = activeChosenFeatureIds
+                .find { it.startsWith("dragon-ancestry-") }
+                ?.removePrefix("dragon-ancestry-")
+                ?.lowercase()
+            val breathElem = when {
+                raceLowerForActions.startsWith("dragonborn-black") || raceLowerForActions.startsWith("dragonborn-copper") -> "acid"
+                raceLowerForActions.startsWith("dragonborn-blue") || raceLowerForActions.startsWith("dragonborn-bronze") -> "lightning"
+                raceLowerForActions.startsWith("dragonborn-brass") || raceLowerForActions.startsWith("dragonborn-gold") || raceLowerForActions.startsWith("dragonborn-red") -> "fire"
+                raceLowerForActions.startsWith("dragonborn-green") -> "poison"
+                raceLowerForActions.startsWith("dragonborn-silver") || raceLowerForActions.startsWith("dragonborn-white") -> "cold"
+                chosenDragonElem != null -> chosenDragonElem
+                else -> "fire"
+            }
+            val breathDice = when {
+                char.level >= 17 -> "4d10"
+                char.level >= 11 -> "3d10"
+                char.level >= 5 -> "2d10"
+                else -> "1d10"
+            }
+            val conMod = effModMap["con"] ?: 0
+            val breathDc = 8 + pb + conMod
+            val elemLabel = breathElem.replaceFirstChar { it.uppercase() }
+            actions.add(
+                ResolvedAttackAction(
+                    id = "species-breath-weapon",
+                    name = "Breath Weapon ($elemLabel)",
+                    actionCategory = "feature",
+                    castingTime = "1 Attack (Replace)",
+                    range = "15 ft. Cone / 30 ft. Line",
+                    isProficient = true,
+                    attackAbility = "CON",
+                    saveAbility = "DEX",
+                    saveDC = breathDc,
+                    saveHalfDamage = true,
+                    baseDamageDice = breathDice,
+                    damageBonus = 0,
+                    damageType = breathElem,
+                    activeTriggers = arrayOf("Species: Dragonborn (PB/LR • Replaces 1 Attack • Half Dmg on DEX Save)"),
+                    breakdown = "Save DC $breathDc DEX (8 + CON ${if (conMod >= 0) "+$conMod" else "$conMod"} + PB +$pb) • Dmg: $breathDice $elemLabel"
+                )
+            )
+        }
+        if (raceLowerForActions.startsWith("aasimar") || traitIdsForActions.contains("healing-hands")) {
+            val healDice = "${pb}d4"
+            actions.add(
+                ResolvedAttackAction(
+                    id = "species-healing-hands",
+                    name = "Healing Hands",
+                    actionCategory = "feature",
+                    castingTime = "1 Magic Action",
+                    range = "Touch",
+                    isProficient = true,
+                    healingDice = healDice,
+                    healingBonus = 0,
+                    activeTriggers = arrayOf("Species: Aasimar (1/Long Rest • Restores ${pb}d4 HP)"),
+                    breakdown = "Heal: $healDice HP (1/Long Rest)"
+                )
+            )
+        }
+
+        return actions.toTypedArray()
+    }
+}
