@@ -68,7 +68,32 @@ data class CompanionForm(
     val damageDice: String,
     val damageBonus: Int,
     val damageType: String,
-    val notes: String
+    val notes: String,
+    val isWildShape: Boolean = false,
+    val challengeRating: String? = null,
+    val sizeCategory: String = "Medium",
+    val sizeFt: Double = 5.0,
+    val speedFt: Int = 30,
+    val senses: String = "Normal",
+    val str: Int = 10,
+    val dex: Int = 10,
+    val con: Int = 10,
+    val int: Int = 10,
+    val wis: Int = 10,
+    val cha: Int = 10,
+    val primalBondBonus: Int = 0,
+    val traits: Array<String> = emptyArray(),
+    val secondaryAttackName: String? = null,
+    val secondaryAttackBonus: Int? = null,
+    val secondaryDamageDice: String? = null,
+    val secondaryDamageBonus: Int = 0,
+    val secondaryDamageType: String? = null,
+    val specialAction: String? = null,
+    val tempHpGrant: Int = 0,
+    val customName: String? = null,
+    val variant: String? = null,
+    val upcastLevel: Int? = null,
+    val darkvisionFt: Int = 0
 )
 
 @Serializable

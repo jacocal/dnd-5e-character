@@ -3,25 +3,16 @@
 import React from "react";
 import { useKmpCharacter } from "@/components/character/kmp/KmpCharacterProvider";
 import { cn } from "@/lib/utils";
-import { Sword, Flame, Zap, Dices, Sparkles, Shield, PawPrint, Plus, Minus } from "lucide-react";
+import { Sword, Flame, Zap, Dices, Sparkles, Shield } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
+import { KmpCompanionPanel } from "./KmpCompanionPanel";
 
 export function KmpAttacksList() {
     const { state, viewModel, openRollComposer, executeInstantRoll } = useKmpCharacter();
     const actions: any[] = state?.actions || [];
     const masteryLimit: number = state?.weaponMasteryLimit ?? 0;
     const masteredIds: string[] = state?.masteredWeaponIds || [];
-    const availableCompanions: any[] = state?.availableCompanions || [];
-    const activeCompanion: any | null = state?.activeCompanion || null;
-    const companionHp: number = state?.companionHpCurrent ?? 0;
 
     if (!state?.character) return null;
 
@@ -242,128 +233,8 @@ export function KmpAttacksList() {
                 </div>
             )}
 
-            {/* Wild Shape, Familiar, Steed & Summon Companion Stat-Block Card */}
-            {availableCompanions.length > 0 && (
-                <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-50/20 dark:bg-emerald-950/15 space-y-3">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2">
-                            <PawPrint className="w-4 h-4 text-emerald-500" />
-                            <div>
-                                <h4 className="text-xs font-bold uppercase text-emerald-700 dark:text-emerald-300">
-                                    Wild Shape, Familiar, Steed & Summoned Companion
-                                </h4>
-                                <p className="text-[10px] text-slate-500">
-                                    Track form HP, AC, and roll companion attacks separately from your character
-                                </p>
-                            </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 w-full sm:w-auto">
-                            <Select
-                                value={activeCompanion?.id || "none"}
-                                onValueChange={(val) =>
-                                    viewModel?.setCompanionForm(val === "none" ? null : val)
-                                }
-                            >
-                                <SelectTrigger className="h-8 text-xs w-full sm:w-56 bg-white dark:bg-slate-900">
-                                    <SelectValue placeholder="Select Companion / Form..." />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="none">No Active Companion / Form</SelectItem>
-                                    {availableCompanions.map((c: any) => (
-                                        <SelectItem key={c.id} value={c.id}>
-                                            {c.name} (AC {c.armorClass} • {c.maxHp} HP)
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                    </div>
-
-                    {activeCompanion && (
-                        <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-emerald-500/30 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <div>
-                                    <div className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                                        <span>{activeCompanion.name}</span>
-                                        <Badge variant="outline" className="text-[9px] border-emerald-500/40 text-emerald-600 dark:text-emerald-400">
-                                            {activeCompanion.category}
-                                        </Badge>
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                        AC {activeCompanion.armorClass} • Speed: {activeCompanion.speed}
-                                    </div>
-                                </div>
-
-                                {/* Companion HP Controls */}
-                                <div className="flex items-center gap-1.5">
-                                    <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-7 px-2 text-xs text-red-500"
-                                        onClick={() => viewModel?.updateCompanionHp(-5)}
-                                    >
-                                        -5
-                                    </Button>
-                                    <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-7 w-7 p-0 text-red-500"
-                                        onClick={() => viewModel?.updateCompanionHp(-1)}
-                                    >
-                                        <Minus className="w-3 h-3" />
-                                    </Button>
-                                    <div className="px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 font-mono font-bold text-xs text-emerald-700 dark:text-emerald-300">
-                                        {companionHp} / {activeCompanion.maxHp} HP
-                                    </div>
-                                    <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-7 w-7 p-0 text-emerald-500"
-                                        onClick={() => viewModel?.updateCompanionHp(1)}
-                                    >
-                                        <Plus className="w-3 h-3" />
-                                    </Button>
-                                    <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-7 px-2 text-xs text-emerald-500"
-                                        onClick={() => viewModel?.updateCompanionHp(5)}
-                                    >
-                                        +5
-                                    </Button>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 flex-wrap">
-                                <div className="text-xs text-slate-600 dark:text-slate-300">
-                                    <span className="font-bold">{activeCompanion.attackName}:</span>{" "}
-                                    <span className="font-mono">
-                                        +{activeCompanion.attackBonus} to hit • {activeCompanion.damageDice}+
-                                        {activeCompanion.damageBonus} {activeCompanion.damageType}
-                                    </span>
-                                    <div className="text-[11px] text-slate-400 mt-0.5">{activeCompanion.notes}</div>
-                                </div>
-
-                                <Button
-                                    size="sm"
-                                    className="h-7 text-xs bg-emerald-600 hover:bg-emerald-500 text-white gap-1.5"
-                                    onClick={() =>
-                                        openRollComposer({
-                                            rollType: "companion_attack",
-                                            targetId: activeCompanion.id,
-                                            label: `${activeCompanion.name}: ${activeCompanion.attackName}`
-                                        })
-                                    }
-                                >
-                                    <Dices className="w-3.5 h-3.5" />
-                                    Roll Companion Attack
-                                </Button>
-                            </div>
-                        </div>
-                    )}
-                </div>
-            )}
+            {/* Dedicated 2024 Wild Shape, Familiar, Steed & Summoned Companion Studio */}
+            <KmpCompanionPanel />
         </div>
     );
 }

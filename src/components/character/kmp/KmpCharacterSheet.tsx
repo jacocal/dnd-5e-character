@@ -467,6 +467,38 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                     );
                 })()}
 
+                {/* Active Wild Shape or Starry Form Transformation HUD Banner */}
+                {(state?.activeCompanion?.isWildShape || state?.activeCompanion?.id?.startsWith("starry-")) && (
+                    <div className={`px-3.5 py-2 rounded-xl border flex items-center justify-between gap-3 flex-wrap shadow-sm ${
+                        state.activeCompanion.isWildShape
+                            ? "bg-emerald-500/10 border-emerald-500/40"
+                            : "bg-indigo-500/10 border-indigo-500/40"
+                    }`}>
+                        <div className="flex items-center gap-2.5 flex-wrap text-xs">
+                            <span className={`px-2 py-0.5 rounded-full text-white font-bold uppercase tracking-wider text-[10px] ${
+                                state.activeCompanion.isWildShape ? "bg-emerald-600" : "bg-indigo-600"
+                            }`}>
+                                {state.activeCompanion.isWildShape ? "🐾 Wild Shape Active" : "✨ Starry Form Active"}
+                            </span>
+                            <span className="font-bold text-slate-900 dark:text-white">
+                                {state.activeCompanion.name.replace(/^(Wild Shape|Starry Form):\s*/i, "")}
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                                {state.activeCompanion.isWildShape
+                                    ? `${state.activeCompanion.sizeCategory} • AC ${state.resolvedCombatStats?.armorClass ?? state.activeCompanion.armorClass} • Speed ${state.activeCompanion.speed} • Temp HP ${character.tempHp ?? 0}`
+                                    : `${state.activeCompanion.attackName}`}
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => vm?.setCompanionForm(null)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 border border-amber-500/40 transition-colors"
+                        >
+                            {state.activeCompanion.isWildShape ? "Revert to Humanoid Form" : "End Starry Form"}
+                        </button>
+                    </div>
+                )}
+
                 {/* Top Vitals & XP Dock (Always Visible on Desktop, Collapsible on Mobile) */}
                 <div
                     className={cn(

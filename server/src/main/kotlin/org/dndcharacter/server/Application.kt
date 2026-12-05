@@ -495,6 +495,17 @@ fun Application.configureDndServer(
                         latestPing = latestMapPing
                     )
                     battleMapFlow.tryEmit(updatedMap)
+                } else if (cmdTypeUpper in setOf("SET_COMPANION_FORM", "UPDATE_COMPANION_HP", "RENAME_COMPANION")) {
+                    // Immediately morph Wild Shape hero token or upsert/remove linked Companion token on the Battle Map & broadcast live!
+                    val updatedMap = repo.handleBattleMapCommand(
+                        command = BattleMapCommand(
+                            type = "SYNC_CHARACTER_COMPANION",
+                            intValue = id
+                        ),
+                        connectedClients = connectedMapClients.get().coerceAtLeast(1),
+                        latestPing = latestMapPing
+                    )
+                    battleMapFlow.tryEmit(updatedMap)
                 } else if (connectedMapClients.get() > 0 && cmdTypeUpper in setOf(
                         "UPDATE_AVATAR", "TAKE_DAMAGE", "HEAL", "SET_TEMP_HP",
                         "LONG_REST", "SHORT_REST", "ADD_CONDITION", "REMOVE_CONDITION",

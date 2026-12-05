@@ -252,4 +252,110 @@ class ApplicationApiTest {
         )
         assertTrue(mapFlow.replayCache.isNotEmpty(), "Expected live battleMapFlow broadcast after avatar update")
     }
+
+    @Test
+    fun `wild shape morphs druid hero token while familiars spawn rename and despawn linked companion tokens`() = testApplication {
+        val repo = InMemoryEngineRepository()
+        val mapFlow = MutableSharedFlow<BattleMapStatePayload>(replay = 8, extraBufferCapacity = 16)
+        application {
+            configureDndServer(repo = repo, port = 8081, battleMapFlow = mapFlow)
+        }
+
+        val druidId = json.decodeFromString<ResolvedCharacterSheet>(
+            client.post("/api/engine/characters") {
+                contentType(ContentType.Application.Json)
+                setBody(
+                    json.encodeToString(
+                        CreateCharacterRequest(
+                            name = "Sylvara",
+                            raceId = "human",
+                            classId = "druid",
+                            subclassId = "druid-moon",
+                            level = 3,
+                            baseAbilities = mapOf("STR" to 10, "DEX" to 14, "CON" to 14, "INT" to 10, "WIS" to 16, "CHA" to 12)
+                        )
+                    )
+                )
+            }.bodyAsText()
+        ).character.id
+
+        val wizardId = json.decodeFromString<ResolvedCharacterSheet>(
+            client.post("/api/engine/characters") {
+                contentType(ContentType.Application.Json)
+                setBody(
+                    json.encodeToString(
+                        CreateCharacterRequest(name = "Alden", raceId = "human", classId = "wizard", level = 2)
+                    )
+                )
+            }.bodyAsText()
+        ).character.id
+
+        // Place party tokens on map
+        client.post("/api/engine/battlemap/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(BattleMapCommand(type = "SYNC_PARTY_TOKENS")))
+        }
+
+        // 1. Sylvara enters Wild Shape: Brown Bear -> char-<druidId> morphs to Large (10 ft.), NO comp-<druidId> duplicate!
+        val wsRes = client.post("/api/engine/characters/$druidId/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "ws-brown-bear")))
+        }
+        assertEquals(HttpStatusCode.OK, wsRes.status)
+
+        val mapAfterWs = json.decodeFromString<BattleMapStatePayload>(client.get("/api/engine/battlemap").bodyAsText())
+        val druidTok = mapAfterWs.activeScene.tokens.first { it.id == "char-$druidId" }
+        assertEquals("Large", druidTok.sizeCategory)
+        assertEquals(10.0, druidTok.sizeFt)
+        assertEquals(16, druidTok.ac) // Moon 13 + WIS (+3)
+        assertEquals(40, druidTok.speedFt)
+        assertTrue(druidTok.name.contains("Brown Bear"))
+        assertFalse(mapAfterWs.activeScene.tokens.any { it.id == "comp-$druidId" }, "Wild Shape must morph hero token, not duplicate companion token")
+
+        // Revert Wild Shape -> char-<druidId> returns to Medium (5 ft.)
+        client.post("/api/engine/characters/$druidId/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GameCommandPayload(type = "SET_COMPANION_FORM", targetId = null)))
+        }
+        val mapAfterRevert = json.decodeFromString<BattleMapStatePayload>(client.get("/api/engine/battlemap").bodyAsText())
+        val revertedTok = mapAfterRevert.activeScene.tokens.first { it.id == "char-$druidId" }
+        assertEquals("Medium", revertedTok.sizeCategory)
+        assertEquals(5.0, revertedTok.sizeFt)
+        assertEquals("Sylvara", revertedTok.name)
+
+        // 2. Alden summons Owl Familiar & renames it "Archimedes" -> spawns linked Tiny comp-<wizardId> token!
+        client.post("/api/engine/characters/$wizardId/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "fam-owl")))
+        }
+        client.post("/api/engine/characters/$wizardId/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GameCommandPayload(type = "RENAME_COMPANION", textValue = "Archimedes")))
+        }
+        val mapWithOwl = json.decodeFromString<BattleMapStatePayload>(client.get("/api/engine/battlemap").bodyAsText())
+        val owlTok = mapWithOwl.activeScene.tokens.find { it.id == "comp-$wizardId" }
+        assertNotNull(owlTok, "Expected linked comp-$wizardId token on Battle Map")
+        assertEquals("Archimedes (Alden)", owlTok!!.name)
+        assertEquals("Tiny", owlTok.sizeCategory)
+        assertEquals(2.5, owlTok.sizeFt)
+        assertEquals(60, owlTok.speedFt)
+        assertEquals("alive", owlTok.state)
+
+        // Owl drops to 0 HP -> Battle Map companion token immediately reflects dead state
+        client.post("/api/engine/characters/$wizardId/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GameCommandPayload(type = "UPDATE_COMPANION_HP", amount = -5)))
+        }
+        val mapOwlDown = json.decodeFromString<BattleMapStatePayload>(client.get("/api/engine/battlemap").bodyAsText())
+        assertEquals("dead", mapOwlDown.activeScene.tokens.first { it.id == "comp-$wizardId" }.state)
+
+        // Dismiss Owl -> comp-<wizardId> removed from map
+        client.post("/api/engine/characters/$wizardId/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GameCommandPayload(type = "SET_COMPANION_FORM", targetId = null)))
+        }
+        val mapDismissed = json.decodeFromString<BattleMapStatePayload>(client.get("/api/engine/battlemap").bodyAsText())
+        assertFalse(mapDismissed.activeScene.tokens.any { it.id == "comp-$wizardId" })
+        assertTrue(mapFlow.replayCache.isNotEmpty(), "Expected live battleMapFlow SSE broadcasts on companion changes")
+    }
 }

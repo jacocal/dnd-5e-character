@@ -130,8 +130,8 @@ object GameEngine {
         val conditionContext = ConditionEvaluator.buildContext(char, prelimInventory)
         val modSources = CombatRules.buildModifierSources(char, prelimInventory, distinctFeatures, catalog, includeActive = true, activeChosenFeatureIds = activeChosenFeatureIds)
 
-        // 4. Resolve Effective Ability Scores (with ConditionContext applied)
-        val abilityScores = listOf("str", "dex", "con", "int", "wis", "cha").map { ab ->
+        // 4. Resolve Base Effective Ability Scores (with ConditionContext applied)
+        val baseAbilityScores = listOf("str", "dex", "con", "int", "wis", "cha").map { ab ->
             val baseStat = when (ab) {
                 "str" -> char.str
                 "dex" -> char.dex
@@ -145,6 +145,43 @@ object GameEngine {
             val mod = floor((effective - 10) / 2.0).toInt()
             ResolvedAbilityScore(ability = ab, baseValue = baseStat, effectiveValue = effective, modifier = mod)
         }.toTypedArray()
+
+        val baseModMap = baseAbilityScores.associate { it.ability.lowercase() to it.modifier }
+        val baseScoreMap = baseAbilityScores.associate { it.ability.lowercase() to it.effectiveValue }
+        val baseEffChar = char.copy(
+            str = baseScoreMap["str"] ?: char.str,
+            dex = baseScoreMap["dex"] ?: char.dex,
+            con = baseScoreMap["con"] ?: char.con,
+            int = baseScoreMap["int"] ?: char.int,
+            wis = baseScoreMap["wis"] ?: char.wis,
+            cha = baseScoreMap["cha"] ?: char.cha
+        )
+
+        // 4b. Check Active 2024 Druid Wild Shape Transformation (replaces physical STR/DEX/CON, AC, Speed, Size; retains HP & INT/WIS/CHA)
+        val baseWisMod = baseModMap["wis"] ?: 0
+        val activeWildShape = CompanionRules.resolveActiveWildShape(char, baseWisMod, pb + baseWisMod)
+
+        val abilityScores = if (activeWildShape != null) {
+            baseAbilityScores.map { score ->
+                when (score.ability.lowercase()) {
+                    "str" -> score.copy(
+                        effectiveValue = activeWildShape.str,
+                        modifier = floor((activeWildShape.str - 10) / 2.0).toInt()
+                    )
+                    "dex" -> score.copy(
+                        effectiveValue = activeWildShape.dex,
+                        modifier = floor((activeWildShape.dex - 10) / 2.0).toInt()
+                    )
+                    "con" -> score.copy(
+                        effectiveValue = activeWildShape.con,
+                        modifier = floor((activeWildShape.con - 10) / 2.0).toInt()
+                    )
+                    else -> score // 2024 PHB: Retain your own INT, WIS, CHA
+                }
+            }.toTypedArray()
+        } else {
+            baseAbilityScores
+        }
 
         val effModMap = abilityScores.associate { it.ability.lowercase() to it.modifier }
         val effScoreMap = abilityScores.associate { it.ability.lowercase() to it.effectiveValue }
@@ -314,6 +351,10 @@ object GameEngine {
         val hasGnomishCunning = char.raceId.startsWith("gnome", ignoreCase = true) ||
             (char.traits?.any { it.id.contains("gnomish-cunning", ignoreCase = true) || it.name.contains("Gnomish Cunning", ignoreCase = true) } == true)
 
+        val isMoonDruid6Plus = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 6 && (it.subclassId?.contains("moon", ignoreCase = true) == true)
+        } == true
+
         val savingThrows = listOf("str", "dex", "con", "int", "wis", "cha").map { ab ->
             val abilityMod = effModMap[ab] ?: 0
             val explicitOverride = char.proficiencies?.savingThrows?.entries?.find {
@@ -321,7 +362,9 @@ object GameEngine {
             }?.value
             val modProf = ModifierCalculator.getSavingThrowProficiency(ab, modSources)
             val isProficient = explicitOverride ?: (modProf || classSaves.contains(ab) || resilientSaves.contains(ab))
-            val bonus = ModifierCalculator.getSavingThrowBonus(ab, modSources) + auraOfProtectionBonus
+            // 2024 PHB Circle of the Moon Lv 6 (Improved Circle Forms): Add WIS modifier to CON saves while Wild Shaped
+            val moonConBonus = if (activeWildShape != null && isMoonDruid6Plus && ab == "con") max(0, baseWisMod) else 0
+            val bonus = ModifierCalculator.getSavingThrowBonus(ab, modSources) + auraOfProtectionBonus + moonConBonus
             val exhPenalty = char.exhaustion * 2
             var total = abilityMod + bonus - exhPenalty
             if (isProficient) total += pb
@@ -536,14 +579,19 @@ object GameEngine {
                 else -> 5
             }
         } else 0
-        val rawSpeed = ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", modSources, conditionContext) + extraMonkSpeed
+        val rawSpeed = if (activeWildShape != null) {
+            activeWildShape.speedFt
+        } else {
+            ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", modSources, conditionContext) + extraMonkSpeed
+        }
         val speed = if (isGrappled || isRestrained || isParalyzedOrStunnedOrUnconscious || char.exhaustion >= 6) {
             0
         } else {
             max(0, rawSpeed - (char.exhaustion * 5))
         }
 
-        val darkvision = CombatRules.calculateDarkvision(char, resolvedInventory, catalog, activeChosenFeatureIds)
+        val humanoidDarkvision = CombatRules.calculateDarkvision(char, resolvedInventory, catalog, activeChosenFeatureIds)
+        val darkvision = if (activeWildShape != null) max(humanoidDarkvision, activeWildShape.darkvisionFt) else humanoidDarkvision
         val currentWeight = resolvedInventory.sumOf {
             if (it.item.fixedWeight) it.item.weightAmount else it.item.weightAmount * it.quantity
         }
@@ -552,10 +600,22 @@ object GameEngine {
         val maxCarryWeight = strScore * 15.0 * powerfulBuildMultiplier
         val passivePerception = skills.find { it.key == "perception" }?.passive ?: (10 + (effModMap["wis"] ?: 0))
 
+        val effectiveAcValue = when {
+            activeWildShape != null -> activeWildShape.armorClass
+            char.armorClass != null -> char.armorClass
+            else -> acResult.value
+        }
+        val effectiveAcSource = activeWildShape?.name ?: acResult.source
+        val effectiveAcBreakdown = if (activeWildShape != null) {
+            "${activeWildShape.name} Form AC (${activeWildShape.armorClass})"
+        } else {
+            acResult.breakdown
+        }
+
         val combatStats = ResolvedCombatStats(
-            armorClass = char.armorClass ?: acResult.value,
-            armorClassBreakdown = acResult.breakdown,
-            armorClassSource = acResult.source,
+            armorClass = effectiveAcValue,
+            armorClassBreakdown = effectiveAcBreakdown,
+            armorClassSource = effectiveAcSource,
             initiative = initiative,
             speed = speed,
             proficiencyBonus = pb,
@@ -606,7 +666,9 @@ object GameEngine {
             activeChosenFeatureIds = activeChosenFeatureIds
         )
 
-        val effectiveMaxHp = CombatRules.calculateEffectiveMaxHp(effChar, resolvedInventory, distinctFeatures, catalog)
+        // 2024 PHB: Wild Shape retains your own Hit Points (calculated from humanoid CON, not beast CON)
+        // Keep syncedChar.size as the character's permanent humanoid size; activeWildShape.sizeCategory holds the beast form size.
+        val effectiveMaxHp = CombatRules.calculateEffectiveMaxHp(baseEffChar, resolvedInventory, distinctFeatures, catalog)
         val syncedChar = char.copy(
             level = totalLevel,
             hpMax = effectiveMaxHp,

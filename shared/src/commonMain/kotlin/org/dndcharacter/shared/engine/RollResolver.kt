@@ -4,6 +4,7 @@ package org.dndcharacter.shared.engine
 
 import kotlin.js.JsExport
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
@@ -1088,13 +1089,16 @@ object RollResolver {
             }
 
             "companion_attack" -> {
-                val comp = sheet.availableCompanions.find { it.id == request.targetId } ?: sheet.activeCompanion
-                val compName = comp?.name ?: "Companion"
-                val atkName = comp?.attackName ?: "Strike"
-                val hitMod = comp?.attackBonus ?: 4
-                val dmgDiceStr = comp?.damageDice ?: "1d8"
-                val dmgFlat = comp?.damageBonus ?: 2
-                val dmgType = comp?.damageType ?: "physical"
+                val isSecondary = request.targetId.endsWith(":secondary")
+                val baseId = request.targetId.removeSuffix(":secondary")
+                val comp = sheet.availableCompanions.find { it.id == baseId } ?: sheet.activeCompanion
+                val compName = comp?.customName?.takeIf { it.isNotBlank() } ?: comp?.name ?: "Companion"
+                val useSec = isSecondary && comp?.secondaryAttackName != null && comp.secondaryDamageDice != null
+                val atkName = if (useSec) comp!!.secondaryAttackName!! else (comp?.attackName ?: "Strike")
+                val hitMod = if (useSec) (comp!!.secondaryAttackBonus ?: comp.attackBonus) else (comp?.attackBonus ?: 4)
+                val dmgDiceStr = if (useSec) comp!!.secondaryDamageDice!! else (comp?.damageDice ?: "1d8")
+                val dmgFlat = if (useSec) comp!!.secondaryDamageBonus else (comp?.damageBonus ?: 2)
+                val dmgType = if (useSec) (comp!!.secondaryDamageType ?: "physical") else (comp?.damageType ?: "physical")
 
                 val (d20Rolls, chosenD20) = rollD20(effectiveAdvantage, request.diceMode, request.physicalD20Rolls, false, triggeredEffects)
                 val isCrit = chosenD20 == 20
@@ -1139,6 +1143,55 @@ object RollResolver {
                     triggeredEffects = triggeredEffects.toTypedArray(),
                     detailedFormula = "$hitText • Damage: $sub ([${rolled.joinToString("+")}]+$dmgFlat $dmgType)",
                     summary = "$compName ($atkName): $hitText → $sub $dmgType damage"
+                )
+            }
+
+            "companion_check", "companion_save" -> {
+                val parts = request.targetId.split(":")
+                val compId = parts.getOrNull(0) ?: ""
+                val ab = (parts.getOrNull(1) ?: "dex").lowercase()
+                val comp = sheet.availableCompanions.find { it.id == compId } ?: sheet.activeCompanion
+                val compName = comp?.customName?.takeIf { it.isNotBlank() } ?: comp?.name ?: "Companion"
+                val score = when (ab) {
+                    "str" -> comp?.str ?: 10
+                    "dex" -> comp?.dex ?: 10
+                    "con" -> comp?.con ?: 10
+                    "int" -> comp?.int ?: 10
+                    "wis" -> comp?.wis ?: 10
+                    "cha" -> comp?.cha ?: 10
+                    else -> 10
+                }
+                val baseMod = floor((score - 10) / 2.0).toInt()
+                val bondBonus = comp?.primalBondBonus ?: 0
+                val totalMod = baseMod + bondBonus
+                val isSave = request.rollType == "companion_save"
+                val kindLabel = if (isSave) "${ab.uppercase()} Save" else "${ab.uppercase()} Check"
+                if (bondBonus > 0) {
+                    triggeredEffects.add("Primal Bond (+$bondBonus PB)")
+                }
+                val (d20Rolls, chosenD20) = rollD20(effectiveAdvantage, request.diceMode, request.physicalD20Rolls, false, triggeredEffects)
+                val total = chosenD20 + totalMod + riderD20Bonus
+                val modBreakdown = if (bondBonus > 0) "$baseMod + $bondBonus (Primal Bond)" else "$baseMod"
+                val sign = if (totalMod >= 0) "+" else ""
+                val isSuccess = request.targetAcOrDc?.let { total >= it }
+                return RollOutcome(
+                    rollType = request.rollType,
+                    targetId = request.targetId,
+                    title = "$compName: $kindLabel",
+                    diceMode = request.diceMode,
+                    advantageMode = effectiveAdvantage,
+                    d20Rolls = d20Rolls,
+                    chosenD20 = chosenD20,
+                    isCriticalHit = chosenD20 == 20,
+                    isCriticalFail = chosenD20 == 1,
+                    toHitOrCheckModifier = totalMod,
+                    riderCheckDiceTotal = riderD20Bonus,
+                    totalD20Result = total,
+                    targetAcOrDc = request.targetAcOrDc,
+                    isSuccess = isSuccess,
+                    triggeredEffects = triggeredEffects.toTypedArray(),
+                    detailedFormula = "d20($chosenD20) ${sign}$totalMod [$modBreakdown] = $total",
+                    summary = "$compName $kindLabel: $total (d20 $chosenD20 ${sign}$totalMod)"
                 )
             }
 

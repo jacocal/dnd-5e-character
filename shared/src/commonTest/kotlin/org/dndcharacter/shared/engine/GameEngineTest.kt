@@ -1133,4 +1133,243 @@ class GameEngineTest {
         assertTrue(sheet.activeTriggerMatrix.any { it.id == "feat-shield-master" })
         assertTrue(sheet.activeTriggerMatrix.any { it.id == "feat-defensive-duelist" })
     }
+
+    @Test
+    fun test2024WildShapeCrGatingOverridesAndRevert() {
+        val wildShapeRes = RuleResource(
+            id = "wild-shape",
+            name = "Wild Shape",
+            maxFormula = "2",
+            rechargeOn = "short",
+            classId = "druid",
+            unlockLevel = 2
+        )
+        val druidClass = RuleClass(
+            id = "druid",
+            name = "Druid",
+            hitDie = 8,
+            savingThrows = arrayOf("INT", "WIS"),
+            spellcastingAbility = "WIS",
+            spellcastingType = "full",
+            spellPrepMode = "prepared_class_list"
+        )
+        val moonSub = Subclass(id = "druid-moon", classId = "druid", name = "Circle of the Moon", description = "Moon Druid")
+        val catalog = RulesCatalog(
+            classes = arrayOf(druidClass),
+            subclasses = arrayOf(moonSub),
+            resources = arrayOf(wildShapeRes)
+        )
+
+        // 1. Standard Druid Lv 2: CR <= 1/4 only (Wolf yes, Brown Bear CR 1 no, Giant Eagle Fly no)
+        val stdDruid = Character(
+            id = 90, name = "Oakhart", raceId = "human", level = 2,
+            str = 10, dex = 12, con = 12, int = 12, wis = 16, cha = 10, hpCurrent = 15, hpMax = 15,
+            classes = arrayOf(CharacterClass(characterId = 90, classId = "druid", level = 2, hitDie = 8))
+        )
+        val stdSheet = GameEngine.resolve(stdDruid, catalog)
+        assertTrue(stdSheet.availableCompanions.any { it.id == "ws-wolf" })
+        assertFalse(stdSheet.availableCompanions.any { it.id == "ws-brown-bear" })
+        assertFalse(stdSheet.availableCompanions.any { it.id == "ws-giant-eagle" })
+
+        // 2. Circle of the Moon Druid Lv 6: CR <= 2 (Brown Bear & Polar Bear yes; Giant Scorpion CR 3 & Giant Eagle Lv 8 Fly no)
+        val moonDruid = Character(
+            id = 91, name = "Sylvara", raceId = "human", level = 6,
+            str = 8, dex = 14, con = 12, int = 12, wis = 18, cha = 10, hpCurrent = 38, hpMax = 38, // WIS +4, CON +1
+            classes = arrayOf(CharacterClass(characterId = 91, classId = "druid", subclassId = "druid-moon", level = 6, hitDie = 8))
+        )
+        val baseSheet = GameEngine.resolve(moonDruid, catalog)
+        assertTrue(baseSheet.availableCompanions.any { it.id == "ws-brown-bear" })
+        assertTrue(baseSheet.availableCompanions.any { it.id == "ws-polar-bear" })
+        assertFalse(baseSheet.availableCompanions.any { it.id == "ws-giant-scorpion" })
+        assertFalse(baseSheet.availableCompanions.any { it.id == "ws-giant-eagle" })
+        val humanoidMaxHp = baseSheet.character.hpMax
+
+        // Activate Brown Bear (spends 1 Wild Shape charge, grants 3*6 = 18 Temp HP, overrides STR/DEX/CON, AC = max(11, 13+4)=17, Speed 40, Size Large, Moon Lv6 CON Save +WIS)
+        val wsResult = GameEngine.dispatch(
+            moonDruid,
+            catalog,
+            GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "ws-brown-bear", boolValue = true)
+        )
+        val wsSheet = wsResult.sheet
+        assertEquals("ws-brown-bear", wsSheet.activeCompanion?.id)
+        assertEquals(18, wsSheet.character.tempHp)
+        assertEquals(humanoidMaxHp, wsSheet.character.hpMax) // Retains humanoid HP per 2024 PHB!
+        assertEquals(17, wsSheet.abilityScores.first { it.ability == "str" }.effectiveValue)
+        assertEquals(12, wsSheet.abilityScores.first { it.ability == "dex" }.effectiveValue)
+        assertEquals(15, wsSheet.abilityScores.first { it.ability == "con" }.effectiveValue)
+        assertEquals(18, wsSheet.abilityScores.first { it.ability == "wis" }.effectiveValue) // Retained WIS
+        assertEquals(17, wsSheet.combatStats.armorClass) // Moon Druid 13 + WIS (+4)
+        assertEquals(40, wsSheet.combatStats.speed)
+        assertEquals("Large", wsSheet.activeCompanion?.sizeCategory)
+        assertEquals("Medium", wsSheet.character.size) // Permanent humanoid size preserved!
+        // CON save = beast CON (+2) + Moon Lv6 Improved Circle Forms (+4 WIS) = +6
+        assertEquals(6, wsSheet.savingThrows.first { it.ability == "con" }.total)
+        // Spent 1 Wild Shape resource
+        assertEquals(1, wsSheet.trackedResources.first { it.resource.id == "wild-shape" }.used)
+
+        // Secondary attack (Claws) roll resolves cleanly
+        val clawsRoll = RollResolver.executeRoll(
+            wsSheet,
+            RollRequest(rollType = "companion_attack", targetId = "ws-brown-bear:secondary", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(15), physicalDamageRolls = arrayOf(4))
+        )
+        assertTrue(clawsRoll.title.contains("Claws"))
+        assertEquals(7, clawsRoll.totalDamage) // 4 + 3 STR
+
+        // Revert to Humanoid Form restores STR=8, Size=Medium, Speed=30
+        val reverted = GameEngine.dispatch(
+            wsResult.character,
+            catalog,
+            GameCommandPayload(type = "SET_COMPANION_FORM", targetId = null)
+        ).sheet
+        assertNull(reverted.activeCompanion)
+        assertEquals(8, reverted.abilityScores.first { it.ability == "str" }.effectiveValue)
+        assertEquals("Medium", reverted.character.size)
+        assertEquals(30, reverted.combatStats.speed)
+    }
+
+    @Test
+    fun test2024FindSteedPactOfTheChainAndBeastMasterCompanions() {
+        val paladinClass = RuleClass(id = "paladin", name = "Paladin", hitDie = 10, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "CHA", spellcastingType = "half")
+        val warlockClass = RuleClass(id = "warlock", name = "Warlock", hitDie = 8, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "CHA", spellcastingType = "pact")
+        val rangerClass = RuleClass(id = "ranger", name = "Ranger", hitDie = 10, savingThrows = arrayOf("STR", "DEX"), spellcastingAbility = "WIS", spellcastingType = "half")
+        val beastSub = Subclass(id = "ranger-beast-master", classId = "ranger", name = "Beast Master", description = "Primal Companion")
+        val catalog = RulesCatalog(classes = arrayOf(paladinClass, warlockClass, rangerClass), subclasses = arrayOf(beastSub))
+
+        // 1. Paladin Lv 5 Find Steed: Celestial Lv 4 slot -> AC 14, HP 45, Fly 60 ft., radiant
+        val paladin = Character(
+            id = 92, name = "Aurelia", raceId = "human", level = 5, cha = 16, hpCurrent = 42, hpMax = 42,
+            classes = arrayOf(CharacterClass(characterId = 92, classId = "paladin", level = 5, hitDie = 10))
+        )
+        val steedRes = GameEngine.dispatch(
+            paladin,
+            catalog,
+            GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "steed-otherworldly", textValue = "celestial", intValue = 4)
+        )
+        val steed = steedRes.sheet.activeCompanion
+        assertNotNull(steed)
+        assertEquals(14, steed!!.armorClass)
+        assertEquals(45, steed.maxHp)
+        assertEquals("radiant", steed.damageType)
+        assertTrue(steed.speed.contains("Fly 60 ft."))
+        assertEquals("Large", steed.sizeCategory)
+
+        // 2. Warlock with Pact of the Chain unlocks all 8 official 2024 special forms
+        val warlock = Character(
+            id = 93, name = "Morgath", raceId = "human", level = 2, cha = 16, hpCurrent = 16, hpMax = 16,
+            classes = arrayOf(CharacterClass(characterId = 93, classId = "warlock", level = 2, hitDie = 8)),
+            proficiencies = CharacterProficiencies(featureChoices = mapOf("warlock:invocation:1" to "inv-pact-of-the-chain"))
+        )
+        val warlockSheet = GameEngine.resolve(warlock, catalog)
+        val chainIds = warlockSheet.availableCompanions.filter { it.category == "Pact of the Chain" }.map { it.id }.toSet()
+        assertEquals(
+            setOf("fam-imp", "fam-sphinx-of-wonder", "fam-pseudodragon", "fam-quasit", "fam-sprite", "fam-skeleton", "fam-slaad-tadpole", "fam-venomous-snake"),
+            chainIds
+        )
+
+        // 3. Beast Master Ranger Lv 5: Primal Companion custom naming + Primal Bond (+3 PB) on companion save roll
+        val ranger = Character(
+            id = 94, name = "Kaelen", raceId = "human", level = 5, wis = 16, hpCurrent = 40, hpMax = 40, // WIS +3, PB +3
+            classes = arrayOf(CharacterClass(characterId = 94, classId = "ranger", subclassId = "ranger-beast-master", level = 5, hitDie = 10))
+        )
+        val beastSummoned = GameEngine.dispatch(
+            ranger,
+            catalog,
+            GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "bm-beast-land")
+        )
+        val beastNamed = GameEngine.dispatch(
+            beastSummoned.character,
+            catalog,
+            GameCommandPayload(type = "RENAME_COMPANION", textValue = "Fenrir")
+        )
+        val beast = beastNamed.sheet.activeCompanion
+        assertNotNull(beast)
+        assertEquals("Fenrir", beast!!.customName)
+        assertEquals(30, beast.maxHp) // 5 + 5*5
+        assertEquals(16, beast.armorClass) // 13 + 3 WIS
+        val saveRoll = RollResolver.executeRoll(
+            beastNamed.sheet,
+            RollRequest(rollType = "companion_save", targetId = "bm-beast-land:dex", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(12))
+        )
+        // Beast of the Land DEX 14 (+2) + Primal Bond PB (+3) = +5 -> 12 + 5 = 17
+        assertEquals(17, saveRoll.totalD20Result)
+        assertTrue(saveRoll.title.contains("Fenrir"))
+
+        // 4. Mage Hand + Arcane Trickster Legerdemain + Telekinetic Feat -> Invisible 60 ft. spectral hand (0 HP invulnerable)
+        val rogueClass = RuleClass(id = "rogue", name = "Rogue", hitDie = 8, savingThrows = arrayOf("DEX", "INT"))
+        val tricksterSub = Subclass(id = "rogue-arcane-trickster", classId = "rogue", name = "Arcane Trickster", description = "Mage Hand Legerdemain")
+        val mageHandSpell = Spell(id = "mage-hand", name = "Mage Hand", level = 0, school = "Conjuration", range = "30 ft.")
+        val mhCatalog = RulesCatalog(classes = arrayOf(rogueClass), subclasses = arrayOf(tricksterSub), spells = arrayOf(mageHandSpell))
+        val trickster = Character(
+            id = 95, name = "Nyx", raceId = "human", level = 4, dex = 18, int = 16, hpCurrent = 28, hpMax = 28,
+            classes = arrayOf(CharacterClass(characterId = 95, classId = "rogue", subclassId = "rogue-arcane-trickster", level = 4, hitDie = 8)),
+            feats = arrayOf(CharacterFeat(id = "telekinetic", name = "Telekinetic", description = ""))
+        )
+        val tricksterSheet = GameEngine.resolve(trickster, mhCatalog)
+        val mh = tricksterSheet.availableCompanions.find { it.id == "conjured-mage-hand" }
+        assertNotNull(mh)
+        assertEquals(0, mh!!.maxHp)
+        assertEquals("Tiny", mh.sizeCategory)
+        assertEquals(2.5, mh.sizeFt)
+        assertTrue(mh.name.contains("Legerdemain"))
+        assertTrue(mh.name.contains("60ft"))
+        assertTrue(mh.traits.any { it.contains("Invisible") })
+        assertTrue(mh.traits.any { it.contains("Bonus Action Control") })
+
+        // 5. Starry Form (Circle of the Stars Lv 10), Trickery Cleric Invoke Duplicity, Spiritual Weapon, Bigby's Hand, Animate Dead & Summon Dragon
+        val starsDruidClass = RuleClass(id = "druid", name = "Druid", hitDie = 8, savingThrows = arrayOf("INT", "WIS"), spellcastingAbility = "WIS", spellcastingType = "full")
+        val starsSub = Subclass(id = "druid-stars", classId = "druid", name = "Circle of the Stars", description = "Starry Form")
+        val clericClass = RuleClass(id = "cleric", name = "Cleric", hitDie = 8, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "WIS", spellcastingType = "full")
+        val trickerySub = Subclass(id = "cleric-trickery", classId = "cleric", name = "Trickery Domain", description = "Invoke Duplicity")
+        val wizClass = RuleClass(id = "wizard", name = "Wizard", hitDie = 6, savingThrows = arrayOf("INT", "WIS"), spellcastingAbility = "INT", spellcastingType = "full")
+        val wsRes = RuleResource(id = "wild-shape", name = "Wild Shape", maxFormula = "3", rechargeOn = "short", classId = "druid", unlockLevel = 2)
+        val swSpell = Spell(id = "spiritual-weapon", name = "Spiritual Weapon", level = 2, school = "Evocation")
+        val bigbySpell = Spell(id = "bigbys-hand", name = "Bigby's Hand", level = 5, school = "Evocation")
+        val animDeadSpell = Spell(id = "animate-dead", name = "Animate Dead", level = 3, school = "Necromancy")
+        val dragonSpell = Spell(id = "summon-dragon", name = "Summon Dragon", level = 5, school = "Conjuration")
+        val summonCatalog = RulesCatalog(
+            classes = arrayOf(starsDruidClass, clericClass, wizClass),
+            subclasses = arrayOf(starsSub, trickerySub),
+            resources = arrayOf(wsRes),
+            spells = arrayOf(swSpell, bigbySpell, animDeadSpell, dragonSpell)
+        )
+
+        val starsDruid = Character(
+            id = 96, name = "Astra", raceId = "human", level = 10, str = 10, wis = 18, hpCurrent = 65, hpMax = 65,
+            classes = arrayOf(CharacterClass(characterId = 96, classId = "druid", subclassId = "druid-stars", level = 10, hitDie = 8))
+        )
+        val starryRes = GameEngine.dispatch(starsDruid, summonCatalog, GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "starry-archer", boolValue = true))
+        assertEquals("2d8", starryRes.sheet.activeCompanion?.damageDice) // Lv 10 Twinkling Constellations upgrade
+        assertEquals(4, starryRes.sheet.activeCompanion?.damageBonus) // +WIS (+4)
+        assertEquals(10, starryRes.sheet.abilityScores.first { it.ability == "str" }.effectiveValue) // Starry Form does NOT replace STR
+        assertEquals(1, starryRes.sheet.trackedResources.first { it.resource.id == "wild-shape" }.used) // Spent 1 Wild Shape charge
+
+        val trickeryCleric = Character(
+            id = 97, name = "Vesper", raceId = "human", level = 5, wis = 16, hpCurrent = 38, hpMax = 38,
+            classes = arrayOf(CharacterClass(characterId = 97, classId = "cleric", subclassId = "cleric-trickery", level = 5, hitDie = 8)),
+            spells = arrayOf(CharacterSpell(characterId = 97, spellId = "spiritual-weapon", prepared = true))
+        )
+        val swUpcast = GameEngine.dispatch(trickeryCleric, summonCatalog, GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "conjured-spiritual-weapon", intValue = 4))
+        assertTrue(swUpcast.sheet.availableCompanions.any { it.id == "cleric-duplicity" })
+        assertEquals("3d8", swUpcast.sheet.activeCompanion?.damageDice) // 2024 PHB: 1d8 + (4-2)d8 = 3d8
+        assertEquals(3, swUpcast.sheet.activeCompanion?.damageBonus)
+
+        val archmage = Character(
+            id = 98, name = "Morden", raceId = "human", level = 11, int = 20, hpCurrent = 72, hpMax = 72,
+            classes = arrayOf(CharacterClass(characterId = 98, classId = "wizard", level = 11, hitDie = 6)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 98, spellId = "bigbys-hand", prepared = true),
+                CharacterSpell(characterId = 98, spellId = "animate-dead", prepared = true),
+                CharacterSpell(characterId = 98, spellId = "summon-dragon", prepared = true)
+            )
+        )
+        val dragonUpcast = GameEngine.dispatch(archmage, summonCatalog, GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "spirit-summon-dragon", intValue = 6))
+        val dragon = dragonUpcast.sheet.activeCompanion!!
+        assertEquals("Large", dragon.sizeCategory)
+        assertEquals(20, dragon.armorClass) // 14 + 6
+        assertEquals(60, dragon.maxHp) // 50 + 10*(6-5)
+        assertEquals(60, dragon.speedFt)
+        assertTrue(dragonUpcast.sheet.availableCompanions.any { it.id == "conjured-bigbys-hand" && it.armorClass == 20 && it.str == 26 && it.maxHp == dragonUpcast.sheet.character.hpMax })
+        assertTrue(dragonUpcast.sheet.availableCompanions.any { it.id == "undead-skeleton" })
+        assertTrue(dragonUpcast.sheet.availableCompanions.any { it.id == "undead-zombie" })
+    }
 }

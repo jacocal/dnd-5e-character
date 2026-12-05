@@ -587,8 +587,19 @@ export function KmpCharacterProvider({
                 dispatchCommand({ type: "SELECT_FEATURE_CHOICE", targetId: slotId, secondaryId: optionId }),
             toggleWeaponMastery: (weaponId: string) =>
                 dispatchCommand({ type: "TOGGLE_WEAPON_MASTERY", targetId: weaponId }),
-            setCompanionForm: (formId: string | null) =>
-                dispatchCommand({ type: "SET_COMPANION_FORM", targetId: formId }),
+            setCompanionForm: (
+                formId: string | null,
+                options?: { variant?: string | null; upcastLevel?: number | null; spendCharge?: boolean }
+            ) =>
+                dispatchCommand({
+                    type: "SET_COMPANION_FORM",
+                    targetId: formId,
+                    textValue: options?.variant ?? null,
+                    intValue: options?.upcastLevel ?? null,
+                    boolValue: options?.spendCharge ?? true
+                }),
+            renameCompanion: (customName: string | null) =>
+                dispatchCommand({ type: "RENAME_COMPANION", textValue: customName }),
             updateCompanionHp: (delta: number) =>
                 dispatchCommand({ type: "UPDATE_COMPANION_HP", amount: delta }),
             useConsumableItem: (instanceId: number) =>

@@ -149,11 +149,44 @@ class InMemoryEngineRepository(
             val char = if (cid != null) characters[cid] else null
             if (char != null && tk.id == "char-$cid") {
                 val sheet = GameEngine.resolve(char, catalog)
+                val activeWs = sheet.activeCompanion?.takeIf { it.isWildShape }
+                val baseSizeFt = when (sheet.character.size.lowercase()) {
+                    "tiny" -> 2.5
+                    "large" -> 10.0
+                    "huge" -> 15.0
+                    "gargantuan" -> 20.0
+                    else -> 5.0
+                }
                 tk.copy(
+                    name = if (activeWs != null) "${char.name} (${activeWs.name.removePrefix("Wild Shape: ")})" else char.name,
+                    sizeCategory = activeWs?.sizeCategory ?: sheet.character.size,
+                    sizeFt = activeWs?.sizeFt ?: baseSizeFt,
                     ac = sheet.combatStats.armorClass,
                     speedFt = sheet.combatStats.speed,
                     imageUrl = char.imageUrl ?: tk.imageUrl
                 )
+            } else if (char != null && tk.tokenType == "companion") {
+                val sheet = GameEngine.resolve(char, catalog)
+                val comp = sheet.activeCompanion?.takeIf { !it.isWildShape && !it.id.startsWith("starry-") }
+                if (comp != null) {
+                    val displayName = comp.customName?.takeIf { it.isNotBlank() } ?: comp.name
+                    val compHp = sheet.companionHpCurrent
+                    val compState = when {
+                        comp.maxHp <= 0 -> "alive"
+                        compHp <= 0 -> "dead"
+                        compHp <= (comp.maxHp / 2) -> "bloodied"
+                        else -> "alive"
+                    }
+                    tk.copy(
+                        name = "$displayName (${char.name})",
+                        label = displayName.take(2).uppercase(),
+                        sizeCategory = comp.sizeCategory,
+                        sizeFt = comp.sizeFt,
+                        speedFt = comp.speedFt,
+                        ac = comp.armorClass,
+                        state = compState
+                    )
+                } else tk
             } else tk
         }.toTypedArray()
         activeScene = activeScene.copy(tokens = syncedTokens, lastPing = latestPing ?: activeScene.lastPing)
@@ -183,16 +216,17 @@ class InMemoryEngineRepository(
                 val tokens = activeScene.tokens.toMutableList()
                 characters.values.sortedBy { it.id }.forEachIndexed { idx, c ->
                     val sheet = GameEngine.resolve(c, catalog)
+                    val activeWs = sheet.activeCompanion?.takeIf { it.isWildShape }
                     val tokId = "char-${c.id}"
                     val existingIdx = tokens.indexOfFirst { it.id == tokId }
                     val token = BattleMapToken(
                         id = tokId,
                         characterId = c.id,
-                        name = c.name,
+                        name = if (activeWs != null) "${c.name} (${activeWs.name.removePrefix("Wild Shape: ")})" else c.name,
                         label = c.name.take(2).uppercase(),
                         tokenType = "player",
-                        sizeCategory = c.size,
-                        sizeFt = 5.0,
+                        sizeCategory = activeWs?.sizeCategory ?: sheet.character.size,
+                        sizeFt = activeWs?.sizeFt ?: 5.0,
                         xFt = 20.0 + (idx * 10.0),
                         yFt = 20.0,
                         color = "#3b82f6",
@@ -201,10 +235,129 @@ class InMemoryEngineRepository(
                         imageUrl = c.imageUrl
                     )
                     if (existingIdx >= 0) tokens[existingIdx] = tokens[existingIdx].copy(
+                        name = token.name,
+                        sizeCategory = token.sizeCategory,
+                        sizeFt = token.sizeFt,
                         ac = token.ac,
                         speedFt = token.speedFt,
                         imageUrl = token.imageUrl
                     ) else tokens.add(token)
+
+                    val comp = sheet.activeCompanion?.takeIf { !it.isWildShape && !it.id.startsWith("starry-") }
+                    val compTokId = "comp-${c.id}"
+                    val compIdx = tokens.indexOfFirst { it.id == compTokId }
+                    if (comp != null) {
+                        val displayName = comp.customName?.takeIf { it.isNotBlank() } ?: comp.name
+                        val compState = when {
+                            comp.maxHp <= 0 -> "alive"
+                            sheet.companionHpCurrent <= 0 -> "dead"
+                            sheet.companionHpCurrent <= (comp.maxHp / 2) -> "bloodied"
+                            else -> "alive"
+                        }
+                        if (compIdx < 0) {
+                            tokens.add(
+                                BattleMapToken(
+                                    id = compTokId,
+                                    characterId = c.id,
+                                    name = "$displayName (${c.name})",
+                                    label = displayName.take(2).uppercase(),
+                                    tokenType = "companion",
+                                    sizeCategory = comp.sizeCategory,
+                                    sizeFt = comp.sizeFt,
+                                    xFt = 25.0 + (idx * 10.0),
+                                    yFt = 20.0,
+                                    color = "#10b981",
+                                    state = compState,
+                                    speedFt = comp.speedFt,
+                                    ac = comp.armorClass
+                                )
+                            )
+                        } else {
+                            tokens[compIdx] = tokens[compIdx].copy(
+                                name = "$displayName (${c.name})",
+                                label = displayName.take(2).uppercase(),
+                                sizeCategory = comp.sizeCategory,
+                                sizeFt = comp.sizeFt,
+                                speedFt = comp.speedFt,
+                                ac = comp.armorClass,
+                                state = compState
+                            )
+                        }
+                    } else if (compIdx >= 0) {
+                        tokens.removeAt(compIdx)
+                    }
+                }
+                activeScene = activeScene.copy(tokens = tokens.toTypedArray())
+            }
+            "SYNC_CHARACTER_COMPANION" -> {
+                val targetId = command.intValue ?: return getBattleMapState(connectedClients, latestPing)
+                val c = characters[targetId] ?: return getBattleMapState(connectedClients, latestPing)
+                val sheet = GameEngine.resolve(c, catalog)
+                val tokens = activeScene.tokens.toMutableList()
+                val heroTokId = "char-${c.id}"
+                val heroIdx = tokens.indexOfFirst { it.id == heroTokId }
+                val activeWs = sheet.activeCompanion?.takeIf { it.isWildShape }
+                val baseSizeFt = when (c.size.lowercase()) {
+                    "tiny" -> 2.5
+                    "large" -> 10.0
+                    "huge" -> 15.0
+                    "gargantuan" -> 20.0
+                    else -> 5.0
+                }
+                if (heroIdx >= 0) {
+                    tokens[heroIdx] = tokens[heroIdx].copy(
+                        name = if (activeWs != null) "${c.name} (${activeWs.name.removePrefix("Wild Shape: ")})" else c.name,
+                        sizeCategory = activeWs?.sizeCategory ?: c.size,
+                        sizeFt = activeWs?.sizeFt ?: baseSizeFt,
+                        speedFt = sheet.combatStats.speed,
+                        ac = sheet.combatStats.armorClass,
+                        imageUrl = c.imageUrl
+                    )
+                }
+                val comp = sheet.activeCompanion?.takeIf { !it.isWildShape && !it.id.startsWith("starry-") }
+                val compTokId = "comp-${c.id}"
+                val compIdx = tokens.indexOfFirst { it.id == compTokId }
+                if (comp != null) {
+                    val displayName = comp.customName?.takeIf { it.isNotBlank() } ?: comp.name
+                    val compState = when {
+                        comp.maxHp <= 0 -> "alive"
+                        sheet.companionHpCurrent <= 0 -> "dead"
+                        sheet.companionHpCurrent <= (comp.maxHp / 2) -> "bloodied"
+                        else -> "alive"
+                    }
+                    if (compIdx < 0) {
+                        val heroTok = tokens.find { it.id == heroTokId }
+                        tokens.add(
+                            BattleMapToken(
+                                id = compTokId,
+                                characterId = c.id,
+                                name = "$displayName (${c.name})",
+                                label = if (comp.id == "conjured-mage-hand") "✋" else displayName.take(2).uppercase(),
+                                tokenType = "companion",
+                                sizeCategory = comp.sizeCategory,
+                                sizeFt = comp.sizeFt,
+                                xFt = (heroTok?.xFt ?: 20.0) + maxOf(5.0, comp.sizeFt),
+                                yFt = heroTok?.yFt ?: 20.0,
+                                color = if (comp.maxHp <= 0) "#a855f7" else "#10b981",
+                                state = compState,
+                                speedFt = comp.speedFt,
+                                ac = comp.armorClass
+                            )
+                        )
+                    } else {
+                        tokens[compIdx] = tokens[compIdx].copy(
+                            name = "$displayName (${c.name})",
+                            label = if (comp.id == "conjured-mage-hand") "✋" else displayName.take(2).uppercase(),
+                            color = if (comp.maxHp <= 0) "#a855f7" else "#10b981",
+                            sizeCategory = comp.sizeCategory,
+                            sizeFt = comp.sizeFt,
+                            speedFt = comp.speedFt,
+                            ac = comp.armorClass,
+                            state = compState
+                        )
+                    }
+                } else if (compIdx >= 0) {
+                    tokens.removeAt(compIdx)
                 }
                 activeScene = activeScene.copy(tokens = tokens.toTypedArray())
             }
