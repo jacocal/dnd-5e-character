@@ -358,4 +358,144 @@ class ApplicationApiTest {
         assertFalse(mapDismissed.activeScene.tokens.any { it.id == "comp-$wizardId" })
         assertTrue(mapFlow.replayCache.isNotEmpty(), "Expected live battleMapFlow SSE broadcasts on companion changes")
     }
+
+    @Test
+    fun `character creation preview and level 1 to 20 builder honor 2024 rules without side effects`() = testApplication {
+        val monkClass = RuleClass(
+            id = "monk", name = "Monk", hitDie = 8, savingThrows = arrayOf("STR", "DEX"),
+            weaponProficiencies = arrayOf("Simple", "Martial (Light)")
+        )
+        val fighterClass = RuleClass(
+            id = "fighter", name = "Fighter", hitDie = 10, savingThrows = arrayOf("STR", "CON"),
+            armorProficiencies = arrayOf("Light", "Medium", "Heavy", "Shields"),
+            weaponProficiencies = arrayOf("Simple", "Martial")
+        )
+        val wizardClass = RuleClass(
+            id = "wizard", name = "Wizard", hitDie = 6, savingThrows = arrayOf("INT", "WIS"),
+            spellcastingAbility = "INT", spellcastingType = "full", spellPrepMode = "spellbook",
+            weaponProficiencies = arrayOf("Simple")
+        )
+        val battleMaster = Subclass(
+            id = "fighter-battle-master", classId = "fighter", name = "Battle Master",
+            description = "Master of combat maneuvers"
+        )
+        val leatherArmor = Item(
+            id = "leather", name = "Leather Armor", type = "Light Armor", category = "armor",
+            armorClass = 11, tags = arrayOf("armor:light")
+        )
+        val longsword = Item(
+            id = "longsword", name = "Longsword", type = "Martial Melee Weapon", category = "weapon",
+            damageDice = "1d8", versatileDice = "1d10", damageType = "slashing", weaponMastery = "Sap",
+            properties = arrayOf("versatile"), tags = arrayOf("weapon:martial", "weapon:melee")
+        )
+        val alertFeat = RuleFeat(id = "alert", name = "Alert", category = "origin", description = "+PB Init")
+        val toughFeat = RuleFeat(
+            id = "tough", name = "Tough", category = "origin", description = "+2 HP/level",
+            modifiers = arrayOf(Modifier(type = "bonus", target = "hp_per_level", value = 2))
+        )
+        val fireBolt = Spell(id = "fire-bolt", name = "Fire Bolt", level = 0, school = "Evocation", classes = arrayOf("wizard"))
+        val mageHand = Spell(id = "mage-hand", name = "Mage Hand", level = 0, school = "Conjuration", classes = arrayOf("wizard"))
+        val shieldSpell = Spell(id = "shield", name = "Shield", level = 1, school = "Abjuration", classes = arrayOf("wizard"))
+        val sleepSpell = Spell(id = "sleep", name = "Sleep", level = 1, school = "Enchantment", classes = arrayOf("wizard"))
+        val richCatalog = RulesCatalog(
+            classes = arrayOf(monkClass, fighterClass, wizardClass),
+            subclasses = arrayOf(battleMaster),
+            races = arrayOf(RaceEntry(id = "human", name = "Human"), RaceEntry(id = "halfling", name = "Halfling")),
+            feats = arrayOf(alertFeat, toughFeat),
+            items = arrayOf(leatherArmor, longsword),
+            spells = arrayOf(fireBolt, mageHand, shieldSpell, sleepSpell)
+        )
+        val repo = InMemoryEngineRepository(initialCatalog = richCatalog)
+        application { configureDndServer(repo, port = 8081) }
+
+        // 1. Stateless preview returns resolved Lv 5 Fighter sheet with 0 DB writes
+        val fighterReq = CreateCharacterRequest(
+            name = "Kael",
+            raceId = "human",
+            classId = "fighter",
+            subclassId = "fighter-battle-master",
+            level = 5,
+            baseAbilities = mapOf("STR" to 15, "DEX" to 14, "CON" to 14, "INT" to 10, "WIS" to 12, "CHA" to 8),
+            backgroundBonuses = mapOf("STR" to 2, "CON" to 1),
+            asiBonuses = mapOf("STR" to 2),
+            originFeatId = "alert",
+            humanOriginFeatId = "tough",
+            skillProficiencies = listOf("athletics", "perception"),
+            featureChoices = mapOf("fighter:fighting-style:1" to "fs-dueling", "subclass:battle-master:maneuver:1" to "man-trip"),
+            masteredWeaponIds = listOf("longsword"),
+            startingEquipmentIds = listOf("longsword"),
+            startingGp = 75,
+            imageUrl = "data:image/webp;base64,AA==",
+            backstory = "Veteran captain."
+        )
+        val previewRes = client.post("/api/engine/characters/preview") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(fighterReq))
+        }
+        assertEquals(HttpStatusCode.OK, previewRes.status)
+        val previewSheet = json.decodeFromString<ResolvedCharacterSheet>(previewRes.bodyAsText())
+        assertEquals(0, repo.getAllCharacters().size, "Preview must NOT persist characters to DB")
+        assertEquals(19, previewSheet.abilityScores.first { it.ability == "str" }.effectiveValue) // 15 + 2 BG + 2 ASI
+        assertTrue(previewSheet.weaponMasteryLimit >= 3)
+        assertTrue(previewSheet.featureChoiceSlots.isNotEmpty())
+
+        // Persist the Lv 5 Fighter and verify all fields saved cleanly
+        val createdFighterRes = client.post("/api/engine/characters") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(fighterReq))
+        }
+        assertEquals(HttpStatusCode.Created, createdFighterRes.status)
+        val createdFighter = json.decodeFromString<ResolvedCharacterSheet>(createdFighterRes.bodyAsText())
+        assertEquals(5, createdFighter.character.level)
+        assertEquals(75, createdFighter.character.gp)
+        assertEquals("data:image/webp;base64,AA==", createdFighter.character.imageUrl)
+        assertEquals("Veteran captain.", createdFighter.character.backstory)
+        assertTrue(createdFighter.character.inspiration, "2024 Human Resourceful starts with Heroic Inspiration")
+        assertTrue(createdFighter.masteredWeaponIds.contains("longsword"))
+        // Lv 5 Fighter (d10: 10 + 4*6 = 34) + CON 15 (+2 * 5 = 10) + Tough (+2 * 5 = 10) = 54 HP
+        assertEquals(54, createdFighter.character.hpMax)
+
+        // 2. Lv 1 Halfling Monk: Size == "Small" and smart auto-equip does NOT equip armor (preserving Unarmored Defense AC 16!)
+        val halflingMonkRes = client.post("/api/engine/characters") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    CreateCharacterRequest(
+                        name = "Pip",
+                        raceId = "halfling",
+                        classId = "monk",
+                        level = 1,
+                        baseAbilities = mapOf("STR" to 8, "DEX" to 16, "CON" to 14, "INT" to 10, "WIS" to 16, "CHA" to 10),
+                        startingEquipmentIds = listOf("leather")
+                    )
+                )
+            )
+        }
+        assertEquals(HttpStatusCode.Created, halflingMonkRes.status)
+        val monkSheet = json.decodeFromString<ResolvedCharacterSheet>(halflingMonkRes.bodyAsText())
+        assertEquals("Small", monkSheet.character.size)
+        assertEquals(16, monkSheet.combatStats.armorClass) // 10 + 3 DEX + 3 WIS Unarmored Defense!
+        assertEquals(false, monkSheet.character.inventory?.firstOrNull()?.equipped)
+
+        // 3. Lv 1 Human Wizard: explicit spellbook vs prepared split
+        val wizRes = client.post("/api/engine/characters") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    CreateCharacterRequest(
+                        name = "Lyra",
+                        raceId = "human",
+                        classId = "wizard",
+                        level = 1,
+                        selectedSpellIds = listOf("fire-bolt", "mage-hand", "shield", "sleep"),
+                        preparedSpellIds = listOf("fire-bolt", "mage-hand", "shield")
+                    )
+                )
+            )
+        }
+        assertEquals(HttpStatusCode.Created, wizRes.status)
+        val wizSheet = json.decodeFromString<ResolvedCharacterSheet>(wizRes.bodyAsText())
+        assertTrue(wizSheet.knownSpells.any { it.spell.id == "shield" && it.prepared })
+        assertTrue(wizSheet.knownSpells.any { it.spell.id == "sleep" && !it.prepared })
+    }
 }

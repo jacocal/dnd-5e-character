@@ -66,18 +66,39 @@ data class CreateCharacterRequest(
     val name: String,
     val raceId: String,
     val subraceId: String? = null,
+    val size: String? = null,
     val classId: String,
     val subclassId: String? = null,
     val backgroundId: String? = null,
     val alignment: String = "Neutral",
     val level: Int = 1,
+    val hpMode: String = "auto",
+    val manualHp: Int? = null,
     val baseAbilities: Map<String, Int> = mapOf(
         "STR" to 15, "DEX" to 14, "CON" to 13, "INT" to 12, "WIS" to 10, "CHA" to 8
     ),
     val backgroundBonuses: Map<String, Int> = emptyMap(),
+    val asiBonuses: Map<String, Int> = emptyMap(),
     val skillProficiencies: List<String> = emptyList(),
+    val toolProficiencies: List<String> = emptyList(),
+    val languages: List<String> = listOf("common"),
     val startingEquipmentIds: List<String> = emptyList(),
-    val originFeatId: String? = null
+    val startingGp: Int = 0,
+    val originFeatId: String? = null,
+    val originFeatClass: String? = null,
+    val humanOriginFeatId: String? = null,
+    val humanOriginFeatClass: String? = null,
+    val additionalFeatIds: List<String> = emptyList(),
+    val featureChoices: Map<String, String> = emptyMap(),
+    val masteredWeaponIds: List<String> = emptyList(),
+    val selectedSpellIds: List<String> = emptyList(),
+    val preparedSpellIds: List<String> = emptyList(),
+    val grantedSpellSelections: Map<String, String> = emptyMap(),
+    val imageUrl: String? = null,
+    val appearance: String? = null,
+    val backstory: String? = null,
+    val notes: String? = null,
+    val inspiration: Boolean? = null
 )
 
 @Serializable
@@ -169,154 +190,19 @@ fun Application.configureDndServer(
                 call.respond(sheets)
             }
 
+            post("/api/engine/characters/preview") {
+                val req = call.receive<CreateCharacterRequest>()
+                val catalog = repo.getRulesCatalog()
+                val draft = CharacterBuilderService.buildDraft(req, catalog)
+                val synced = GameEngine.syncAutoGrantedSpells(draft, catalog)
+                val previewSheet = GameEngine.resolve(synced, catalog)
+                call.respond(HttpStatusCode.OK, previewSheet)
+            }
+
             post("/api/engine/characters") {
                 val req = call.receive<CreateCharacterRequest>()
                 val catalog = repo.getRulesCatalog()
-                val ruleClass = catalog.classes.find { it.id == req.classId }
-                val resolvedSubclass = req.subclassId?.takeIf { it.isNotBlank() }?.let { subReq ->
-                    catalog.subclasses.find {
-                        it.id.equals(subReq, ignoreCase = true) ||
-                            (it.classId == req.classId && (it.id.endsWith("-$subReq", ignoreCase = true) || it.name.contains(subReq, ignoreCase = true)))
-                    }
-                }
-                val background = req.backgroundId?.let { bgId -> catalog.backgrounds.find { it.id == bgId } }
-
-                fun abilityVal(code: String, defaultVal: Int): Int {
-                    val base = req.baseAbilities[code] ?: req.baseAbilities[code.lowercase()] ?: defaultVal
-                    val bonus = req.backgroundBonuses[code] ?: req.backgroundBonuses[code.lowercase()] ?: 0
-                    return base + bonus
-                }
-
-                val strScore = abilityVal("STR", 15)
-                val dexScore = abilityVal("DEX", 14)
-                val conScore = abilityVal("CON", 13)
-                val intScore = abilityVal("INT", 12)
-                val wisScore = abilityVal("WIS", 10)
-                val chaScore = abilityVal("CHA", 8)
-
-                // Origin feat from background or request
-                val featId = req.originFeatId ?: background?.originFeatId
-                val initialFeats = listOfNotNull(
-                    featId?.let { fId -> catalog.feats.find { it.id == fId } }
-                ).map { rf ->
-                    CharacterFeat(
-                        id = rf.id,
-                        name = rf.name,
-                        description = rf.description,
-                        modifiers = rf.modifiers
-                    )
-                }.toTypedArray()
-
-                // Racial traits
-                val initialTraits = catalog.traits
-                    .filter { val r = it.race; r != null && req.raceId.startsWith(r) }
-                    .map { rt ->
-                        CharacterTrait(
-                            id = rt.id,
-                            name = rt.name,
-                            description = rt.description,
-                            modifiers = rt.modifiers
-                        )
-                    }.toTypedArray()
-
-                // Starting equipment
-                val defaultEquipmentIds = req.startingEquipmentIds.ifEmpty {
-                    when (req.classId) {
-                        "fighter", "paladin" -> listOf("longsword", "shield", "chain-mail")
-                        "barbarian" -> listOf("greataxe", "handaxe")
-                        "rogue", "ranger", "bard" -> listOf("rapier", "shortbow", "leather")
-                        "cleric", "druid" -> listOf("mace", "shield", "scale-mail")
-                        "wizard", "sorcerer", "warlock" -> listOf("quarterstaff", "dagger")
-                        "monk" -> listOf("quarterstaff", "shortbow")
-                        else -> listOf("dagger")
-                    }
-                }
-                val initialInventory = defaultEquipmentIds.mapIndexedNotNull { idx, itemId ->
-                    val item = catalog.items.find { it.id == itemId } ?: return@mapIndexedNotNull null
-                    CharacterInventoryItem(
-                        id = idx + 1,
-                        characterId = 0,
-                        itemId = item.id,
-                        item = item,
-                        itemName = item.name,
-                        itemCategory = item.category,
-                        quantity = 1,
-                        equipped = true,
-                        isAttuned = false,
-                        isIdentified = true
-                    )
-                }.toTypedArray()
-
-                // Starting prepared/known spells for level 1 casters
-                val classSpells = catalog.spells.filter { sp ->
-                    sp.classes.any { c -> c.equals(req.classId, ignoreCase = true) }
-                }
-                val starterSpells = (
-                    classSpells.filter { it.level == 0 }.take(2) +
-                        classSpells.filter { it.level == 1 }.take(3)
-                    ).map { sp ->
-                        CharacterSpell(
-                            characterId = 0,
-                            spellId = sp.id,
-                            spell = sp,
-                            spellName = sp.name,
-                            spellLevel = sp.level,
-                            prepared = true,
-                            source = "class",
-                            alwaysPrepared = false
-                        )
-                    }.toTypedArray()
-
-                val hitDie = ruleClass?.hitDie ?: 8
-                val conMod = (conScore - 10).floorDiv(2)
-                val maxHp = (hitDie + conMod).coerceAtLeast(1)
-                val savesMap = (ruleClass?.savingThrows ?: emptyArray()).associate { it.lowercase() to true }
-                val skillsMap = req.skillProficiencies.associate { it.lowercase() to "proficient" }
-
-                val draft = Character(
-                    id = 0,
-                    name = req.name.ifBlank { "Adventurer" },
-                    raceId = req.raceId,
-                    backgroundId = req.backgroundId,
-                    alignment = req.alignment,
-                    xp = 0,
-                    level = req.level,
-                    str = strScore,
-                    dex = dexScore,
-                    con = conScore,
-                    int = intScore,
-                    wis = wisScore,
-                    cha = chaScore,
-                    hpCurrent = maxHp,
-                    hpMax = maxHp,
-                    tempHp = 0,
-                    speed = 30,
-                    hitDiceCurrent = req.level,
-                    hitDiceMax = req.level,
-                    proficiencies = CharacterProficiencies(
-                        skills = skillsMap,
-                        savingThrows = savesMap
-                    ),
-                    feats = initialFeats,
-                    traits = initialTraits,
-                    classes = arrayOf(
-                        CharacterClass(
-                            characterId = 0,
-                            classId = req.classId,
-                            subclassId = resolvedSubclass?.id,
-                            level = req.level,
-                            className = ruleClass?.name ?: req.classId,
-                            subclassName = resolvedSubclass?.name,
-                            hitDie = hitDie
-                        )
-                    ),
-                    inventory = initialInventory,
-                    spells = starterSpells,
-                    languages = arrayOf(
-                        CharacterLanguage(id = 0, characterId = 0, languageId = "common", languageName = "Common")
-                    )
-                )
-
+                val draft = CharacterBuilderService.buildDraft(req, catalog)
                 val created = repo.createCharacter(draft)
                 val finalSheet = GameEngine.resolve(created, catalog)
                 characterUpdateFlow.tryEmit(finalSheet)

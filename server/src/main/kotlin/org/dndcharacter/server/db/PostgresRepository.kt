@@ -2001,8 +2001,9 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
                     str, dex, con, int, wis, cha,
                     hp_current, hp_max, temp_hp, speed, initiative_bonus,
                     hit_dice_current, hit_dice_max,
-                    proficiencies, manual_proficiencies, feats, traits, active_modifiers
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb)
+                    proficiencies, manual_proficiencies, feats, traits, active_modifiers,
+                    size, gp, image_url, inspiration, appearance, backstory, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """.trimIndent()
             ).use { ps ->
@@ -2030,6 +2031,13 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
                 ps.setString(22, json.encodeToString(draft.feats ?: emptyArray()))
                 ps.setString(23, json.encodeToString(draft.traits ?: emptyArray()))
                 ps.setString(24, json.encodeToString(draft.activeModifiers ?: emptyArray()))
+                ps.setString(25, draft.size)
+                ps.setInt(26, draft.gp)
+                ps.setString(27, draft.imageUrl)
+                ps.setBoolean(28, draft.inspiration)
+                ps.setString(29, draft.appearance)
+                ps.setString(30, draft.backstory)
+                ps.setString(31, draft.notes)
                 ps.executeQuery().use { rs ->
                     if (rs.next()) {
                         newId = rs.getInt("id")
