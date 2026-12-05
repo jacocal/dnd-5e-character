@@ -1,0 +1,255 @@
+package org.dndcharacter.server
+
+import io.ktor.client.request.*
+import io.ktor.client.statement.*
+import io.ktor.http.*
+import io.ktor.server.testing.*
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.dndcharacter.shared.model.*
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.*
+
+class ApplicationApiTest {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        coerceInputValues = true
+    }
+
+    @Test
+    fun `health and rules endpoints return catalog and ok status`() = testApplication {
+        val repo = InMemoryEngineRepository()
+        application { configureDndServer(repo, port = 8081) }
+
+        val healthRes = client.get("/api/engine/health")
+        assertEquals(HttpStatusCode.OK, healthRes.status)
+        val healthJson = json.parseToJsonElement(healthRes.bodyAsText()).jsonObject
+        assertEquals("ok", healthJson["status"]?.jsonPrimitive?.content)
+
+        val rulesRes = client.get("/api/engine/rules")
+        assertEquals(HttpStatusCode.OK, rulesRes.status)
+        val catalog = json.decodeFromString<RulesCatalog>(rulesRes.bodyAsText())
+        assertTrue(catalog.classes.any { it.id == "druid" })
+        assertTrue(catalog.items.any { it.id == "dagger" })
+    }
+
+    @Test
+    fun `character lifecycle commands avatar export and lossless import`() = testApplication {
+        val repo = InMemoryEngineRepository()
+        application { configureDndServer(repo, port = 8081) }
+
+        // 1. Create a Lv 3 Circle of the Moon Druid
+        val createReq = CreateCharacterRequest(
+            name = "Sylvara",
+            raceId = "human",
+            classId = "druid",
+            subclassId = "druid-moon",
+            level = 3,
+            baseAbilities = mapOf("STR" to 10, "DEX" to 14, "CON" to 14, "INT" to 10, "WIS" to 16, "CHA" to 12),
+            startingEquipmentIds = listOf("dagger")
+        )
+        val createRes = client.post("/api/engine/characters") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(createReq))
+        }
+        assertEquals(HttpStatusCode.Created, createRes.status)
+        val createdSheet = json.decodeFromString<ResolvedCharacterSheet>(createRes.bodyAsText())
+        val charId = createdSheet.character.id
+        assertEquals("Sylvara", createdSheet.character.name)
+        assertTrue(createdSheet.availableCompanions.isNotEmpty())
+
+        // 2. Dispatch UPDATE_AVATAR & TAKE_DAMAGE
+        val avatarDataUrl = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA="
+        val avatarRes = client.post("/api/engine/characters/$charId/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GameCommandPayload(type = "UPDATE_AVATAR", textValue = avatarDataUrl)))
+        }
+        assertEquals(HttpStatusCode.OK, avatarRes.status)
+        val avatarResult = json.decodeFromString<EngineResult>(avatarRes.bodyAsText())
+        assertEquals(avatarDataUrl, avatarResult.character.imageUrl)
+
+        val dmgRes = client.post("/api/engine/characters/$charId/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GameCommandPayload(type = "TAKE_DAMAGE", amount = 5, damageType = "slashing")))
+        }
+        assertEquals(HttpStatusCode.OK, dmgRes.status)
+        val dmgResult = json.decodeFromString<EngineResult>(dmgRes.bodyAsText())
+        assertEquals(createdSheet.character.hpCurrent - 5, dmgResult.character.hpCurrent)
+
+        // 3. Export & Import round-trip with unknown item warning safety
+        val exportRes = client.get("/api/engine/characters/$charId/export")
+        assertEquals(HttpStatusCode.OK, exportRes.status)
+        val bundle = json.decodeFromString<CharacterExportBundle>(exportRes.bodyAsText())
+        assertEquals("Sylvara", bundle.character.name)
+        assertEquals(avatarDataUrl, bundle.character.imageUrl)
+
+        val tamperedBundle = bundle.copy(
+            character = bundle.character.copy(
+                inventory = (bundle.character.inventory ?: emptyArray()) + CharacterInventoryItem(
+                    id = 999,
+                    characterId = charId,
+                    itemId = "non-existent-relic",
+                    quantity = 1
+                )
+            )
+        )
+        val importRes = client.post("/api/engine/characters/import") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(tamperedBundle))
+        }
+        assertEquals(HttpStatusCode.Created, importRes.status)
+        val imported = json.decodeFromString<CharacterImportResponse>(importRes.bodyAsText())
+        assertNotEquals(charId, imported.importedId)
+        assertEquals("Sylvara", imported.sheet.character.name)
+        assertTrue(imported.warnings.any { it.contains("non-existent-relic") })
+
+        // 4. Delete imported clone and verify 404 on subsequent GET
+        val deleteRes = client.delete("/api/engine/characters/${imported.importedId}")
+        assertEquals(HttpStatusCode.OK, deleteRes.status)
+        val missingRes = client.get("/api/engine/characters/${imported.importedId}")
+        assertEquals(HttpStatusCode.NotFound, missingRes.status)
+    }
+
+    @Test
+    fun `dm bulk items alignment and battle map token sync work end to end`() = testApplication {
+        val repo = InMemoryEngineRepository()
+        application { configureDndServer(repo, port = 8081) }
+
+        val createRes = client.post("/api/engine/characters") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    CreateCharacterRequest(
+                        name = "Alden",
+                        raceId = "human",
+                        classId = "wizard",
+                        level = 2
+                    )
+                )
+            )
+        }
+        val aldenId = json.decodeFromString<ResolvedCharacterSheet>(createRes.bodyAsText()).character.id
+
+        // Bulk item creation + assignment to Alden
+        val magicWand = Item(
+            id = "wand-of-sparks",
+            name = "Wand of Sparks",
+            type = "Wand",
+            category = "gear",
+            isMagical = true
+        )
+        val bulkRes = client.post("/api/engine/dm/items/bulk") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    BulkCreateItemsRequest(
+                        items = listOf(magicWand),
+                        assignToCharacterIds = listOf(aldenId)
+                    )
+                )
+            )
+        }
+        assertEquals(HttpStatusCode.Created, bulkRes.status)
+        val bulkPayload = json.decodeFromString<BulkCreateItemsResponse>(bulkRes.bodyAsText())
+        assertEquals(1, bulkPayload.assignedCharactersCount)
+
+        // Verify Alden received the item
+        val aldenAfter = json.decodeFromString<ResolvedCharacterSheet>(
+            client.get("/api/engine/characters/$aldenId").bodyAsText()
+        )
+        assertTrue(aldenAfter.character.inventory?.any { it.itemId == "wand-of-sparks" } == true)
+
+        // Update alignment via DM endpoint
+        val alignRes = client.post("/api/engine/dm/alignment") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(UpdateAlignmentRequest(characterId = aldenId, alignment = "Chaotic Good")))
+        }
+        assertEquals(HttpStatusCode.OK, alignRes.status)
+        val aligned = json.decodeFromString<ResolvedCharacterSheet>(
+            client.get("/api/engine/characters/$aldenId").bodyAsText()
+        )
+        assertEquals("Chaotic Good", aligned.character.alignment)
+
+        // Sync party tokens to Battle Map & move Alden's token
+        val syncRes = client.post("/api/engine/battlemap/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(BattleMapCommand(type = "SYNC_PARTY_TOKENS")))
+        }
+        assertEquals(HttpStatusCode.OK, syncRes.status)
+        val mapAfterSync = json.decodeFromString<BattleMapStatePayload>(syncRes.bodyAsText())
+        assertTrue(mapAfterSync.activeScene.tokens.any { it.id == "char-$aldenId" })
+
+        val moveRes = client.post("/api/engine/battlemap/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    BattleMapCommand(type = "MOVE_TOKEN", tokenId = "char-$aldenId", xFt = 45.0, yFt = 35.0)
+                )
+            )
+        }
+        assertEquals(HttpStatusCode.OK, moveRes.status)
+        val movedToken = json.decodeFromString<BattleMapStatePayload>(moveRes.bodyAsText())
+            .activeScene.tokens.first { it.id == "char-$aldenId" }
+        assertEquals(45.0, movedToken.xFt)
+        assertEquals(35.0, movedToken.yFt)
+    }
+
+    @Test
+    fun `live SSE broadcast flows emit real-time sheet and map updates on DM actions`() = testApplication {
+        val repo = InMemoryEngineRepository()
+        val sheetFlow = MutableSharedFlow<ResolvedCharacterSheet>(replay = 8, extraBufferCapacity = 16)
+        val mapFlow = MutableSharedFlow<BattleMapStatePayload>(replay = 8, extraBufferCapacity = 16)
+        application {
+            configureDndServer(
+                repo = repo,
+                port = 8081,
+                battleMapFlow = mapFlow,
+                characterUpdateFlow = sheetFlow,
+                connectedMapClients = AtomicInteger(1)
+            )
+        }
+
+        // Invalid SSE stream ID returns 400
+        val badStream = client.get("/api/engine/characters/not-an-id/stream")
+        assertEquals(HttpStatusCode.BadRequest, badStream.status)
+
+        val createRes = client.post("/api/engine/characters") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    CreateCharacterRequest(name = "Lyra", raceId = "human", classId = "wizard", level = 1)
+                )
+            )
+        }
+        val lyraId = json.decodeFromString<ResolvedCharacterSheet>(createRes.bodyAsText()).character.id
+
+        // 1. DM awards XP -> characterUpdateFlow broadcasts updated sheet live
+        val xpRes = client.post("/api/engine/characters/$lyraId/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GameCommandPayload(type = "ADD_XP", amount = 350)))
+        }
+        assertEquals(HttpStatusCode.OK, xpRes.status)
+        assertTrue(
+            sheetFlow.replayCache.any { it.character.id == lyraId && it.character.xp == 350 },
+            "Expected live sheet_update broadcast with XP = 350"
+        )
+
+        // 2. Avatar update -> both characterUpdateFlow and battleMapFlow broadcast live
+        val avatarUrl = "data:image/webp;base64,AAAA"
+        val avatarRes = client.post("/api/engine/characters/$lyraId/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GameCommandPayload(type = "UPDATE_AVATAR", textValue = avatarUrl)))
+        }
+        assertEquals(HttpStatusCode.OK, avatarRes.status)
+        assertTrue(
+            sheetFlow.replayCache.any { it.character.id == lyraId && it.character.imageUrl == avatarUrl },
+            "Expected live sheet_update broadcast with updated avatar"
+        )
+        assertTrue(mapFlow.replayCache.isNotEmpty(), "Expected live battleMapFlow broadcast after avatar update")
+    }
+}

@@ -10,7 +10,7 @@ import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
-import org.dndcharacter.server.db.PostgresRepository
+import org.dndcharacter.server.db.EngineRepository
 import org.dndcharacter.shared.engine.GameEngine
 import org.dndcharacter.shared.model.*
 import kotlin.math.max
@@ -86,7 +86,7 @@ data class TacticalOptionItem(
     val rollRequest: RollRequest
 )
 
-class KoogCoPilotService(private val repo: PostgresRepository) {
+class KoogCoPilotService(private val repo: EngineRepository) {
 
     private val json = Json {
         ignoreUnknownKeys = true

@@ -1,0 +1,579 @@
+package org.dndcharacter.shared.engine
+
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import org.dndcharacter.shared.mechanics.*
+import org.dndcharacter.shared.model.*
+
+internal object SpellcastingRules {
+    /**
+     * Synchronizes auto-granted Always-Prepared spells from Subclasses, Species Traits, and Feats.
+     * Distinguishes between:
+     * 1) Fixed Grants (locked: source = "subclass_fixed" or "species_fixed")
+     * 2) Player-Choice Grants (swappable: source = "choice:<slotId>", e.g. Magic Initiate or High Elf Cantrip)
+     */
+    fun syncAutoGrantedSpells(char: Character, catalog: RulesCatalog): Character {
+        val currentSpells = (char.spells?.toList() ?: emptyList()).toMutableList()
+        val spellIdsInCatalog = catalog.spells.associateBy { it.id }
+        val bg = catalog.backgrounds.find { it.id == char.backgroundId } ?: char.background
+        val raceEntry = catalog.races.find { it.id == char.raceId } ?: char.raceEntry
+
+        fun ensureFixedSpellGranted(spellId: String, fixedSource: String) {
+            if (!spellIdsInCatalog.containsKey(spellId)) return
+            val existingIdx = currentSpells.indexOfFirst { it.spellId == spellId }
+            if (existingIdx == -1) {
+                val ruleSpell = spellIdsInCatalog[spellId]
+                currentSpells.add(
+                    CharacterSpell(
+                        characterId = char.id,
+                        spellId = spellId,
+                        prepared = true,
+                        isRitual = ruleSpell?.isRitual ?: false,
+                        isConcentrating = false,
+                        source = fixedSource,
+                        alwaysPrepared = true,
+                        spell = ruleSpell,
+                        spellName = ruleSpell?.name,
+                        spellLevel = ruleSpell?.level
+                    )
+                )
+            } else {
+                val ex = currentSpells[existingIdx]
+                if (!ex.source.startsWith("choice:")) {
+                    currentSpells[existingIdx] = ex.copy(
+                        prepared = true,
+                        source = fixedSource,
+                        alwaysPrepared = true
+                    )
+                }
+            }
+        }
+
+        // 1. Subclass & Core Class Fixed Always-Prepared Spells (Domain / Oath / Patron / Ranger Favored Enemy / Paladin Smite / Stars Druid / GOO Warlock)
+        char.classes?.forEach { cls ->
+            if (cls.classId.equals("ranger", ignoreCase = true) && cls.level >= 1) {
+                ensureFixedSpellGranted("hunters-mark", "class_fixed")
+            }
+            if (!cls.subclassId.isNullOrBlank()) {
+                val subclass = catalog.subclasses.find { it.id == cls.subclassId }
+                subclass?.grantedSpells?.forEach { (unlockLvlStr, spellIds) ->
+                    val unlockLvl = unlockLvlStr.toIntOrNull() ?: 99
+                    if (cls.level >= unlockLvl) {
+                        spellIds.forEach { ensureFixedSpellGranted(it, "subclass_fixed") }
+                    }
+                }
+                // Circle of Stars Druid (Lv 3+): Star Map always prepares Guidance & Guiding Bolt
+                if (cls.classId.equals("druid", ignoreCase = true) && cls.level >= 3 && cls.subclassId!!.contains("stars", ignoreCase = true)) {
+                    ensureFixedSpellGranted("guidance", "subclass_fixed")
+                    ensureFixedSpellGranted("guiding-bolt", "subclass_fixed")
+                }
+                // Great Old One Warlock (Lv 10+): Eldritch Hex always prepares Hex
+                if (cls.classId.equals("warlock", ignoreCase = true) && cls.level >= 10 &&
+                    (cls.subclassId!!.contains("greatoldone", ignoreCase = true) || cls.subclassId!!.contains("great-old-one", ignoreCase = true))
+                ) {
+                    ensureFixedSpellGranted("hex", "subclass_fixed")
+                }
+            }
+        }
+
+        fun ensureBoundChoiceSpell(spellId: String, slotId: String) {
+            if (!spellIdsInCatalog.containsKey(spellId)) return
+            val slotSource = "choice:$slotId"
+            val existingSlotIdx = currentSpells.indexOfFirst { it.source == slotSource }
+            if (existingSlotIdx >= 0) {
+                val ex = currentSpells[existingSlotIdx]
+                if (ex.spellId == spellId && ex.alwaysPrepared && ex.prepared) return
+                val ruleSpell = spellIdsInCatalog[spellId]
+                currentSpells[existingSlotIdx] = ex.copy(
+                    spellId = spellId,
+                    prepared = true,
+                    alwaysPrepared = true,
+                    isRitual = ruleSpell?.isRitual ?: ex.isRitual,
+                    spell = ruleSpell,
+                    spellName = ruleSpell?.name,
+                    spellLevel = ruleSpell?.level
+                )
+                return
+            }
+            val existingSpellIdx = currentSpells.indexOfFirst { it.spellId == spellId }
+            val ruleSpell = spellIdsInCatalog[spellId]
+            if (existingSpellIdx >= 0) {
+                val ex = currentSpells[existingSpellIdx]
+                if (!ex.source.startsWith("choice:")) {
+                    currentSpells[existingSpellIdx] = ex.copy(
+                        prepared = true,
+                        alwaysPrepared = true,
+                        source = slotSource
+                    )
+                }
+            } else {
+                currentSpells.add(
+                    CharacterSpell(
+                        characterId = char.id,
+                        spellId = spellId,
+                        prepared = true,
+                        isRitual = ruleSpell?.isRitual ?: false,
+                        isConcentrating = false,
+                        source = slotSource,
+                        alwaysPrepared = true,
+                        spell = ruleSpell,
+                        spellName = ruleSpell?.name,
+                        spellLevel = ruleSpell?.level
+                    )
+                )
+            }
+        }
+
+        // 2. Species Trait Spells (Cantrips as species_fixed; High Elf Lv 1 cantrip is player-choice; Leveled lineage spells get 1/LR Free Cast slots!)
+        val charTraitIds = (char.traits?.map { it.id } ?: emptyList()).toSet()
+        val isHighElf = char.raceId.equals("elf-high", ignoreCase = true) ||
+            char.raceId.equals("high-elf", ignoreCase = true) ||
+            charTraitIds.contains("high-elf-lineage") ||
+            charTraitIds.contains("high-elf-cantrip")
+        catalog.traits.filter {
+            charTraitIds.contains(it.id) || (it.race != null && char.raceId.startsWith(it.race))
+        }.forEach { trait ->
+            trait.grantedSpells.forEach { (unlockLvlStr, spellIds) ->
+                val unlockLvl = unlockLvlStr.toIntOrNull() ?: 1
+                if (char.level >= unlockLvl) {
+                    spellIds.forEach { spId ->
+                        val ruleSp = spellIdsInCatalog[spId]
+                        if (isHighElf && unlockLvl == 1 && ruleSp?.level == 0) {
+                            // High Elf Lv 1 Wizard cantrip is a player-choice slot, not a locked fixed spell
+                            val slotKey = "choice:species:high-elf:cantrip:1"
+                            if (currentSpells.none { it.source == slotKey }) {
+                                val legacyIdx = currentSpells.indexOfFirst { it.spellId == spId && it.source == "species" }
+                                if (legacyIdx >= 0) {
+                                    currentSpells[legacyIdx] = currentSpells[legacyIdx].copy(source = slotKey, alwaysPrepared = true, prepared = true)
+                                }
+                            }
+                        } else if (ruleSp != null && ruleSp.level >= 1) {
+                            // 2024 PHB: Leveled species lineage spells (Faerie Fire, Darkness, Misty Step, Detect Magic, Longstrider, Pass without Trace, Speak with Animals, Tiefling Lv 3/5) are Always Prepared + 1/LR Free Cast
+                            ensureBoundChoiceSpell(spId, "species:${trait.id}:$spId")
+                        } else {
+                            ensureFixedSpellGranted(spId, "species_fixed")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Feat & Class Bound Free-Cast Grants + Legacy Magic Initiate Migration
+        val charFeatIdsLower = (char.feats?.map { it.id.lowercase() } ?: emptyList())
+        // Paladin Lv 2+ (2024 PHB): Paladin's Smite always prepares Divine Smite + 1/LR Free Cast
+        if (char.classes?.any { it.classId.equals("paladin", ignoreCase = true) && it.level >= 2 } == true) {
+            ensureBoundChoiceSpell("divine-smite", "class:paladin:smite:divine-smite")
+        }
+        if (charFeatIdsLower.contains("fey-touched")) {
+            ensureBoundChoiceSpell("misty-step", "feat:fey-touched:misty-step")
+        }
+        if (charFeatIdsLower.contains("shadow-touched")) {
+            ensureBoundChoiceSpell("invisibility", "feat:shadow-touched:invisibility")
+        }
+        if (charFeatIdsLower.contains("telepathic")) {
+            ensureBoundChoiceSpell("detect-thoughts", "feat:telepathic:detect-thoughts")
+        }
+        if (charFeatIdsLower.contains("telekinetic")) {
+            ensureFixedSpellGranted("mage-hand", "feat_fixed")
+        }
+
+        // Generic feat.grantedSpells auto-sync (for any other catalog/homebrew feat defining granted_spells)
+        val specialSpellFeats = setOf("fey-touched", "shadow-touched", "telepathic", "telekinetic", "magic-initiate", "ritual-caster")
+        char.feats?.forEach { cf ->
+            if (cf.id.lowercase() in specialSpellFeats) return@forEach
+            val rf = catalog.feats.find { it.id.equals(cf.id, ignoreCase = true) }
+            rf?.grantedSpells?.forEach { (unlockLvlStr, spellIds) ->
+                val unlockLvl = unlockLvlStr.toIntOrNull() ?: 1
+                if (char.level >= unlockLvl) {
+                    spellIds.forEach { spId -> ensureFixedSpellGranted(spId, "feat_fixed") }
+                }
+            }
+        }
+
+        // Migrate legacy "feat" spells (e.g., from Magic Initiate) into swappable "choice:feat:..." slots
+        val hasBgMagicInitiate = bg?.originFeatId == "magic-initiate"
+        val hasMagicInitiate = hasBgMagicInitiate || charFeatIdsLower.contains("magic-initiate")
+        if (hasMagicInitiate) {
+            val miClass = if (hasBgMagicInitiate && !bg?.originFeatClass.isNullOrBlank()) {
+                bg!!.originFeatClass!!.lowercase()
+            } else {
+                "any"
+            }
+            val c1Slot = "choice:feat:magic-initiate:$miClass:cantrip:1"
+            val c2Slot = "choice:feat:magic-initiate:$miClass:cantrip:2"
+            val l1Slot = "choice:feat:magic-initiate:$miClass:lvl1:1"
+
+            val legacyFeatSpells = currentSpells.mapIndexedNotNull { idx, sp ->
+                if (sp.source == "feat") idx to sp else null
+            }
+            var cantripAssigned = currentSpells.count { it.source == c1Slot || it.source == c2Slot }
+            var lvl1Assigned = currentSpells.count { it.source == l1Slot }
+
+            for ((idx, sp) in legacyFeatSpells) {
+                val lvl = sp.spell?.level ?: spellIdsInCatalog[sp.spellId]?.level ?: 0
+                if (lvl == 0) {
+                    val targetSlot = if (currentSpells.none { it.source == c1Slot }) c1Slot
+                    else if (currentSpells.none { it.source == c2Slot }) c2Slot
+                    else null
+                    if (targetSlot != null) {
+                        currentSpells[idx] = sp.copy(source = targetSlot, alwaysPrepared = true, prepared = true)
+                        cantripAssigned++
+                    }
+                } else if (lvl == 1 && lvl1Assigned == 0 && currentSpells.none { it.source == l1Slot }) {
+                    currentSpells[idx] = sp.copy(source = l1Slot, alwaysPrepared = true, prepared = true)
+                    lvl1Assigned++
+                }
+            }
+        }
+
+        return char.copy(
+            spells = currentSpells.toTypedArray(),
+            raceEntry = raceEntry ?: char.raceEntry,
+            background = bg ?: char.background
+        )
+    }
+
+    fun buildSpellGrantSlots(char: Character, catalog: RulesCatalog, pb: Int): Array<SpellGrantSlot> {
+        val slots = mutableListOf<SpellGrantSlot>()
+        val bg = catalog.backgrounds.find { it.id == char.backgroundId } ?: char.background
+        val currentSpells = char.spells ?: emptyArray()
+        val spellMap = catalog.spells.associateBy { it.id }
+        val usedFreeMap = char.usedSpellSlots?.slots ?: emptyMap()
+
+        fun addChoiceSlot(
+            slotId: String,
+            sourceType: String,
+            sourceId: String,
+            sourceName: String,
+            spellClassFilter: String,
+            spellLevel: Int,
+            grantsFreeCast: Boolean
+        ) {
+            val bound = currentSpells.find { it.source == "choice:$slotId" }
+            val spName = bound?.let { it.spell?.name ?: spellMap[it.spellId]?.name ?: it.spellName ?: it.spellId }
+            val freeUsed = (usedFreeMap["free:$slotId"] ?: 0) > 0
+            slots.add(
+                SpellGrantSlot(
+                    slotId = slotId,
+                    sourceType = sourceType,
+                    sourceId = sourceId,
+                    sourceName = sourceName,
+                    spellClassFilter = spellClassFilter,
+                    spellLevel = spellLevel,
+                    selectedSpellId = bound?.spellId,
+                    selectedSpellName = spName,
+                    grantsFreeCastPerLongRest = grantsFreeCast,
+                    freeCastUsed = freeUsed
+                )
+            )
+        }
+
+        // 1. Magic Initiate (Origin Feat or Repeatable Chosen Feat) -> 2 Cantrips + 1 Level 1 Spell (with 1/LR Free Cast) per instance
+        val hasBgMagicInitiate = bg?.originFeatId == "magic-initiate"
+        val featMiCount = char.feats?.count { it.id.equals("magic-initiate", ignoreCase = true) } ?: 0
+        // If background grants Magic Initiate and character also lists it once in feats, treat that first entry as the background origin feat
+        val totalMiCount = if (hasBgMagicInitiate) max(1, featMiCount) else featMiCount
+        for (miIdx in 1..totalMiCount) {
+            val isBgInstance = (miIdx == 1 && hasBgMagicInitiate && !bg?.originFeatClass.isNullOrBlank())
+            val miClassKey = if (isBgInstance) bg!!.originFeatClass!!.lowercase() else "any"
+            val filterStr = if (isBgInstance) miClassKey else "cleric,druid,wizard"
+            val classLabel = if (isBgInstance) {
+                miClassKey.replaceFirstChar { it.uppercase() }
+            } else {
+                "Cleric / Druid / Wizard"
+            }
+            val prefix = if (miIdx == 1) "feat:magic-initiate:$miClassKey" else "feat:magic-initiate-$miIdx:$miClassKey"
+            val suffix = if (totalMiCount > 1) " #$miIdx" else ""
+            addChoiceSlot(
+                slotId = "$prefix:cantrip:1",
+                sourceType = "feat",
+                sourceId = "magic-initiate",
+                sourceName = "Magic Initiate$suffix ($classLabel) — Cantrip 1",
+                spellClassFilter = filterStr,
+                spellLevel = 0,
+                grantsFreeCast = false
+            )
+            addChoiceSlot(
+                slotId = "$prefix:cantrip:2",
+                sourceType = "feat",
+                sourceId = "magic-initiate",
+                sourceName = "Magic Initiate$suffix ($classLabel) — Cantrip 2",
+                spellClassFilter = filterStr,
+                spellLevel = 0,
+                grantsFreeCast = false
+            )
+            addChoiceSlot(
+                slotId = "$prefix:lvl1:1",
+                sourceType = "feat",
+                sourceId = "magic-initiate",
+                sourceName = "Magic Initiate$suffix ($classLabel) — Level 1 Spell",
+                spellClassFilter = filterStr,
+                spellLevel = 1,
+                grantsFreeCast = true
+            )
+        }
+
+        // 2. High Elf Species Cantrip Choice + All Leveled Species Lineage 1/LR Free-Cast Grants (2024 PHB)
+        val charTraitIds = (char.traits?.map { it.id } ?: emptyList()).toSet()
+        if (char.raceId.equals("elf-high", ignoreCase = true) ||
+            char.raceId.equals("high-elf", ignoreCase = true) ||
+            charTraitIds.contains("high-elf-lineage") ||
+            charTraitIds.contains("high-elf-cantrip")
+        ) {
+            addChoiceSlot(
+                slotId = "species:high-elf:cantrip:1",
+                sourceType = "species",
+                sourceId = "elf-high",
+                sourceName = "High Elf Lineage — Wizard Cantrip",
+                spellClassFilter = "wizard",
+                spellLevel = 0,
+                grantsFreeCast = false
+            )
+        }
+        val emittedSpeciesSpellSlots = mutableSetOf<String>()
+        catalog.traits.filter {
+            charTraitIds.contains(it.id) || (it.race != null && char.raceId.startsWith(it.race))
+        }.forEach { trait ->
+            trait.grantedSpells.forEach { (unlockLvlStr, spellIds) ->
+                val unlockLvl = unlockLvlStr.toIntOrNull() ?: 1
+                if (char.level >= unlockLvl) {
+                    spellIds.forEach { spId ->
+                        val ruleSp = spellMap[spId]
+                        if (ruleSp != null && ruleSp.level >= 1 && emittedSpeciesSpellSlots.add(spId)) {
+                            addChoiceSlot(
+                                slotId = "species:${trait.id}:$spId",
+                                sourceType = "species",
+                                sourceId = trait.id,
+                                sourceName = "${trait.name} — ${ruleSp.name} (Fixed)",
+                                spellClassFilter = "fixed:$spId",
+                                spellLevel = ruleSp.level,
+                                grantsFreeCast = true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2b. Warlock Mystic Arcanum (2024 PHB: 1/Long Rest 6th/7th/8th/9th level Warlock spell at Lv 11/13/15/17)
+        val warlockLvl = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }?.level ?: 0
+        val arcanumUnlocks = listOf(11 to 6, 13 to 7, 15 to 8, 17 to 9)
+        for ((reqLvl, spLvl) in arcanumUnlocks) {
+            if (warlockLvl >= reqLvl) {
+                addChoiceSlot(
+                    slotId = "class:warlock:mystic-arcanum:$spLvl",
+                    sourceType = "class",
+                    sourceId = "warlock",
+                    sourceName = "Mystic Arcanum (Level $spLvl Warlock Spell)",
+                    spellClassFilter = "warlock",
+                    spellLevel = spLvl,
+                    grantsFreeCast = true
+                )
+            }
+        }
+
+        // 2c. Wizard Memorize Spell (Lv 5+), Spell Mastery (Lv 18+), Signature Spells (Lv 20)
+        val wizardLvl = char.classes?.find { it.classId.equals("wizard", ignoreCase = true) }?.level ?: 0
+        if (wizardLvl >= 5) {
+            val maxWizSpellLvl = ((wizardLvl + 1) / 2).coerceIn(1, 9)
+            addChoiceSlot(
+                slotId = "class:wizard:memorize-spell:1",
+                sourceType = "class",
+                sourceId = "wizard",
+                sourceName = "Memorize Spell (Wizard Lv 5+ — Extra Prepared, Swappable on Short Rest)",
+                spellClassFilter = "wizard:maxlevel:$maxWizSpellLvl",
+                spellLevel = -1,
+                grantsFreeCast = false
+            )
+        }
+        if (wizardLvl >= 18) {
+            addChoiceSlot(
+                slotId = "class:wizard:spell-mastery:1",
+                sourceType = "class",
+                sourceId = "wizard",
+                sourceName = "Spell Mastery (Wizard Lv 18+ — Level 1 At-Will)",
+                spellClassFilter = "wizard",
+                spellLevel = 1,
+                grantsFreeCast = true
+            )
+            addChoiceSlot(
+                slotId = "class:wizard:spell-mastery:2",
+                sourceType = "class",
+                sourceId = "wizard",
+                sourceName = "Spell Mastery (Wizard Lv 18+ — Level 2 At-Will)",
+                spellClassFilter = "wizard",
+                spellLevel = 2,
+                grantsFreeCast = true
+            )
+        }
+        if (wizardLvl >= 20) {
+            addChoiceSlot(
+                slotId = "class:wizard:signature-spell:1",
+                sourceType = "class",
+                sourceId = "wizard",
+                sourceName = "Signature Spells (Wizard Lv 20 — Level 3 Spell 1)",
+                spellClassFilter = "wizard",
+                spellLevel = 3,
+                grantsFreeCast = true
+            )
+            addChoiceSlot(
+                slotId = "class:wizard:signature-spell:2",
+                sourceType = "class",
+                sourceId = "wizard",
+                sourceName = "Signature Spells (Wizard Lv 20 — Level 3 Spell 2)",
+                spellClassFilter = "wizard",
+                spellLevel = 3,
+                grantsFreeCast = true
+            )
+        }
+
+        // 2d. Paladin Lv 2+ Paladin's Smite (2024 PHB: Always Prepared Divine Smite + 1/LR Free Cast)
+        val paladinLvlForSmite = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.level ?: 0
+        if (paladinLvlForSmite >= 2) {
+            addChoiceSlot(
+                slotId = "class:paladin:smite:divine-smite",
+                sourceType = "class",
+                sourceId = "paladin",
+                sourceName = "Paladin's Smite — Divine Smite (Fixed)",
+                spellClassFilter = "fixed:divine-smite",
+                spellLevel = 1,
+                grantsFreeCast = true
+            )
+        }
+
+        // 2e. College of Lore Bard Lv 6+ Magical Discoveries (2024 PHB: 2 Always-Prepared spells/cantrips from Cleric, Druid, or Wizard)
+        val loreBardCls = char.classes?.find {
+            it.classId.equals("bard", ignoreCase = true) && it.level >= 6 &&
+                (it.subclassId?.contains("lore", ignoreCase = true) == true)
+        }
+        if (loreBardCls != null) {
+            val maxBardSpellLvl = ((loreBardCls.level + 1) / 2).coerceIn(1, 9)
+            for (mdIdx in 1..2) {
+                addChoiceSlot(
+                    slotId = "class:bard-lore:magical-discoveries:$mdIdx",
+                    sourceType = "subclass",
+                    sourceId = "bard-lore",
+                    sourceName = "Magical Discoveries (Lore Bard Lv 6+ — Spell $mdIdx/2)",
+                    spellClassFilter = "cleric,druid,wizard:anylvl:$maxBardSpellLvl",
+                    spellLevel = -1,
+                    grantsFreeCast = false
+                )
+            }
+        }
+
+        // 3. Fey Touched / Shadow Touched / Telepathic / Ritual Caster Feat Slots
+        if (char.feats?.any { it.id.equals("fey-touched", ignoreCase = true) } == true) {
+            addChoiceSlot(
+                slotId = "feat:fey-touched:misty-step",
+                sourceType = "feat",
+                sourceId = "fey-touched",
+                sourceName = "Fey-Touched — Misty Step (Fixed)",
+                spellClassFilter = "fixed:misty-step",
+                spellLevel = 2,
+                grantsFreeCast = true
+            )
+            addChoiceSlot(
+                slotId = "feat:fey-touched:lvl1:1",
+                sourceType = "feat",
+                sourceId = "fey-touched",
+                sourceName = "Fey-Touched — Level 1 Divination/Enchantment Spell",
+                spellClassFilter = "school:divination,enchantment",
+                spellLevel = 1,
+                grantsFreeCast = true
+            )
+        }
+        if (char.feats?.any { it.id.equals("shadow-touched", ignoreCase = true) } == true) {
+            addChoiceSlot(
+                slotId = "feat:shadow-touched:invisibility",
+                sourceType = "feat",
+                sourceId = "shadow-touched",
+                sourceName = "Shadow-Touched — Invisibility (Fixed)",
+                spellClassFilter = "fixed:invisibility",
+                spellLevel = 2,
+                grantsFreeCast = true
+            )
+            addChoiceSlot(
+                slotId = "feat:shadow-touched:lvl1:1",
+                sourceType = "feat",
+                sourceId = "shadow-touched",
+                sourceName = "Shadow-Touched — Level 1 Illusion/Necromancy Spell",
+                spellClassFilter = "school:illusion,necromancy",
+                spellLevel = 1,
+                grantsFreeCast = true
+            )
+        }
+        if (char.feats?.any { it.id.equals("telepathic", ignoreCase = true) } == true) {
+            addChoiceSlot(
+                slotId = "feat:telepathic:detect-thoughts",
+                sourceType = "feat",
+                sourceId = "telepathic",
+                sourceName = "Telepathic — Detect Thoughts (Fixed)",
+                spellClassFilter = "fixed:detect-thoughts",
+                spellLevel = 2,
+                grantsFreeCast = true
+            )
+        }
+        if (char.feats?.any { it.id.equals("ritual-caster", ignoreCase = true) } == true) {
+            val ritualSlots = pb.coerceAtLeast(2)
+            for (rIdx in 1..ritualSlots) {
+                addChoiceSlot(
+                    slotId = "feat:ritual-caster:ritual:$rIdx",
+                    sourceType = "feat",
+                    sourceId = "ritual-caster",
+                    sourceName = "Ritual Caster — Level 1 Ritual Spell $rIdx/$ritualSlots" + (if (rIdx == 1) " (Quick Ritual 1/LR)" else ""),
+                    spellClassFilter = "ritual",
+                    spellLevel = 1,
+                    grantsFreeCast = (rIdx == 1)
+                )
+            }
+        }
+
+        return slots.toTypedArray()
+    }
+
+
+    /**
+     * D&D 5e (2024) Total Prepared Spells limit across all spell levels 1-9 combined.
+     */
+    fun get2024PreparedSpellsCap(classId: String, level: Int, subclassId: String?): Int {
+        val l = level.coerceIn(1, 20)
+        return when (classId.lowercase()) {
+            "bard", "cleric", "druid", "sorcerer", "wizard" -> {
+                val table = intArrayOf(0, 4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22)
+                table[l]
+            }
+            "paladin", "ranger" -> {
+                val table = intArrayOf(0, 2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15)
+                table[l]
+            }
+            "warlock" -> {
+                val table = intArrayOf(0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15)
+                table[l]
+            }
+            "fighter", "rogue" -> {
+                if (l >= 3 && (subclassId?.contains("eldritch", ignoreCase = true) == true || subclassId?.contains("arcane", ignoreCase = true) == true)) {
+                    val table = intArrayOf(0, 0, 0, 3, 4, 4, 4, 5, 6, 6, 7, 8, 8, 9, 10, 10, 11, 11, 11, 12, 13)
+                    table[l]
+                } else 0
+            }
+            else -> 0
+        }
+    }
+
+    fun get2024CantripsCap(classId: String, level: Int, subclassId: String?): Int {
+        val l = level.coerceIn(1, 20)
+        return when (classId.lowercase()) {
+            "sorcerer" -> if (l >= 10) 6 else if (l >= 4) 5 else 4
+            "cleric", "wizard" -> if (l >= 10) 5 else if (l >= 4) 4 else 3
+            "bard", "druid", "warlock" -> if (l >= 10) 4 else if (l >= 4) 3 else 2
+            "fighter", "rogue" -> {
+                if (l >= 3 && (subclassId?.contains("eldritch", ignoreCase = true) == true || subclassId?.contains("arcane", ignoreCase = true) == true)) {
+                    if (l >= 10) 3 else 2
+                } else 0
+            }
+            else -> 0
+        }
+    }
+}
