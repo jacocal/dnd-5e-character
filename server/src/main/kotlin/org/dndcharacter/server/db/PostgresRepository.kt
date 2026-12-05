@@ -2288,15 +2288,29 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
                             } catch (_: Exception) {
                                 emptyArray()
                             }
-                            // Sync live character AC, Speed, Conditions, and dead/downed state onto player tokens
+                            // Sync live character AC, Speed, Size, Wild Shape morph, Conditions, and Companion HP/state onto map tokens
                             val liveTokens = parsedTokens.map { tk ->
                                 val charSheet = tk.characterId?.let { allSheets[it] }
                                 if (charSheet != null && tk.tokenType == "player") {
                                     val c = charSheet.character
+                                    val activeWs = charSheet.activeCompanion?.takeIf { it.isWildShape }
                                     val liveState = when {
                                         c.hpCurrent <= 0 -> "dead"
                                         c.hpMax > 0 && c.hpCurrent <= (c.hpMax / 2) -> "bloodied"
                                         else -> "alive"
+                                    }
+                                    val liveSizeCategory = activeWs?.sizeCategory ?: c.size
+                                    val liveSizeFt = activeWs?.sizeFt ?: when (c.size.lowercase()) {
+                                        "tiny" -> 2.5
+                                        "large" -> 10.0
+                                        "huge" -> 15.0
+                                        "gargantuan" -> 20.0
+                                        else -> 5.0
+                                    }
+                                    val liveName = if (activeWs != null) {
+                                        "${c.name} (${activeWs.name.removePrefix("Wild Shape: ")})"
+                                    } else {
+                                        c.name
                                     }
                                     val conds = buildList {
                                         charSheet.activeConditions.forEach { add(it.condition.name) }
@@ -2305,7 +2319,9 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
                                         }
                                     }.toTypedArray()
                                     tk.copy(
-                                        name = c.name,
+                                        name = liveName,
+                                        sizeCategory = liveSizeCategory,
+                                        sizeFt = liveSizeFt,
                                         speedFt = charSheet.combatStats.speed,
                                         ac = charSheet.combatStats.armorClass,
                                         initiativeMod = charSheet.combatStats.initiative,
@@ -2313,6 +2329,28 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
                                         conditions = conds,
                                         imageUrl = c.imageUrl
                                     )
+                                } else if (charSheet != null && tk.tokenType == "companion") {
+                                    val comp = charSheet.activeCompanion?.takeIf { !it.isWildShape && !it.id.startsWith("starry-") }
+                                    if (comp != null) {
+                                        val displayName = comp.customName?.takeIf { it.isNotBlank() } ?: comp.name
+                                        val compHp = charSheet.companionHpCurrent
+                                        val compState = when {
+                                            comp.maxHp <= 0 -> "alive"
+                                            compHp <= 0 -> "dead"
+                                            compHp <= (comp.maxHp / 2) -> "bloodied"
+                                            else -> "alive"
+                                        }
+                                        tk.copy(
+                                            name = "$displayName (${charSheet.character.name})",
+                                            label = companionTokenLabel(comp, displayName),
+                                            color = companionTokenColor(comp),
+                                            sizeCategory = comp.sizeCategory,
+                                            sizeFt = comp.sizeFt,
+                                            speedFt = comp.speedFt,
+                                            ac = comp.armorClass,
+                                            state = compState
+                                        )
+                                    } else tk
                                 } else tk
                             }.toTypedArray()
 
@@ -2546,65 +2584,174 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
                         "gargantuan" -> 20.0
                         else -> 5.0
                     }
+                    // Self-heal canonical hero token (morphing Size/AC/Speed/Name when Wild Shaped)
+                    val activeWs = sheet.activeCompanion?.takeIf { it.isWildShape }
+                    val effectiveSizeCat = activeWs?.sizeCategory ?: c.size
+                    val effectiveSizeFt = activeWs?.sizeFt ?: sizeFt
+                    val effectiveHeroName = if (activeWs != null) {
+                        "${c.name} (${activeWs.name.removePrefix("Wild Shape: ")})"
+                    } else {
+                        c.name
+                    }
                     if (existingIdx < 0) {
                         currentTokens.add(
                             BattleMapToken(
                                 id = tokId,
                                 characterId = c.id,
-                                name = c.name,
+                                name = effectiveHeroName,
                                 label = initials,
                                 tokenType = "player",
-                                sizeCategory = c.size,
-                                sizeFt = sizeFt,
+                                sizeCategory = effectiveSizeCat,
+                                sizeFt = effectiveSizeFt,
                                 xFt = 25.0 + (idx * 10.0),
                                 yFt = 40.0 + (idx * 10.0),
                                 color = palette[idx % palette.size],
                                 state = if (c.hpCurrent <= 0) "dead" else "alive",
                                 isHidden = false,
                                 speedFt = sheet.combatStats.speed,
-                                ac = sheet.combatStats.armorClass
+                                ac = sheet.combatStats.armorClass,
+                                imageUrl = c.imageUrl
                             )
                         )
                     } else {
-                        // Self-heal canonical hero token ownership & metadata while preserving map coordinates/initiative
                         val existing = currentTokens[existingIdx]
                         currentTokens[existingIdx] = existing.copy(
                             characterId = c.id,
                             tokenType = "player",
-                            name = c.name,
+                            name = effectiveHeroName,
                             label = initials,
-                            sizeCategory = c.size,
-                            sizeFt = sizeFt,
+                            sizeCategory = effectiveSizeCat,
+                            sizeFt = effectiveSizeFt,
                             speedFt = sheet.combatStats.speed,
-                            ac = sheet.combatStats.armorClass
+                            ac = sheet.combatStats.armorClass,
+                            imageUrl = c.imageUrl
                         )
                     }
-                    // Also sync active companion / Wild Shape if present!
-                    val comp = sheet.activeCompanion
+                    // Sync separate summoned Companion / Familiar / Steed / Spectral token (never duplicate for Wild Shape or Starry Form!)
+                    val comp = sheet.activeCompanion?.takeIf { !it.isWildShape && !it.id.startsWith("starry-") }
                     val compTokId = "comp-${c.id}"
                     val compIdx = currentTokens.indexOfFirst { it.id == compTokId }
-                    if (comp != null && compIdx < 0) {
+                    if (comp != null) {
+                        val displayName = comp.customName?.takeIf { it.isNotBlank() } ?: comp.name
+                        val compHp = sheet.companionHpCurrent
+                        val compState = when {
+                            comp.maxHp <= 0 -> "alive"
+                            compHp <= 0 -> "dead"
+                            compHp <= (comp.maxHp / 2) -> "bloodied"
+                            else -> "alive"
+                        }
+                        if (compIdx < 0) {
+                            val heroTok = currentTokens.find { it.id == tokId }
+                            currentTokens.add(
+                                BattleMapToken(
+                                    id = compTokId,
+                                    characterId = c.id,
+                                    name = "$displayName (${c.name})",
+                                    label = companionTokenLabel(comp, displayName),
+                                    tokenType = "companion",
+                                    sizeCategory = comp.sizeCategory,
+                                    sizeFt = comp.sizeFt,
+                                    xFt = ((heroTok?.xFt ?: (25.0 + idx * 10.0)) + maxOf(5.0, comp.sizeFt)).coerceAtMost(scene.widthFt.toDouble() - 5.0),
+                                    yFt = heroTok?.yFt ?: (45.0 + idx * 10.0),
+                                    color = companionTokenColor(comp),
+                                    state = compState,
+                                    isHidden = false,
+                                    speedFt = comp.speedFt,
+                                    ac = comp.armorClass
+                                )
+                            )
+                        } else {
+                            currentTokens[compIdx] = currentTokens[compIdx].copy(
+                                name = "$displayName (${c.name})",
+                                label = companionTokenLabel(comp, displayName),
+                                color = companionTokenColor(comp),
+                                sizeCategory = comp.sizeCategory,
+                                sizeFt = comp.sizeFt,
+                                speedFt = comp.speedFt,
+                                ac = comp.armorClass,
+                                state = compState
+                            )
+                        }
+                    } else if (compIdx >= 0) {
+                        currentTokens.removeAt(compIdx)
+                    }
+                }
+                scene = scene.copy(tokens = currentTokens.toTypedArray())
+                saveBattleMapScene(scene)
+            }
+            "SYNC_CHARACTER_COMPANION" -> {
+                val targetCharId = command.intValue ?: return currentState
+                val rawChar = getCharacter(targetCharId) ?: return currentState
+                val sheet = GameEngine.resolve(rawChar, getRulesCatalog())
+                val c = sheet.character
+                val currentTokens = scene.tokens.toMutableList()
+                val heroTokId = "char-${c.id}"
+                val heroIdx = currentTokens.indexOfFirst { it.id == heroTokId }
+                val activeWs = sheet.activeCompanion?.takeIf { it.isWildShape }
+                val baseSizeFt = when (c.size.lowercase()) {
+                    "tiny" -> 2.5
+                    "large" -> 10.0
+                    "huge" -> 15.0
+                    "gargantuan" -> 20.0
+                    else -> 5.0
+                }
+                if (heroIdx >= 0) {
+                    val existing = currentTokens[heroIdx]
+                    currentTokens[heroIdx] = existing.copy(
+                        name = if (activeWs != null) "${c.name} (${activeWs.name.removePrefix("Wild Shape: ")})" else c.name,
+                        sizeCategory = activeWs?.sizeCategory ?: c.size,
+                        sizeFt = activeWs?.sizeFt ?: baseSizeFt,
+                        speedFt = sheet.combatStats.speed,
+                        ac = sheet.combatStats.armorClass,
+                        imageUrl = c.imageUrl
+                    )
+                }
+                val comp = sheet.activeCompanion?.takeIf { !it.isWildShape && !it.id.startsWith("starry-") }
+                val compTokId = "comp-${c.id}"
+                val compIdx = currentTokens.indexOfFirst { it.id == compTokId }
+                if (comp != null) {
+                    val displayName = comp.customName?.takeIf { it.isNotBlank() } ?: comp.name
+                    val compHp = sheet.companionHpCurrent
+                    val compState = when {
+                        comp.maxHp <= 0 -> "alive"
+                        compHp <= 0 -> "dead"
+                        compHp <= (comp.maxHp / 2) -> "bloodied"
+                        else -> "alive"
+                    }
+                    if (compIdx < 0) {
+                        val heroTok = currentTokens.find { it.id == heroTokId }
                         currentTokens.add(
                             BattleMapToken(
                                 id = compTokId,
                                 characterId = c.id,
-                                name = "${comp.name} (${c.name})",
-                                label = comp.name.take(2).uppercase(),
+                                name = "$displayName (${c.name})",
+                                label = companionTokenLabel(comp, displayName),
                                 tokenType = "companion",
-                                sizeCategory = "Medium",
-                                sizeFt = 5.0,
-                                xFt = 30.0 + (idx * 10.0),
-                                yFt = 45.0 + (idx * 10.0),
-                                color = "#10b981",
-                                state = "alive",
+                                sizeCategory = comp.sizeCategory,
+                                sizeFt = comp.sizeFt,
+                                xFt = ((heroTok?.xFt ?: 30.0) + maxOf(5.0, comp.sizeFt)).coerceAtMost(scene.widthFt.toDouble() - 5.0),
+                                yFt = heroTok?.yFt ?: 45.0,
+                                color = companionTokenColor(comp),
+                                state = compState,
                                 isHidden = false,
-                                speedFt = 40,
+                                speedFt = comp.speedFt,
                                 ac = comp.armorClass
                             )
                         )
-                    } else if (comp == null && compIdx >= 0) {
-                        currentTokens.removeAt(compIdx)
+                    } else {
+                        currentTokens[compIdx] = currentTokens[compIdx].copy(
+                            name = "$displayName (${c.name})",
+                            label = companionTokenLabel(comp, displayName),
+                            color = companionTokenColor(comp),
+                            sizeCategory = comp.sizeCategory,
+                            sizeFt = comp.sizeFt,
+                            speedFt = comp.speedFt,
+                            ac = comp.armorClass,
+                            state = compState
+                        )
                     }
+                } else if (compIdx >= 0) {
+                    currentTokens.removeAt(compIdx)
                 }
                 scene = scene.copy(tokens = currentTokens.toTypedArray())
                 saveBattleMapScene(scene)
@@ -2910,5 +3057,27 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
         }
 
         return getBattleMapState(connectedClients, command.ping ?: latestPing)
+    }
+
+    private fun companionTokenLabel(comp: CompanionForm, displayName: String): String = when (comp.id) {
+        "conjured-mage-hand" -> "✋"
+        "conjured-spiritual-weapon", "conjured-mordenkainens-sword" -> "⚔️"
+        "conjured-flaming-sphere" -> "🔥"
+        "conjured-arcane-eye" -> "👁️"
+        "conjured-bigbys-hand" -> "✊"
+        "conjured-unseen-servant" -> "👻"
+        "conjured-floating-disk" -> "💿"
+        "conjured-guardian-of-faith" -> "🛡️"
+        "conjured-faithful-hound" -> "🐕"
+        "cleric-duplicity" -> "🎭"
+        else -> displayName.take(2).uppercase()
+    }
+
+    private fun companionTokenColor(comp: CompanionForm): String = when {
+        comp.id == "conjured-flaming-sphere" -> "#f97316"
+        comp.id == "conjured-guardian-of-faith" -> "#eab308"
+        comp.id == "cleric-duplicity" || comp.maxHp <= 0 -> "#a855f7"
+        comp.category == "Animated Undead" -> "#64748b"
+        else -> "#10b981"
     }
 }

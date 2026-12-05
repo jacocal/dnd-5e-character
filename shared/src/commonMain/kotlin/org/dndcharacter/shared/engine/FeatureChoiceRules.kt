@@ -29,7 +29,7 @@ internal object FeatureChoiceRules {
         FeatureChoiceOption("inv-fiendish-vigor", "Fiendish Vigor", "Cast False Life on yourself at will for maximum roll (12 Temporary HP).", "At-will 12 Temp HP"),
         FeatureChoiceOption("inv-repelling-blast", "Repelling Blast", "When you hit a Large or smaller creature with a Warlock attack cantrip, push it up to 10 ft. straight away.", "Push 10 ft. on Cantrip Hit"),
         FeatureChoiceOption("inv-eldritch-spear", "Eldritch Spear", "Increases the range of your Warlock damaging cantrips by +(30 × Warlock Level) feet.", "+30×Lvl ft. Cantrip Range"),
-        FeatureChoiceOption("inv-pact-of-the-chain", "Pact of the Chain", "Learn Find Familiar and summon special forms (Imp, Pseudodragon, Quasit, Sprite) that can attack.", "Unlocks Imp & Chain Familiars"),
+        FeatureChoiceOption("inv-pact-of-the-chain", "Pact of the Chain", "Learn Find Familiar (Magic Action) and summon special 2024 forms (Imp, Sphinx of Wonder, Pseudodragon, Quasit, Skeleton, Slaad Tadpole, Sprite, Venomous Snake) that can attack.", "Unlocks 8 Chain Familiar Forms"),
         FeatureChoiceOption("inv-pact-of-the-tome", "Pact of the Tome", "Conjure a Book of Shadows granting 3 cantrips and 2 Level 1 ritual spells from any class list.", "Book of Shadows Cantrips & Rituals"),
         FeatureChoiceOption("inv-eldritch-mind", "Eldritch Mind", "You have Advantage on Constitution saving throws that you make to maintain Concentration.", "Advantage on Concentration Saves"),
         FeatureChoiceOption("inv-lessons-first-ones", "Lessons of the First Ones (Lv 2+)", "You gain an Origin feat of your choice (Repeatable).", "+1 Origin Feat"),

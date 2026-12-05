@@ -199,6 +199,17 @@ export function BattleMapTokenLayer({
                                         </text>
                                     ) : null}
 
+                                    {/* Companion / Wild Shape Emerald Identity Ring */}
+                                    {!isDead && (token.tokenType === "companion" || (token.tokenType === "player" && token.name?.includes("("))) && (
+                                        <circle
+                                            r={radiusPx + 2.2}
+                                            fill="none"
+                                            stroke="#10b981"
+                                            strokeWidth={1.8}
+                                            strokeDasharray={token.tokenType === "companion" ? "3 2" : undefined}
+                                        />
+                                    )}
+
                                     {/* Bloodied Badge */}
                                     {isBloodied && !isDead && (
                                         <circle

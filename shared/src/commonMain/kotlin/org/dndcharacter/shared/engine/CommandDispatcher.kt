@@ -1333,28 +1333,115 @@ internal object CommandDispatcher {
 
             "SET_COMPANION_FORM" -> {
                 val formId = command.targetId?.takeIf { it.isNotBlank() }
-                val matchedForm = formId?.let { id -> preSheet.availableCompanions.find { it.id == id } }
-                val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(
-                    activeCompanionId = matchedForm?.id,
-                    companionHpCurrent = matchedForm?.maxHp
+                val nextVariant = command.textValue?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                    ?: char.proficiencies?.companionVariant
+                val nextUpcast = command.intValue?.coerceIn(2, 9)
+                    ?: char.proficiencies?.companionUpcastLevel
+
+                // Recompute available forms with requested variant/upcast so HP & stats reflect it immediately
+                val previewProfs = (char.proficiencies ?: CharacterProficiencies()).copy(
+                    companionVariant = if (formId != null) nextVariant else null,
+                    companionUpcastLevel = if (formId != null) nextUpcast else null
                 )
-                val druidCls = char.classes?.find { it.classId == "druid" }
-                val druidLvl = druidCls?.level ?: 0
-                val isMoonDruid = druidLvl >= 3 && (druidCls?.subclassId?.contains("moon", ignoreCase = true) == true)
-                val isWildShape = matchedForm?.id?.startsWith("ws-") == true && druidLvl >= 2
-                // 2024 PHB: Standard Druid Wild Shape = druidLvl Temp HP; Circle of the Moon = 3 * druidLvl Temp HP
-                val wsTempHp = if (isMoonDruid) 3 * druidLvl else druidLvl
-                val newTempHp = if (isWildShape) max(char.tempHp, wsTempHp) else char.tempHp
-                char = char.copy(proficiencies = updatedProfs, tempHp = newTempHp)
+                val previewSheet = if (command.textValue != null || command.intValue != null) {
+                    GameEngine.resolve(char.copy(proficiencies = previewProfs), catalog)
+                } else {
+                    preSheet
+                }
+
+                val matchedForm = formId?.let { id -> previewSheet.availableCompanions.find { it.id == id } }
+                val wasAlreadyThisForm = preSheet.activeCompanion?.id == matchedForm?.id
+                val preservedCustomName = if (matchedForm != null && !matchedForm.isWildShape && wasAlreadyThisForm) {
+                    char.proficiencies?.companionCustomName
+                } else if (matchedForm != null && !matchedForm.isWildShape) {
+                    char.proficiencies?.companionCustomName
+                } else {
+                    null
+                }
+
+                val updatedProfs = previewProfs.copy(
+                    activeCompanionId = matchedForm?.id,
+                    companionHpCurrent = if (matchedForm != null) {
+                        if (wasAlreadyThisForm) {
+                            preSheet.companionHpCurrent.coerceIn(0, matchedForm.maxHp)
+                        } else {
+                            matchedForm.maxHp
+                        }
+                    } else null,
+                    companionCustomName = preservedCustomName
+                )
+
+                val isWildShape = matchedForm?.isWildShape == true
+                val isStarryForm = matchedForm?.id?.startsWith("starry-") == true
+                val newTempHp = if (isWildShape && !wasAlreadyThisForm) {
+                    max(char.tempHp, matchedForm!!.tempHpGrant)
+                } else {
+                    char.tempHp
+                }
+
+                // Optionally spend 1 Wild Shape charge when entering a new Wild Shape OR Starry Form (default true)
+                var updatedResources = char.resources
+                var spentChargeNote = ""
+                val shouldSpendCharge = (isWildShape || isStarryForm) && !wasAlreadyThisForm && (command.boolValue != false)
+                if (shouldSpendCharge) {
+                    val wsTracked = preSheet.trackedResources.find {
+                        it.resource.id.equals("wild-shape", ignoreCase = true) ||
+                            it.resource.name.contains("wild shape", ignoreCase = true)
+                    }
+                    if (wsTracked != null && wsTracked.used < wsTracked.max) {
+                        val resList = (char.resources?.toList() ?: emptyList()).toMutableList()
+                        val rIdx = resList.indexOfFirst { it.resourceId == wsTracked.resource.id }
+                        if (rIdx >= 0) {
+                            resList[rIdx] = resList[rIdx].copy(usedUses = resList[rIdx].usedUses + 1)
+                        } else {
+                            resList.add(CharacterResource(characterId = char.id, resourceId = wsTracked.resource.id, usedUses = 1))
+                        }
+                        updatedResources = resList.toTypedArray()
+                        spentChargeNote = " • Spent 1 Wild Shape (${wsTracked.max - wsTracked.used - 1}/${wsTracked.max} left)"
+                    }
+                }
+
+                char = char.copy(
+                    proficiencies = updatedProfs,
+                    tempHp = newTempHp,
+                    resources = updatedResources
+                )
                 if (matchedForm != null) {
+                    if (isWildShape) {
+                        logEvent(
+                            "resource",
+                            "Transformed into ${matchedForm.name}",
+                            "+${matchedForm.tempHpGrant} Temp HP • AC ${matchedForm.armorClass} • Speed ${matchedForm.speed} • Size ${matchedForm.sizeCategory}$spentChargeNote"
+                        )
+                    } else {
+                        logEvent(
+                            "resource",
+                            "Summoned ${matchedForm.category}: ${matchedForm.customName ?: matchedForm.name}",
+                            "HP ${matchedForm.maxHp} • AC ${matchedForm.armorClass} • ${matchedForm.attackName} (+${matchedForm.attackBonus}, ${matchedForm.damageDice}+${matchedForm.damageBonus})"
+                        )
+                    }
+                } else {
+                    val prev = preSheet.activeCompanion
                     logEvent(
                         "resource",
-                        "Activated ${matchedForm.category}: ${matchedForm.name}",
-                        "HP ${matchedForm.maxHp} • AC ${matchedForm.armorClass} • ${matchedForm.attackName} (+${matchedForm.attackBonus}, ${matchedForm.damageDice}+${matchedForm.damageBonus})"
+                        if (prev?.isWildShape == true) "Reverted from ${prev.name} to Humanoid Form" else "Dismissed Companion",
+                        ""
                     )
-                } else {
-                    logEvent("resource", "Dismissed Companion / Wild Shape Form", "")
                 }
+            }
+
+            "RENAME_COMPANION" -> {
+                val activeComp = preSheet.activeCompanion ?: return EngineResult(char, preSheet)
+                val cleanName = command.textValue?.trim()?.take(40)?.takeIf { it.isNotBlank() }
+                val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(
+                    companionCustomName = cleanName
+                )
+                char = char.copy(proficiencies = updatedProfs)
+                logEvent(
+                    "resource",
+                    if (cleanName != null) "Named Companion \"$cleanName\"" else "Cleared Companion Custom Name",
+                    activeComp.name
+                )
             }
 
             "UPDATE_COMPANION_HP" -> {

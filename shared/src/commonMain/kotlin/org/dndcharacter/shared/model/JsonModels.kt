@@ -30,7 +30,10 @@ data class CharacterProficiencies(
     val featureChoices: Map<String, String> = emptyMap(),
     val masteredWeaponIds: Array<String> = emptyArray(),
     val activeCompanionId: String? = null,
-    val companionHpCurrent: Int? = null
+    val companionHpCurrent: Int? = null,
+    val companionCustomName: String? = null,
+    val companionVariant: String? = null,
+    val companionUpcastLevel: Int? = null
 ) {
     // Manual equals/hashCode removed
 }
