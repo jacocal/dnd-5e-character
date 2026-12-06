@@ -546,24 +546,25 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "Gain 5 Temp HP. While active, attackers hitting you with melee take 5 Cold damage",
+      "description": "2024 PHB: Gain 5 Temporary HP (+5/upcast). While you have Temporary HP from this spell, melee attackers take 5 Cold damage (+5/upcast).",
       "classes": [
         "warlock"
       ],
       "tags": [],
       "mechanics": {
         "actionType": "buff",
-        "damage": [
-          {
-            "dice": "0d0",
-            "flatBonus": 5,
-            "type": "cold"
-          }
-        ],
         "upcast": {
           "perSlotLevel": 1,
           "bonusFlat": 5
-        }
+        },
+        "appliesModifiers": [
+          {
+            "type": "state",
+            "target": "armor_of_agathys_retaliation",
+            "value": 5,
+            "duration": "manual_disable"
+          }
+        ]
       }
     },
     {
@@ -692,7 +693,15 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "damage_resistance",
+            "target": "necrotic",
+            "value": 1,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -723,7 +732,15 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "state",
+            "target": "aura_of_purity",
+            "value": 1,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -928,14 +945,22 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "Target's AC cannot be lower than 16",
+      "description": "2024 PHB: Target's AC cannot be less than 17 for 1 hour (no Concentration).",
       "classes": [
         "druid",
         "ranger"
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "set",
+            "target": "ac",
+            "value": 17,
+            "duration": "manual_disable"
+          }
+        ]
       }
     },
     {
@@ -965,7 +990,21 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "save_advantage",
+            "target": "wis",
+            "value": 1,
+            "duration": "concentration"
+          },
+          {
+            "type": "state",
+            "target": "beacon_of_hope",
+            "value": 1,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -1180,7 +1219,7 @@
       },
       "is_ritual": false,
       "is_concentration": true,
-      "description": "Gain Resistance against Bludgeoning, Piercing, and Slashing damage from weapon attacks",
+      "description": "2024 PHB: Whenever a creature makes an attack roll against you before the spell ends, it subtracts 1d4 from the attack roll.",
       "classes": [
         "bard",
         "sorcerer",
@@ -1191,7 +1230,15 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "state",
+            "target": "blade_ward",
+            "value": 1,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -1431,7 +1478,15 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "state",
+            "target": "blur",
+            "value": 1,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -3115,7 +3170,7 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "Touch a creature to give it Darkvision out to 60ft",
+      "description": "2024 PHB: Touch a creature to grant Darkvision out to 150 feet for 8 hours.",
       "classes": [
         "druid",
         "ranger",
@@ -3124,7 +3179,15 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "set",
+            "target": "darkvision",
+            "value": 150,
+            "duration": "long_rest"
+          }
+        ]
       }
     },
     {
@@ -4555,7 +4618,7 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "Gain 1d4 + 4 Temporary Hit Points",
+      "description": "2024 PHB: Gain 2d4 + 4 Temporary Hit Points (+5 per spell slot level above 1st).",
       "classes": [
         "sorcerer",
         "wizard"
@@ -4563,11 +4626,6 @@
       "tags": [],
       "mechanics": {
         "actionType": "buff",
-        "healing": {
-          "dice": "2d4",
-          "flatBonus": 4,
-          "addSpellMod": false
-        },
         "upcast": {
           "perSlotLevel": 1,
           "bonusFlat": 5
@@ -4670,7 +4728,69 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "damage_resistance",
+            "target": "physical",
+            "value": 1,
+            "duration": "manual_disable"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "fire",
+            "value": 1,
+            "duration": "manual_disable"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "cold",
+            "value": 1,
+            "duration": "manual_disable"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "lightning",
+            "value": 1,
+            "duration": "manual_disable"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "acid",
+            "value": 1,
+            "duration": "manual_disable"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "poison",
+            "value": 1,
+            "duration": "manual_disable"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "necrotic",
+            "value": 1,
+            "duration": "manual_disable"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "radiant",
+            "value": 1,
+            "duration": "manual_disable"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "thunder",
+            "value": 1,
+            "duration": "manual_disable"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "force",
+            "value": 1,
+            "duration": "manual_disable"
+          }
+        ]
       }
     },
     {
@@ -4937,7 +5057,21 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "damage_resistance",
+            "target": "cold",
+            "value": 1,
+            "duration": "manual_disable"
+          },
+          {
+            "type": "state",
+            "target": "fire_shield_warm",
+            "value": 1,
+            "duration": "manual_disable"
+          }
+        ]
       }
     },
     {
@@ -5182,7 +5316,15 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "set",
+            "target": "fly_speed",
+            "value": 60,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -5322,7 +5464,15 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "state",
+            "target": "foresight",
+            "value": 1,
+            "duration": "long_rest"
+          }
+        ]
       }
     },
     {
@@ -5471,7 +5621,21 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "damage_resistance",
+            "target": "physical",
+            "value": 1,
+            "duration": "concentration"
+          },
+          {
+            "type": "set",
+            "target": "fly_speed",
+            "value": 10,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -6213,9 +6377,27 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "save",
-        "saveAbility": "DEX",
-        "saveHalfDamage": false
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "bonus",
+            "target": "ac",
+            "value": 2,
+            "duration": "concentration"
+          },
+          {
+            "type": "speed_multiplier",
+            "target": "speed",
+            "value": 2,
+            "duration": "concentration"
+          },
+          {
+            "type": "save_advantage",
+            "target": "dex",
+            "value": 1,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -6403,7 +6585,15 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "damage_immunity",
+            "target": "poison",
+            "value": 1,
+            "duration": "long_rest"
+          }
+        ]
       }
     },
     {
@@ -6575,7 +6765,15 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "save_advantage",
+            "target": "all",
+            "value": 1,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -7538,7 +7736,15 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "bonus",
+            "target": "speed",
+            "value": 10,
+            "duration": "long_rest"
+          }
+        ]
       }
     },
     {
@@ -8184,7 +8390,15 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "damage_immunity",
+            "target": "psychic",
+            "value": 1,
+            "duration": "long_rest"
+          }
+        ]
       }
     },
     {
@@ -8365,7 +8579,15 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "state",
+            "target": "mirror_image",
+            "value": 3,
+            "duration": "manual_disable"
+          }
+        ]
       }
     },
     {
@@ -9238,19 +9460,14 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "Give up to 6 creatures 50 Temporary Hit Points",
+      "description": "2024 PHB: Grant 120 Temporary Hit Points divided among up to 6 creatures within 60 feet.",
       "classes": [
         "bard",
         "cleric"
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "buff",
-        "healing": {
-          "dice": "0d0",
-          "flatBonus": 120,
-          "addSpellMod": false
-        }
+        "actionType": "buff"
       }
     },
     {
@@ -9614,7 +9831,15 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "damage_resistance",
+            "target": "fire",
+            "value": 1,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -9649,7 +9874,15 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "state",
+            "target": "protection_evil_good",
+            "value": 1,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -9680,7 +9913,15 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "damage_resistance",
+            "target": "poison",
+            "value": 1,
+            "duration": "long_rest"
+          }
+        ]
       }
     },
     {
@@ -10209,9 +10450,15 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "save",
-        "saveAbility": "WIS",
-        "saveHalfDamage": false
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "state",
+            "target": "sanctuary",
+            "value": 1,
+            "duration": "manual_disable"
+          }
+        ]
       }
     },
     {
@@ -11480,7 +11727,27 @@
         "buff"
       ],
       "mechanics": {
-        "actionType": "buff"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "damage_resistance",
+            "target": "bludgeoning",
+            "value": 1,
+            "duration": "concentration"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "piercing",
+            "value": 1,
+            "duration": "concentration"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "slashing",
+            "value": 1,
+            "duration": "concentration"
+          }
+        ]
       }
     },
     {
@@ -13289,7 +13556,27 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "buff",
+        "appliesModifiers": [
+          {
+            "type": "bonus",
+            "target": "ac",
+            "value": 1,
+            "duration": "long_rest"
+          },
+          {
+            "type": "bonus",
+            "target": "all_saving_throws",
+            "value": 1,
+            "duration": "long_rest"
+          },
+          {
+            "type": "damage_resistance",
+            "target": "all",
+            "value": 1,
+            "duration": "long_rest"
+          }
+        ]
       }
     },
     {

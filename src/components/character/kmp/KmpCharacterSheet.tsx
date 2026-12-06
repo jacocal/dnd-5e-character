@@ -811,12 +811,30 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                             <div className="flex items-center gap-2 shrink-0">
                                 <div className="text-right">
                                     <div className="text-[8px] uppercase text-slate-400 font-bold">
-                                        {toastRollOutcome.totalDamage > 0 && toastRollOutcome.totalD20Result == null
-                                            ? "Damage"
-                                            : "Total"}
+                                        {toastRollOutcome.totalTempHp > 0 && toastRollOutcome.totalD20Result == null
+                                            ? "Temp HP"
+                                            : toastRollOutcome.totalHealing > 0 && toastRollOutcome.totalD20Result == null
+                                              ? "Healed"
+                                              : toastRollOutcome.totalDamage > 0 && toastRollOutcome.totalD20Result == null
+                                                ? "Damage"
+                                                : "Total"}
                                     </div>
-                                    <div className="text-2xl font-black font-mono text-white leading-none">
-                                        {toastRollOutcome.totalD20Result ?? toastRollOutcome.totalDamage}
+                                    <div
+                                        className={cn(
+                                            "text-2xl font-black font-mono leading-none",
+                                            toastRollOutcome.totalTempHp > 0 && toastRollOutcome.totalD20Result == null
+                                                ? "text-cyan-400"
+                                                : toastRollOutcome.totalHealing > 0 && toastRollOutcome.totalD20Result == null
+                                                  ? "text-emerald-400"
+                                                  : "text-white"
+                                        )}
+                                    >
+                                        {toastRollOutcome.totalD20Result ??
+                                            (toastRollOutcome.totalTempHp > 0
+                                                ? `+${toastRollOutcome.totalTempHp}`
+                                                : toastRollOutcome.totalHealing > 0
+                                                  ? `+${toastRollOutcome.totalHealing}`
+                                                  : toastRollOutcome.totalDamage)}
                                     </div>
                                 </div>
                                 <button

@@ -70,8 +70,9 @@ internal object CombatRules {
         ConcentrationFollowUpSpec("vampiric-touch", "attack", "1 Magic Action", baseDice = "3d6", damageType = "necrotic", upcastBonusDice = "1d6", selfHealHalfDamage = true, triggerSummary = "Melee Spell Attack + Self-Heal half Necrotic damage dealt (0 slots)"),
         ConcentrationFollowUpSpec("bigbys-hand", "attack", "1 Bonus Action", baseDice = "4d8", damageType = "force", upcastBonusDice = "2d8", triggerSummary = "Clenched Fist Melee Spell Attack (0 slots)"),
 
-        // Healing (0 slots)
-        ConcentrationFollowUpSpec("aura-of-vitality", "heal", "1 Bonus Action", healingDice = "2d6", triggerSummary = "Heal one creature within 30 ft. for 2d6 HP (0 slots)")
+        // Healing & Temp HP (0 slots)
+        ConcentrationFollowUpSpec("aura-of-vitality", "heal", "1 Bonus Action", healingDice = "2d6", triggerSummary = "Heal one creature within 30 ft. for 2d6 HP (0 slots)"),
+        ConcentrationFollowUpSpec("heroism", "temp_hp", "Start of Turn", addSpellMod = true, triggerSummary = "Gain Temporary HP equal to your Spellcasting Mod & immune to Frightened (0 slots)")
     ).associateBy { it.spellId }
 
     fun resolveConcentrationFollowUpSpec(spellId: String): ConcentrationFollowUpSpec? =
@@ -114,7 +115,11 @@ internal object CombatRules {
                 NormalizedSpellMechanics("save", "WIS", true)
             "bestow-curse" ->
                 NormalizedSpellMechanics("save", "WIS", false)
-            "fount-of-moonlight", "crusaders-mantle" ->
+            "fount-of-moonlight", "crusaders-mantle",
+            "haste", "barkskin", "fire-shield", "longstrider", "darkvision",
+            "false-life", "armor-of-agathys", "power-word-fortify", "heroism",
+            "heroes-feast", "mind-blank", "foresight", "warding-bond",
+            "protection-from-poison", "feign-death", "mirror-image", "sanctuary" ->
                 NormalizedSpellMechanics("buff", null, false)
             else -> null
         }
@@ -322,6 +327,7 @@ internal object CombatRules {
             (rf?.modifiers ?: cf.modifiers)?.let { allMods.addAll(it) }
         }
         inventory.filter { it.equipped && (!it.item.requiresAttunement || it.isAttuned) }.forEach { allMods.addAll(it.item.modifiers) }
+        char.activeModifiers?.forEach { allMods.add(it.modifier) }
 
         val dvMods = allMods.filter { it.target.equals("darkvision", ignoreCase = true) }
         val maxSet = dvMods.filter { it.type == "set" }.maxOfOrNull { it.value ?: it.valueString?.toIntOrNull() ?: 0 } ?: 0
@@ -1266,6 +1272,7 @@ internal object CombatRules {
                     "attack" -> "Active Conc. (0 Slots) • Spell Attack +$spellToHit ($spellAbilName) • Dmg: ${scaledDice ?: ""}${if (concDmgBonus > 0) "+$concDmgBonus" else ""} ${spec.damageType ?: ""}${if (spec.selfHealHalfDamage) " + Half Self-Heal" else ""}"
                     "save" -> "Active Conc. (0 Slots) • Save DC $spellDc ${spec.saveAbility ?: "DEX"}${if (spec.saveHalfDamage) " (Half)" else ""} • Dmg: ${scaledDice ?: ""} ${spec.damageType ?: ""}"
                     "heal" -> "Active Conc. (0 Slots) • Heal: ${spec.healingDice ?: "2d6"} HP"
+                    "temp_hp" -> "Active Conc. (0 Slots) • Temp HP: +${max(1, spellMod)} ($spellAbilName Mod)"
                     else -> "Active Conc. (0 Slots) • Auto-Hit • Dmg: ${scaledDice ?: ""} ${spec.damageType ?: ""}"
                 }
 

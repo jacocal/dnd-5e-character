@@ -196,7 +196,9 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                                     >
                                         {concentrationFollowUpAction.healingDice
                                             ? `⚡ Heal (${concentrationFollowUpAction.healingDice})`
-                                            : `⚡ Trigger (${concentrationFollowUpAction.baseDamageDice || "Effect"})`}
+                                            : concentrationFollowUpAction.id === "concentration:heroism"
+                                              ? "⚡ +Temp HP"
+                                              : `⚡ Trigger (${concentrationFollowUpAction.baseDamageDice || "Effect"})`}
                                     </Button>
                                 )}
                                 <Button
@@ -245,18 +247,57 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                                     <span className="text-[10px] font-mono text-amber-700 dark:text-amber-300">
                                         (
                                         {source.modifiers
-                                            .map((m) =>
-                                                m.target === "celestial_revelation"
-                                                    ? "+PB dmg 1/turn"
-                                                    : `${m.target}${
-                                                          m.value !== undefined && m.value !== 0
-                                                              ? ` ${m.value > 0 ? `+${m.value}` : m.value}`
-                                                              : ""
-                                                      }`
-                                            )
+                                            .map((m) => {
+                                                if (m.target === "celestial_revelation") return "+PB dmg 1/turn";
+                                                if (m.target === "armor_of_agathys_retaliation")
+                                                    return `${m.value ?? 5} Cold retaliation`;
+                                                if (m.type === "speed_multiplier") return `${m.value ?? 2}× Speed`;
+                                                if (m.target === "fly_speed") return `Fly ${m.value ?? 60} ft.`;
+                                                if (m.type === "save_advantage")
+                                                    return `Adv ${String(m.target).toUpperCase()} Saves`;
+                                                if (m.type === "damage_resistance") return `Res ${m.target}`;
+                                                if (m.type === "damage_immunity") return `Imm ${m.target}`;
+                                                if (m.target === "all_saving_throws")
+                                                    return `Saves +${m.value ?? 1}`;
+                                                if (m.target === "foresight") return "Adv All D20 Tests";
+                                                if (m.target === "beacon_of_hope") return "Max Healing + Adv Death";
+                                                if (m.target === "fire_shield_warm") return "2d8 Fire Retaliation";
+                                                if (m.target === "fire_shield_chill") return "2d8 Cold Retaliation";
+                                                if (m.target === "blade_ward") return "-1d4 Enemy Attacks";
+                                                if (m.target === "blur") return "Attackers Disadv";
+                                                if (m.target === "mirror_image") return "3 Duplicates";
+                                                if (m.target === "sanctuary") return "WIS Save to Target";
+                                                if (m.target === "protection_evil_good") return "Disadv vs Fiends/Undead";
+                                                if (m.target === "aura_of_purity") return "Adv vs Conditions";
+                                                return `${m.target}${
+                                                    m.value !== undefined && m.value !== 0
+                                                        ? ` ${m.value > 0 ? `+${m.value}` : m.value}`
+                                                        : ""
+                                                }`;
+                                            })
                                             .join(", ")}
                                         )
                                     </span>
+                                    {source.sourceId === "fire-shield" && (
+                                        <button
+                                            type="button"
+                                            onClick={() => viewModel?.switchEffectVariant("fire-shield")}
+                                            className="px-1.5 py-0.2 rounded bg-amber-600/20 hover:bg-amber-600/35 text-[9px] font-bold text-amber-800 dark:text-amber-200 border border-amber-500/40"
+                                            title="Switch between Warm Shield (Cold Resist / 2d8 Fire) and Chill Shield (Fire Resist / 2d8 Cold)"
+                                        >
+                                            ⇄ Warm/Chill
+                                        </button>
+                                    )}
+                                    {source.sourceId === "protection-from-energy" && (
+                                        <button
+                                            type="button"
+                                            onClick={() => viewModel?.switchEffectVariant("protection-from-energy")}
+                                            className="px-1.5 py-0.2 rounded bg-amber-600/20 hover:bg-amber-600/35 text-[9px] font-bold text-amber-800 dark:text-amber-200 border border-amber-500/40"
+                                            title="Cycle Resistance Element (Fire / Cold / Lightning / Acid / Thunder)"
+                                        >
+                                            ⇄ Element
+                                        </button>
+                                    )}
                                     <Badge
                                         variant="outline"
                                         className="text-[8px] h-3.5 px-1 border-amber-500/40 text-amber-700 dark:text-amber-300"

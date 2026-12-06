@@ -563,6 +563,8 @@ export function KmpCharacterProvider({
             },
             deactivateResourceEffect: (sourceId: string) =>
                 dispatchCommand({ type: "DEACTIVATE_EFFECT", targetId: sourceId }),
+            switchEffectVariant: (sourceId: string, variant?: string) =>
+                dispatchCommand({ type: "SWITCH_EFFECT_VARIANT", targetId: sourceId, textValue: variant }),
 
             // Conditions
             toggleCondition: (conditionId: string) =>

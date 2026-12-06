@@ -751,6 +751,12 @@ export function ActionRollComposer({
                                     <span className="text-base font-black font-mono">+{lastRollOutcome.totalHealing} HP</span>
                                 </div>
                             )}
+                            {lastRollOutcome.totalTempHp > 0 && (
+                                <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-xs font-bold text-cyan-400">
+                                    <span>Temporary HP Granted</span>
+                                    <span className="text-base font-black font-mono">+{lastRollOutcome.totalTempHp} Temp HP</span>
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>
