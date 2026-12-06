@@ -235,6 +235,12 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
     if (isShadowyFormActive) {
         out.push({ type: "all (except psychic & radiant)", source: "Shadowy Form (Night Spirit)" });
     }
+    const isSuperiorDefenseActive = (character?.activeModifiers || []).some(
+        (am: any) => String(am?.sourceId || "").toLowerCase() === "superior-defense"
+    );
+    if (isSuperiorDefenseActive) {
+        out.push({ type: "all (except force)", source: "Superior Defense (Monk Lv 18+)" });
+    }
     const equippedInv = character?.inventory || [];
     for (const inv of equippedInv) {
         const it = inv?.item;

@@ -46,7 +46,32 @@ object GameEngine {
      */
     fun resolve(rawCharacter: Character, catalog: RulesCatalog): ResolvedCharacterSheet {
         val totalLevel = (rawCharacter.classes?.sumOf { it.level } ?: rawCharacter.level).coerceAtLeast(1)
-        val char = SpellcastingRules.syncAutoGrantedSpells(rawCharacter.copy(level = totalLevel), catalog)
+        // Synthesize Origin Feats granted via Warlock "Lessons of the First Ones" invocation before resolving spells/stats/resources
+        val lessonsOriginFeatIds = rawCharacter.proficiencies?.featureChoices?.entries
+            ?.filter { it.key.startsWith("warlock:lessons-origin-feat:") && it.value.startsWith("lessons-feat:") }
+            ?.map { it.value.removePrefix("lessons-feat:").lowercase() }
+            ?: emptyList()
+        val withLessonsFeats = if (lessonsOriginFeatIds.isNotEmpty()) {
+            val existingFeats = (rawCharacter.feats?.toList() ?: emptyList()).toMutableList()
+            val existingIdsLower = existingFeats.map { it.id.lowercase() }.toMutableSet()
+            lessonsOriginFeatIds.forEach { fid ->
+                if (fid in setOf("magic-initiate", "skilled") || existingIdsLower.add(fid)) {
+                    val ruleFeat = catalog.feats.find { it.id.equals(fid, ignoreCase = true) }
+                    existingFeats.add(
+                        CharacterFeat(
+                            id = fid,
+                            name = ruleFeat?.name ?: fid.split("-").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } },
+                            description = ruleFeat?.description ?: "Origin Feat granted by Lessons of the First Ones.",
+                            modifiers = ruleFeat?.modifiers ?: emptyArray()
+                        )
+                    )
+                }
+            }
+            rawCharacter.copy(level = totalLevel, feats = existingFeats.toTypedArray())
+        } else {
+            rawCharacter.copy(level = totalLevel)
+        }
+        val char = SpellcastingRules.syncAutoGrantedSpells(withLessonsFeats, catalog)
         val itemMap = catalog.items.associateBy { it.id }
         val spellMap = catalog.spells.associateBy { it.id }
         val conditionMap = catalog.conditions.associateBy { it.id }
@@ -344,8 +369,12 @@ object GameEngine {
             val hasDisadv = isPoisoned || isFrightened || (key == "stealth" && stealthDisadvFromArmor) ||
                 (hasArmorPenalty && (ability == "str" || ability == "dex")) ||
                 (hasReduceStrDisadv && ability == "str")
+            val hasPeerlessAthleteAdv = (key == "athletics" || key == "acrobatics") && char.activeModifiers?.any {
+                it.sourceId.equals("peerless-athlete", ignoreCase = true) ||
+                    it.modifier.target.equals("peerless_athlete", ignoreCase = true)
+            } == true
             val hasAdv = (isRaging && ability == "str") || (isChampionFighter3Plus && key == "athletics") ||
-                hasForesightBuff || (hasEnlargeStrAdv && ability == "str")
+                hasForesightBuff || (hasEnlargeStrAdv && ability == "str") || hasPeerlessAthleteAdv
             val advState = when {
                 hasAdv && hasDisadv -> "NORMAL"
                 hasDisadv -> "DISADVANTAGE"
@@ -956,6 +985,94 @@ object GameEngine {
                 )
             )
         }
+        // Batch 3 Synthetic Class/Subclass Tracked Resources (Cleric Lv 10 Divine Intervention, Wild Magic Tides of Chaos, Draconic Lv 14 Dragon Wings, Clockwork Lv 14 Trance of Order)
+        val clericLvlForSyn = char.classes?.find { it.classId.equals("cleric", ignoreCase = true) }?.level ?: 0
+        if (clericLvlForSyn >= 10 && addedResourceIds.add("divine-intervention")) {
+            val used = existingResourceUsage["divine-intervention"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "divine-intervention",
+                        sourceType = "class",
+                        sourceId = "cleric",
+                        name = "Divine Intervention",
+                        description = "2024 PHB Cleric Lv 10+: 1/Long Rest Magic Action — cast any Cleric spell of Level 5 or lower (not a Reaction) without expending a Spell Slot or Material components.",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 10
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isWildMagicSorc = char.classes?.any {
+            it.classId.equals("sorcerer", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("wild", ignoreCase = true) == true)
+        } == true
+        if (isWildMagicSorc && addedResourceIds.add("tides-of-chaos")) {
+            val used = existingResourceUsage["tides-of-chaos"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "tides-of-chaos",
+                        sourceType = "subclass",
+                        sourceId = "sorcerer-wild",
+                        name = "Tides of Chaos",
+                        description = "2024 PHB Wild Magic Lv 3+: Gain Advantage on one D20 Test (1/Long Rest, or immediately recharged when you trigger a Wild Magic Surge).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 3
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isDraconicSorc14Plus = char.classes?.any {
+            it.classId.equals("sorcerer", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("draconic", ignoreCase = true) == true)
+        } == true
+        if (isDraconicSorc14Plus && addedResourceIds.add("dragon-wings")) {
+            val used = existingResourceUsage["dragon-wings"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "dragon-wings",
+                        sourceType = "subclass",
+                        sourceId = "sorcerer-draconic",
+                        name = "Dragon Wings (60 ft. Fly)",
+                        description = "2024 PHB Draconic Sorcery Lv 14+: Bonus Action for 1 hour — sprout dragon wings with 60 ft. Fly Speed (1/Long Rest, or spend 3 Sorcery Points).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 14
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isClockworkSorc14Plus = char.classes?.any {
+            it.classId.equals("sorcerer", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("clockwork", ignoreCase = true) == true)
+        } == true
+        if (isClockworkSorc14Plus && addedResourceIds.add("trance-of-order")) {
+            val used = existingResourceUsage["trance-of-order"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "trance-of-order",
+                        sourceType = "subclass",
+                        sourceId = "sorcerer-clockwork",
+                        name = "Trance of Order (Min-10 d20)",
+                        description = "2024 PHB Clockwork Sorcery Lv 14+: Bonus Action for 1 min — treat d20 rolls of 9 or lower as 10 on all D20 Tests, and attacks against you can't benefit from Advantage (1/Long Rest, or spend 5 Sorcery Points).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 14
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+
         // Batch 7 Synthetic Species Active Resources (Goliath Large Form Lv 5+, Dragonborn Draconic Flight Lv 5+, Dwarf Stonecunning)
         val raceIdLowerForRes = char.raceId.lowercase()
         val traitIdsLowerForRes = (char.traits?.map { it.id.lowercase() } ?: emptyList()).toSet()

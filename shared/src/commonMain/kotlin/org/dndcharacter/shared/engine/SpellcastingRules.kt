@@ -229,6 +229,18 @@ internal object SpellcastingRules {
 
         // 3. Feat & Class Bound Free-Cast Grants + Legacy Magic Initiate Migration
         val charFeatIdsLower = (char.feats?.map { it.id.lowercase() } ?: emptyList())
+        // Warlock At-Will Invocations (2024 PHB Lv 2+): Mask of Many Faces (Disguise Self) & Misty Visions (Silent Image)
+        val chosenFeatureValues = char.proficiencies?.featureChoices?.values?.toSet() ?: emptySet()
+        val warlockInvLvl = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }?.level ?: 0
+        val wantsDisguiseSelf = warlockInvLvl >= 2 && chosenFeatureValues.contains("inv-mask-of-many-faces")
+        val wantsSilentImage = warlockInvLvl >= 2 && chosenFeatureValues.contains("inv-misty-visions")
+        currentSpells.removeAll {
+            it.source == "invocation_at_will" &&
+                ((it.spellId == "disguise-self" && !wantsDisguiseSelf) || (it.spellId == "silent-image" && !wantsSilentImage))
+        }
+        if (wantsDisguiseSelf) ensureFixedSpellGranted("disguise-self", "invocation_at_will")
+        if (wantsSilentImage) ensureFixedSpellGranted("silent-image", "invocation_at_will")
+
         // Paladin Lv 2+ (2024 PHB): Paladin's Smite always prepares Divine Smite + 1/LR Free Cast
         if (char.classes?.any { it.classId.equals("paladin", ignoreCase = true) && it.level >= 2 } == true) {
             ensureBoundChoiceSpell("divine-smite", "class:paladin:smite:divine-smite")

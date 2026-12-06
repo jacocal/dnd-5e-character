@@ -248,17 +248,54 @@ internal object FeatureChoiceRules {
                     }
                     val eligibleInvocations = ELDRITCH_INVOCATION_OPTIONS.filter { opt ->
                         when (opt.id) {
+                            // 2024 PHB: Lv 1 eligible are Pact of the Blade/Chain/Tome, Armor of Shadows, Eldritch Mind, Lessons of the First Ones
+                            "inv-agonizing-blast", "inv-devils-sight", "inv-eldritch-spear",
+                            "inv-fiendish-vigor", "inv-mask-of-many-faces", "inv-misty-visions",
+                            "inv-repelling-blast" -> lvl >= 2
                             "inv-thirsting-blade", "inv-eldritch-smite" -> lvl >= 5
                             "inv-lifedrinker" -> lvl >= 9
                             "inv-devouring-blade" -> lvl >= 12
-                            "inv-lessons-first-ones" -> lvl >= 2
                             else -> true
                         }
                     }.toTypedArray()
-                    val defaults = listOf("inv-agonizing-blast", "inv-pact-of-the-blade", "inv-devils-sight", "inv-armor-of-shadows", "inv-thirsting-blade")
+                    val defaults = if (lvl >= 2) {
+                        listOf("inv-agonizing-blast", "inv-pact-of-the-blade", "inv-devils-sight", "inv-armor-of-shadows", "inv-thirsting-blade")
+                    } else {
+                        listOf("inv-pact-of-the-blade")
+                    }
+                    var lessonsCount = 0
                     for (i in 1..invCount) {
                         val unlock = if (i == 1) 1 else if (i <= 3) 2 else if (i <= 5) 5 else if (i == 6) 7 else if (i == 7) 9 else if (i == 8) 12 else if (i == 9) 15 else 18
-                        addSlot("warlock:invocation:$i", "Eldritch Invocation #$i", "Warlock", unlock, eligibleInvocations, defaults.getOrNull(i - 1)?.takeIf { id -> eligibleInvocations.any { it.id == id } })
+                        val slotKey = "warlock:invocation:$i"
+                        val defOpt = defaults.getOrNull(i - 1)?.takeIf { id -> eligibleInvocations.any { it.id == id } }
+                        addSlot(slotKey, "Eldritch Invocation #$i", "Warlock", unlock, eligibleInvocations, defOpt)
+                        if ((selectedMap[slotKey] ?: defOpt) == "inv-lessons-first-ones") {
+                            lessonsCount++
+                        }
+                    }
+                    if (lessonsCount > 0) {
+                        val originFeatOptions = arrayOf(
+                            FeatureChoiceOption("lessons-feat:alert", "Alert", "Origin Feat: Add PB to Initiative and swap Initiative with a willing ally.", "+PB Initiative & Swap"),
+                            FeatureChoiceOption("lessons-feat:crafter", "Crafter", "Origin Feat: Gain 3 Artisan's Tools proficiencies & 20% discount on nonmagical gear.", "3 Artisan's Tools & Fast Crafting"),
+                            FeatureChoiceOption("lessons-feat:healer", "Healer", "Origin Feat: Reroll 1s on healing dice & Battle Medic action.", "Reroll 1s on Healing Dice"),
+                            FeatureChoiceOption("lessons-feat:lucky", "Lucky", "Origin Feat: Gain PB Luck Points per Long Rest for Advantage or enemy Disadvantage.", "PB Luck Points / LR"),
+                            FeatureChoiceOption("lessons-feat:magic-initiate", "Magic Initiate", "Origin Feat: Learn 2 Cantrips and 1 Level 1 Spell (1/LR Free Cast).", "2 Cantrips + 1 Lv 1 Spell"),
+                            FeatureChoiceOption("lessons-feat:musician", "Musician", "Origin Feat: Gain 3 Musical Instrument proficiencies & grant Heroic Inspiration on Rest.", "3 Instruments & Inspiring Song"),
+                            FeatureChoiceOption("lessons-feat:savage-attacker", "Savage Attacker", "Origin Feat: Once per turn, roll weapon damage dice twice and use either roll.", "Reroll Weapon Damage (1/Turn)"),
+                            FeatureChoiceOption("lessons-feat:skilled", "Skilled", "Origin Feat: Gain proficiency in 3 skills or tools.", "+3 Skill Proficiencies"),
+                            FeatureChoiceOption("lessons-feat:tavern-brawler", "Tavern Brawler", "Origin Feat: Enhanced Unarmed Strike (1d4 + STR, reroll 1s, 5 ft. push).", "1d4 Unarmed + Reroll 1s + Push"),
+                            FeatureChoiceOption("lessons-feat:tough", "Tough", "Origin Feat: Gain +2 Max HP per character level.", "+2 Max HP / Level")
+                        )
+                        for (lIdx in 1..lessonsCount) {
+                            val tag = if (lessonsCount > 1) " #$lIdx" else ""
+                            addSlot(
+                                "warlock:lessons-origin-feat:$lIdx",
+                                "Lessons of the First Ones$tag — Origin Feat",
+                                "Warlock (Invocation)",
+                                1,
+                                originFeatOptions
+                            )
+                        }
                     }
                 }
                 "sorcerer" -> {
