@@ -189,6 +189,33 @@ export function KmpCombatTogglesBar({
             dotClass: "bg-amber-500",
             isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "celestial-revelation")
         },
+        {
+            resourceId: "large-form",
+            sourceId: "large-form",
+            label: "Large Form",
+            onlyWhenActive: false,
+            activeClass: "bg-orange-500/15 border-orange-500/40 text-orange-800 dark:text-orange-300",
+            dotClass: "bg-orange-500",
+            isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "large-form")
+        },
+        {
+            resourceId: "draconic-flight",
+            sourceId: "draconic-flight",
+            label: "Draconic Flight",
+            onlyWhenActive: false,
+            activeClass: "bg-sky-500/15 border-sky-500/40 text-sky-800 dark:text-sky-300",
+            dotClass: "bg-sky-500",
+            isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "draconic-flight")
+        },
+        {
+            resourceId: "stonecunning",
+            sourceId: "stonecunning",
+            label: "Stonecunning",
+            onlyWhenActive: false,
+            activeClass: "bg-stone-500/15 border-stone-500/40 text-stone-800 dark:text-stone-300",
+            dotClass: "bg-stone-500",
+            isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "stonecunning")
+        },
         ...(paladinSub.includes("devotion")
             ? [
                   {

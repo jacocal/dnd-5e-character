@@ -5206,7 +5206,7 @@ class GameEngineTest {
             )
         )
         val divineSmiteSpell = Spell(id = "divine-smite", name = "Divine Smite", level = 1, school = "Evocation", classes = arrayOf("paladin"))
-        val greatsword = Item(id = "greatsword", name = "Greatsword", type = "Martial Melee Weapon", category = "weapon", damageDice = "2d6", damageType = "slashing")
+        val greatsword = Item(id = "greatsword", name = "Greatsword", type = "Martial Melee Weapon", category = "weapon", damageDice = "2d6", damageType = "slashing", properties = arrayOf("heavy", "two-handed"))
         val smiteCatalog = catalog.copy(
             classes = arrayOf(smitePalClass),
             items = arrayOf(greatsword),
@@ -5248,5 +5248,35 @@ class GameEngineTest {
             )
         )
         assertEquals(1, wrathOnly.character.usedSpellSlots?.slots?.get("1"))
+
+        // Goliath (Fire Giant) raceId fallback without explicit featureChoices + GWF inline upgrade logging
+        val goliathPal = Character(
+            id = 2312, name = "Skarna Fire", raceId = "goliath-fire", level = 3, str = 16, cha = 16, con = 14, hpCurrent = 28, hpMax = 28,
+            classes = arrayOf(CharacterClass(characterId = 2312, classId = "paladin", subclassId = "paladin-vengeance", level = 3, hitDie = 10)),
+            proficiencies = CharacterProficiencies(featureChoices = mapOf("paladin:fighting-style:1" to "fs-gwf")),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 2312, itemId = "greatsword", equipped = true, item = greatsword))
+        )
+        val goliathSheet = GameEngine.resolve(goliathPal, smiteCatalog)
+        val fireRider = goliathSheet.availableRiders.find { it.id == "rider-giant-fire" }
+        assertNotNull(fireRider, "goliath-fire should grant rider-giant-fire even without explicit featureChoices")
+        assertEquals("1d10", fireRider.dice)
+        assertEquals("giant-ancestry", fireRider.consumesResourceId)
+
+        val gwfRoll = GameEngine.dispatch(
+            goliathPal, smiteCatalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "weapon_attack", targetId = "greatsword",
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(15), physicalDamageRolls = arrayOf(1, 2)
+                )
+            )
+        )
+        assertEquals(9, gwfRoll.lastRollOutcome?.totalDamage) // [1->3 + 2->3] + 3 STR = 9
+        assertTrue(
+            gwfRoll.lastRollOutcome?.triggeredEffects?.any { it.contains("1→3+2→3") } == true,
+            "GWF should log exact raw→3 upgrades: ${gwfRoll.lastRollOutcome?.triggeredEffects?.joinToString()}"
+        )
     }
 }

@@ -939,16 +939,23 @@ object RollResolver {
                         return Pair(mapped, upgraded)
                     }
 
-                    val (baseRolls, gwfUpgradedCount) = if (hasSavageAttacker && !isUnarmed && request.diceMode.equals("SIMULATED", ignoreCase = true)) {
-                        val (rollA, gwfA) = applyGwfToRoll(rollDice(baseSpec, critDiceForBase, request.diceMode, physicalQueue))
-                        val (rollB, gwfB) = applyGwfToRoll(rollDice(baseSpec, critDiceForBase, request.diceMode, physicalQueue))
+                    fun formatGwfDice(raw: IntArray, mapped: IntArray): String =
+                        raw.indices.joinToString("+") { i ->
+                            if (raw[i] != mapped[i]) "${raw[i]}→${mapped[i]}" else "${mapped[i]}"
+                        }
+
+                    val (baseRolls, gwfUpgradedCount, gwfDetailSuffix) = if (hasSavageAttacker && !isUnarmed && request.diceMode.equals("SIMULATED", ignoreCase = true)) {
+                        val rawA = rollDice(baseSpec, critDiceForBase, request.diceMode, physicalQueue)
+                        val (rollA, gwfA) = applyGwfToRoll(rawA)
+                        val rawB = rollDice(baseSpec, critDiceForBase, request.diceMode, physicalQueue)
+                        val (rollB, gwfB) = applyGwfToRoll(rawB)
                         val keepA = rollA.sum() >= rollB.sum()
                         val chosen = if (keepA) rollA else rollB
-                        val chosenGwf = if (keepA) gwfA else gwfB
+                        val totalGwf = gwfA + gwfB
                         triggeredEffects.add(
-                            "Savage Attacker (Feat): Rolled [${rollA.joinToString("+")}] vs [${rollB.joinToString("+")}] → kept higher [${chosen.joinToString("+")}]!"
+                            "Savage Attacker (Feat): Rolled [${formatGwfDice(rawA, rollA)}] vs [${formatGwfDice(rawB, rollB)}] → kept higher [${chosen.joinToString("+")}]!"
                         )
-                        Pair(chosen.toTypedArray(), chosenGwf)
+                        Triple(chosen.toTypedArray(), totalGwf, if (totalGwf > 0) " across Savage Attacker rolls" else "")
                     } else {
                         val raw = rollDice(
                             baseSpec,
@@ -960,11 +967,12 @@ object RollResolver {
                             rerollSourceLabel = "Tavern Brawler (Feat)"
                         )
                         val (mapped, upgraded) = applyGwfToRoll(raw)
-                        Pair(mapped.toTypedArray(), upgraded)
+                        val detail = if (upgraded > 0) " ([${formatGwfDice(raw, mapped)}])" else ""
+                        Triple(mapped.toTypedArray(), upgraded, detail)
                     }
 
                     if (gwfUpgradedCount > 0) {
-                        triggeredEffects.add("Great Weapon Fighting (Fighting Style): Upgraded $gwfUpgradedCount die roll(s) of 1 or 2 to 3!")
+                        triggeredEffects.add("Great Weapon Fighting (Fighting Style): Upgraded $gwfUpgradedCount die roll(s) of 1 or 2 to 3$gwfDetailSuffix!")
                     }
 
                     // Strip Dueling (+2) when swinging a Versatile weapon Two-Handed

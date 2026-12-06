@@ -315,7 +315,7 @@
     {
       "id": "large-form",
       "name": "Large Form",
-      "description": "At level 5, as a Bonus Action, you can become Large for 10 minutes. Advantage on Strength checks and deal extra damage.",
+      "description": "Starting at character level 5, you can change your size to Large as a Bonus Action for 10 minutes (1/Long Rest). While Large, you have Advantage on Strength checks and your Speed increases by 10 feet.",
       "race": "goliath",
       "granted_spells": {},
       "combat_riders": []
@@ -331,7 +331,7 @@
     {
       "id": "clouds-jaunt",
       "name": "Cloud's Jaunt",
-      "description": "As a Bonus Action, you can teleport up to 30 feet. Proficiency Bonus uses per Long Rest.",
+      "description": "As a Bonus Action, you magically teleport up to 30 feet to an unoccupied space you can see (Proficiency Bonus uses per Long Rest).",
       "race": "goliath-cloud",
       "granted_spells": {},
       "combat_riders": []
@@ -339,24 +339,25 @@
     {
       "id": "fires-burn",
       "name": "Fire's Burn",
-      "description": "When you hit with an attack, you deal extra Fire damage equal to your Proficiency Bonus.",
+      "description": "When you hit a target with an attack roll and deal damage to it, you can also deal 1d10 Fire damage to that target (Proficiency Bonus uses per Long Rest).",
       "race": "goliath-fire",
       "granted_spells": {},
       "combat_riders": [
         {
           "id": "rider-fires-burn",
-          "name": "Fire's Burn (+PB Fire)",
-          "formula": "proficiency",
+          "name": "Fire's Burn (+1d10 Fire)",
+          "dice": "1d10",
           "damageType": "fire",
-          "appliesTo": "damage",
-          "description": "Deal extra Fire damage equal to Proficiency Bonus on hit"
+          "appliesTo": "attack_damage",
+          "consumesResourceId": "giant-ancestry",
+          "description": "Deal an extra 1d10 Fire damage on hit (1 Giant Ancestry charge)"
         }
       ]
     },
     {
       "id": "frosts-chill",
       "name": "Frost's Chill",
-      "description": "When you hit, the target's speed is reduced by 10 feet until the start of your next turn.",
+      "description": "When you hit a target with an attack roll and deal damage to it, you can also deal 1d6 Cold damage to that target and reduce its Speed by 10 feet until the start of your next turn (Proficiency Bonus uses per Long Rest).",
       "race": "goliath-frost",
       "granted_spells": {},
       "combat_riders": []
@@ -364,7 +365,7 @@
     {
       "id": "hills-tumble",
       "name": "Hill's Tumble",
-      "description": "When you hit a Large or smaller creature, you can knock it Prone.",
+      "description": "When you hit a Large or smaller creature with an attack roll and deal damage to it, you can give that target the Prone condition (Proficiency Bonus uses per Long Rest).",
       "race": "goliath-hill",
       "granted_spells": {},
       "combat_riders": []
@@ -372,7 +373,7 @@
     {
       "id": "stones-endurance",
       "name": "Stone's Endurance",
-      "description": "As a Reaction when you take damage, you can roll 1d12 + Constitution modifier and reduce the damage by that amount.",
+      "description": "When you take damage, you can take a Reaction to roll 1d12 + your Constitution modifier and reduce the damage by that total (Proficiency Bonus uses per Long Rest).",
       "race": "goliath-stone",
       "granted_spells": {},
       "combat_riders": []
@@ -380,7 +381,7 @@
     {
       "id": "storms-thunder",
       "name": "Storm's Thunder",
-      "description": "When a creature within 60 feet hits you, you can use your Reaction to deal Thunder damage equal to your Proficiency Bonus.",
+      "description": "When you take damage from a creature within 60 feet of you, you can take a Reaction to deal 1d8 Thunder damage to that creature (Proficiency Bonus uses per Long Rest).",
       "race": "goliath-storm",
       "granted_spells": {},
       "combat_riders": []

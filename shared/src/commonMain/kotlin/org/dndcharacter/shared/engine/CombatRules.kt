@@ -1065,18 +1065,29 @@ internal object CombatRules {
                 )
             )
         }
-        val hasGoliathChoice = activeChosenFeatureIds.contains("giant-fire") ||
+        val hasExplicitGiantChoice = activeChosenFeatureIds.contains("giant-fire") ||
             activeChosenFeatureIds.contains("giant-frost") ||
-            activeChosenFeatureIds.contains("giant-hill")
-        if (activeChosenFeatureIds.contains("giant-fire")) {
+            activeChosenFeatureIds.contains("giant-hill") ||
+            activeChosenFeatureIds.contains("giant-stone") ||
+            activeChosenFeatureIds.contains("giant-storm") ||
+            activeChosenFeatureIds.contains("giant-cloud")
+        val hasGoliathFire = activeChosenFeatureIds.contains("giant-fire") ||
+            (!hasExplicitGiantChoice && (char.raceId.equals("goliath-fire", ignoreCase = true) ||
+                char.traits?.any { it.id.equals("fires-burn", ignoreCase = true) } == true))
+        val hasGoliathFrost = activeChosenFeatureIds.contains("giant-frost") ||
+            (!hasExplicitGiantChoice && (char.raceId.equals("goliath-frost", ignoreCase = true) ||
+                char.traits?.any { it.id.equals("frosts-chill", ignoreCase = true) } == true))
+        val hasGoliathHill = activeChosenFeatureIds.contains("giant-hill") ||
+            (!hasExplicitGiantChoice && (char.raceId.equals("goliath-hill", ignoreCase = true) ||
+                char.traits?.any { it.id.equals("hills-tumble", ignoreCase = true) } == true))
+        val hasGoliathChoice = hasExplicitGiantChoice || hasGoliathFire || hasGoliathFrost || hasGoliathHill
+        if (hasGoliathFire) {
             riders.add(CombatRider("rider-giant-fire", "Giant Ancestry: Fire's Burn (+1d10 Fire)", "Species: Goliath", dice = "1d10", damageType = "fire", appliesTo = "attack_damage", consumesResourceId = "giant-ancestry"))
         }
-        if (activeChosenFeatureIds.contains("giant-frost")) {
+        if (hasGoliathFrost) {
             riders.add(CombatRider("rider-giant-frost", "Giant Ancestry: Frost's Chill (+1d6 Cold & -10 ft.)", "Species: Goliath", dice = "1d6", damageType = "cold", appliesTo = "attack_damage", consumesResourceId = "giant-ancestry"))
         }
-        if (activeChosenFeatureIds.contains("giant-hill") || char.raceId.equals("goliath-hill", ignoreCase = true) ||
-            char.traits?.any { it.id.equals("hills-tumble", ignoreCase = true) } == true
-        ) {
+        if (hasGoliathHill) {
             riders.add(CombatRider("rider-giant-hill", "Giant Ancestry: Hill's Tumble (Auto-Prone Large or Smaller)", "Species: Goliath", appliesTo = "attack_damage", consumesResourceId = "giant-ancestry"))
         }
         val hasAasimarRevelation = (char.raceId.startsWith("aasimar", ignoreCase = true) || char.traits?.any { it.id.equals("celestial-revelation", ignoreCase = true) } == true) && char.level >= 3
