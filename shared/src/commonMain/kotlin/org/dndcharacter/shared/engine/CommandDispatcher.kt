@@ -153,11 +153,15 @@ internal object CommandDispatcher {
                     char = char.copy(resources = currentRes.toTypedArray())
                 }
 
-                // 3. Apply Self-Healing if spell/concentration is a heal, Hit Die is rolled, or Death Save outcomes
+                // 3. Apply Self-Healing & Temporary HP if spell/concentration heals or grants Temp HP, Hit Die is rolled, or Death Save outcomes
                 if (outcome.totalHealing > 0 && (req.rollType == "spell" || req.rollType == "concentration")) {
                     val prevHp = char.hpCurrent
                     val newHp = (char.hpCurrent + outcome.totalHealing).coerceAtMost(char.hpMax)
                     char = clearUnconsciousIfRevived(char, prevHp, newHp)
+                }
+                if (outcome.totalTempHp > 0 && (req.rollType == "spell" || req.rollType == "concentration")) {
+                    // 2024 PHB: Temp HP does not stack; keep the higher value
+                    char = char.copy(tempHp = max(char.tempHp, outcome.totalTempHp))
                 }
                 if (req.rollType.equals("hit_die", ignoreCase = true)) {
                     if (char.hitDiceCurrent > 0) {
@@ -228,37 +232,162 @@ internal object CommandDispatcher {
                     val lookupId = itemSpellId ?: req.targetId
                     val castSpell = preSheet.knownSpells.find { it.spell.id == lookupId }?.spell
                         ?: catalog.spells.find { it.id == lookupId }
-                    val appliedMods = castSpell?.mechanics?.appliesModifiers
-                    if (!appliedMods.isNullOrEmpty()) {
+                    if (castSpell != null) {
                         val baseLvl = castSpell.level
                         val castLvl = if (baseLvl > 0) (req.slotLevel ?: baseLvl).coerceAtLeast(baseLvl) else 0
-                        val upLevels = (castLvl - baseLvl).coerceAtLeast(0)
-                        val upFlat = upLevels * (castSpell.mechanics?.upcast?.bonusFlat ?: 0)
-                        val activeList = (char.activeModifiers ?: emptyArray())
-                            .filter { it.sourceId != castSpell.id }
-                            .toMutableList()
-                        var hpMaxBoost = 0
-                        appliedMods.forEach { m ->
-                            val cleanType = m.type.trim()
-                            val cleanTarget = m.target.trim()
-                            val baseVal = m.value ?: m.valueString?.toIntOrNull() ?: 0
-                            val effectiveVal = if (cleanTarget.equals("hp_max", ignoreCase = true)) baseVal + upFlat else baseVal
-                            if (cleanTarget.equals("hp_max", ignoreCase = true) && effectiveVal > 0) {
-                                hpMaxBoost += effectiveVal
-                            }
-                            activeList.add(
-                                ActiveModifier(
-                                    sourceId = castSpell.id,
-                                    sourceName = castSpell.name,
-                                    modifier = m.copy(type = cleanType, target = cleanTarget, value = effectiveVal),
-                                    expiresOn = m.duration ?: (if (castSpell.isConcentration) "concentration" else "long_rest")
+                        val spellIdLower = castSpell.id.lowercase()
+
+                        // Defensive canonical 2024 buff modifiers so even existing un-reseeded DB rows apply full mechanics
+                        val fallbackMods: Array<Modifier>? = when (spellIdLower) {
+                            "armor-of-agathys" -> arrayOf(
+                                Modifier(type = "state", target = "armor_of_agathys_retaliation", value = 5 * max(1, castLvl), duration = "manual_disable")
+                            )
+                            "haste" -> arrayOf(
+                                Modifier(type = "bonus", target = "ac", value = 2, duration = "concentration"),
+                                Modifier(type = "speed_multiplier", target = "speed", value = 2, duration = "concentration"),
+                                Modifier(type = "save_advantage", target = "dex", value = 1, duration = "concentration")
+                            )
+                            "barkskin" -> arrayOf(
+                                Modifier(type = "set", target = "ac", value = 17, duration = "manual_disable")
+                            )
+                            "fire-shield" -> arrayOf(
+                                Modifier(type = "damage_resistance", target = "cold", value = 1, duration = "manual_disable"),
+                                Modifier(type = "state", target = "fire_shield_warm", value = 1, duration = "manual_disable")
+                            )
+                            "longstrider" -> arrayOf(
+                                Modifier(type = "bonus", target = "speed", value = 10, duration = "long_rest")
+                            )
+                            "fly" -> arrayOf(
+                                Modifier(type = "set", target = "fly_speed", value = 60, duration = "concentration")
+                            )
+                            "darkvision" -> arrayOf(
+                                Modifier(type = "set", target = "darkvision", value = 150, duration = "long_rest")
+                            )
+                            "blade-ward" -> arrayOf(
+                                Modifier(type = "state", target = "blade_ward", value = 1, duration = "concentration")
+                            )
+                            "blur" -> arrayOf(
+                                Modifier(type = "state", target = "blur", value = 1, duration = "concentration")
+                            )
+                            "mirror-image" -> arrayOf(
+                                Modifier(type = "state", target = "mirror_image", value = 3, duration = "manual_disable")
+                            )
+                            "sanctuary" -> arrayOf(
+                                Modifier(type = "state", target = "sanctuary", value = 1, duration = "manual_disable")
+                            )
+                            "protection-from-evil-and-good" -> arrayOf(
+                                Modifier(type = "state", target = "protection_evil_good", value = 1, duration = "concentration")
+                            )
+                            "protection-from-poison" -> arrayOf(
+                                Modifier(type = "damage_resistance", target = "poison", value = 1, duration = "long_rest")
+                            )
+                            "protection-from-energy" -> arrayOf(
+                                Modifier(type = "damage_resistance", target = "fire", value = 1, duration = "concentration")
+                            )
+                            "stone-skin" -> arrayOf(
+                                Modifier(type = "damage_resistance", target = "bludgeoning", value = 1, duration = "concentration"),
+                                Modifier(type = "damage_resistance", target = "piercing", value = 1, duration = "concentration"),
+                                Modifier(type = "damage_resistance", target = "slashing", value = 1, duration = "concentration")
+                            )
+                            "warding-bond" -> arrayOf(
+                                Modifier(type = "bonus", target = "ac", value = 1, duration = "long_rest"),
+                                Modifier(type = "bonus", target = "all_saving_throws", value = 1, duration = "long_rest"),
+                                Modifier(type = "damage_resistance", target = "all", value = 1, duration = "long_rest")
+                            )
+                            "aura-of-life" -> arrayOf(
+                                Modifier(type = "damage_resistance", target = "necrotic", value = 1, duration = "concentration")
+                            )
+                            "aura-of-purity" -> arrayOf(
+                                Modifier(type = "state", target = "aura_of_purity", value = 1, duration = "concentration")
+                            )
+                            "beacon-of-hope" -> arrayOf(
+                                Modifier(type = "save_advantage", target = "wis", value = 1, duration = "concentration"),
+                                Modifier(type = "state", target = "beacon_of_hope", value = 1, duration = "concentration")
+                            )
+                            "holy-aura" -> arrayOf(
+                                Modifier(type = "save_advantage", target = "all", value = 1, duration = "concentration")
+                            )
+                            "mind-blank" -> arrayOf(
+                                Modifier(type = "damage_immunity", target = "psychic", value = 1, duration = "long_rest")
+                            )
+                            "foresight" -> arrayOf(
+                                Modifier(type = "state", target = "foresight", value = 1, duration = "long_rest")
+                            )
+                            "feign-death" -> arrayOf(
+                                Modifier(type = "damage_resistance", target = "physical", value = 1, duration = "manual_disable"),
+                                Modifier(type = "damage_resistance", target = "fire", value = 1, duration = "manual_disable"),
+                                Modifier(type = "damage_resistance", target = "cold", value = 1, duration = "manual_disable"),
+                                Modifier(type = "damage_resistance", target = "lightning", value = 1, duration = "manual_disable"),
+                                Modifier(type = "damage_resistance", target = "acid", value = 1, duration = "manual_disable"),
+                                Modifier(type = "damage_resistance", target = "poison", value = 1, duration = "manual_disable"),
+                                Modifier(type = "damage_resistance", target = "necrotic", value = 1, duration = "manual_disable"),
+                                Modifier(type = "damage_resistance", target = "radiant", value = 1, duration = "manual_disable"),
+                                Modifier(type = "damage_resistance", target = "thunder", value = 1, duration = "manual_disable"),
+                                Modifier(type = "damage_resistance", target = "force", value = 1, duration = "manual_disable")
+                            )
+                            "gaseous-form" -> arrayOf(
+                                Modifier(type = "damage_resistance", target = "physical", value = 1, duration = "concentration"),
+                                Modifier(type = "set", target = "fly_speed", value = 10, duration = "concentration")
+                            )
+                            "heroes-feast" -> {
+                                val feastOut = RollResolver.executeRoll(
+                                    preSheet,
+                                    RollRequest(
+                                        rollType = "custom_dice",
+                                        targetId = "2d10",
+                                        diceMode = req.diceMode,
+                                        physicalDamageRolls = req.physicalDamageRolls
+                                    )
                                 )
+                                val feastHp = max(2, feastOut.totalDamage)
+                                arrayOf(
+                                    Modifier(type = "bonus", target = "hp_max", value = feastHp, duration = "long_rest"),
+                                    Modifier(type = "damage_immunity", target = "poison", value = 1, duration = "long_rest")
+                                )
+                            }
+                            else -> null
+                        }
+
+                        val rawSeedMods = castSpell.mechanics?.appliesModifiers
+                        // Always use dynamic fallback for armor-of-agathys (upcast scaling) & heroes-feast (2d10 roll)
+                        val appliedMods = when {
+                            spellIdLower == "armor-of-agathys" || spellIdLower == "heroes-feast" -> fallbackMods
+                            !rawSeedMods.isNullOrEmpty() -> rawSeedMods
+                            else -> fallbackMods
+                        }
+                        if (!appliedMods.isNullOrEmpty()) {
+                            val upLevels = (castLvl - baseLvl).coerceAtLeast(0)
+                            val upFlat = upLevels * (castSpell.mechanics?.upcast?.bonusFlat ?: 0)
+                            val activeList = (char.activeModifiers ?: emptyArray())
+                                .filter { it.sourceId != castSpell.id }
+                                .toMutableList()
+                            var hpMaxBoost = 0
+                            appliedMods.forEach { m ->
+                                val cleanType = m.type.trim()
+                                val cleanTarget = m.target.trim()
+                                val baseVal = m.value ?: m.valueString?.toIntOrNull() ?: 0
+                                val effectiveVal = if (cleanTarget.equals("hp_max", ignoreCase = true) && spellIdLower != "heroes-feast") {
+                                    baseVal + upFlat
+                                } else {
+                                    baseVal
+                                }
+                                if (cleanTarget.equals("hp_max", ignoreCase = true) && effectiveVal > 0) {
+                                    hpMaxBoost += effectiveVal
+                                }
+                                activeList.add(
+                                    ActiveModifier(
+                                        sourceId = castSpell.id,
+                                        sourceName = castSpell.name,
+                                        modifier = m.copy(type = cleanType, target = cleanTarget, value = effectiveVal),
+                                        expiresOn = m.duration ?: (if (castSpell.isConcentration) "concentration" else "long_rest")
+                                    )
+                                )
+                            }
+                            char = char.copy(
+                                activeModifiers = activeList.toTypedArray(),
+                                hpCurrent = if (hpMaxBoost > 0) char.hpCurrent + hpMaxBoost else char.hpCurrent
                             )
                         }
-                        char = char.copy(
-                            activeModifiers = activeList.toTypedArray(),
-                            hpCurrent = if (hpMaxBoost > 0) char.hpCurrent + hpMaxBoost else char.hpCurrent
-                        )
                     }
                 }
 
@@ -359,8 +488,12 @@ internal object CommandDispatcher {
                         (m.target.equals(dmgType, ignoreCase = true) || m.target.equals("all", ignoreCase = true))
                 }
                 val dynamicResMatch = dynamicModifiers.any { m ->
-                    m.type.equals("damage_resistance", ignoreCase = true) &&
-                        (m.target.equals(dmgType, ignoreCase = true) || m.target.equals("all", ignoreCase = true))
+                    m.type.equals("damage_resistance", ignoreCase = true) && (
+                        m.target.equals(dmgType, ignoreCase = true) ||
+                            m.target.equals("all", ignoreCase = true) ||
+                            (isPhysicalDmg && m.target.equals("physical", ignoreCase = true)) ||
+                            (dmgType == "physical" && m.target.lowercase() in setOf("bludgeoning", "piercing", "slashing"))
+                        )
                 }
                 val hasExplicitImmunity = itemImmunitySource != null || dynamicImmMatch ||
                     char.immunities.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
@@ -420,7 +553,18 @@ internal object CommandDispatcher {
                     char = char.copy(usedSpellSlots = SpellSlotMap(updatedSlots))
                 }
 
-                char = char.copy(hpCurrent = newHp, tempHp = newTemp)
+                val aegisMod = char.activeModifiers?.find { it.sourceId.equals("armor-of-agathys", ignoreCase = true) }
+                val fireShieldMods = (char.activeModifiers ?: emptyArray()).filter { it.sourceId.equals("fire-shield", ignoreCase = true) }
+                var aegisExpired = false
+                if (aegisMod != null && newTemp == 0) {
+                    val withoutAegis = (char.activeModifiers ?: emptyArray()).filterNot {
+                        it.sourceId.equals("armor-of-agathys", ignoreCase = true)
+                    }.toTypedArray()
+                    char = char.copy(hpCurrent = newHp, tempHp = newTemp, activeModifiers = withoutAegis)
+                    aegisExpired = true
+                } else {
+                    char = char.copy(hpCurrent = newHp, tempHp = newTemp)
+                }
 
                 if (massiveDamageDeath) {
                     char = dropConcentrationAndRage(char, dropConc = true, dropRage = true)
@@ -443,6 +587,18 @@ internal object CommandDispatcher {
                     } else {
                         if (resistReason != null) add("$resistReason halved damage")
                         if (hasExplicitVulnerability) add("Vulnerability (${dmgType.replaceFirstChar { it.uppercase() }}) doubled damage")
+                    }
+                    if (aegisMod != null && isAttackDamage && rawDmg > 0) {
+                        val retDmg = aegisMod.modifier.value ?: 5
+                        add("Armor of Agathys: Melee attacker takes $retDmg Cold damage!")
+                    }
+                    if (aegisExpired) add("Armor of Agathys ended (Temp HP depleted)")
+                    if (fireShieldMods.isNotEmpty() && isAttackDamage && rawDmg > 0) {
+                        val isChill = fireShieldMods.any {
+                            it.modifier.target.equals("fire_shield_chill", ignoreCase = true) ||
+                                (it.modifier.type.equals("damage_resistance", ignoreCase = true) && it.modifier.target.equals("fire", ignoreCase = true))
+                        }
+                        add("Fire Shield: Melee attacker within 5 ft. takes 2d8 ${if (isChill) "Cold" else "Fire"} damage!")
                     }
                     if (relentlessTriggered) add("Relentless Endurance Triggered (1 HP instead of 0)!")
                     if (massiveDamageDeath) add("MASSIVE DAMAGE — INSTANT DEATH (3/3 Death Save Failures)!")
@@ -982,6 +1138,61 @@ internal object CommandDispatcher {
                 }
                 char = char.copy(activeModifiers = remaining, conditions = updatedConditions)
                 logEvent("resource", "Deactivated Effect", "Ended active effect: $sourceId")
+            }
+
+            "SWITCH_EFFECT_VARIANT" -> {
+                val sourceId = (command.targetId ?: return EngineResult(char, preSheet)).lowercase()
+                val currentMods = (char.activeModifiers ?: emptyArray()).toList()
+                val others = currentMods.filterNot { it.sourceId.equals(sourceId, ignoreCase = true) }
+                when (sourceId) {
+                    "fire-shield" -> {
+                        val currentlyChill = currentMods.any {
+                            it.sourceId.equals("fire-shield", ignoreCase = true) &&
+                                (it.modifier.target.equals("fire_shield_chill", ignoreCase = true) ||
+                                    (it.modifier.type.equals("damage_resistance", ignoreCase = true) && it.modifier.target.equals("fire", ignoreCase = true)))
+                        }
+                        val nextChill = when (command.textValue?.lowercase()) {
+                            "chill" -> true
+                            "warm" -> false
+                            else -> !currentlyChill
+                        }
+                        val nextMods = if (nextChill) {
+                            listOf(
+                                ActiveModifier("fire-shield", "Fire Shield (Chill)", Modifier(type = "damage_resistance", target = "fire", value = 1, duration = "manual_disable"), "manual_disable"),
+                                ActiveModifier("fire-shield", "Fire Shield (Chill)", Modifier(type = "state", target = "fire_shield_chill", value = 1, duration = "manual_disable"), "manual_disable")
+                            )
+                        } else {
+                            listOf(
+                                ActiveModifier("fire-shield", "Fire Shield (Warm)", Modifier(type = "damage_resistance", target = "cold", value = 1, duration = "manual_disable"), "manual_disable"),
+                                ActiveModifier("fire-shield", "Fire Shield (Warm)", Modifier(type = "state", target = "fire_shield_warm", value = 1, duration = "manual_disable"), "manual_disable")
+                            )
+                        }
+                        char = char.copy(activeModifiers = (others + nextMods).toTypedArray())
+                        logEvent(
+                            "spell_cast",
+                            "Switched Fire Shield Variant",
+                            if (nextChill) "Chill Shield: Fire Resistance + 2d8 Cold melee retaliation" else "Warm Shield: Cold Resistance + 2d8 Fire melee retaliation"
+                        )
+                    }
+                    "protection-from-energy" -> {
+                        val cycle = listOf("fire", "cold", "lightning", "acid", "thunder")
+                        val currElem = currentMods.find {
+                            it.sourceId.equals("protection-from-energy", ignoreCase = true) &&
+                                it.modifier.type.equals("damage_resistance", ignoreCase = true)
+                        }?.modifier?.target?.lowercase()
+                        val requested = command.textValue?.lowercase()?.takeIf { it in cycle }
+                        val nextElem = requested ?: cycle[((cycle.indexOf(currElem) + 1) % cycle.size)]
+                        val elemLabel = nextElem.replaceFirstChar { it.uppercase() }
+                        val nextMod = ActiveModifier(
+                            "protection-from-energy",
+                            "Protection from Energy ($elemLabel)",
+                            Modifier(type = "damage_resistance", target = nextElem, value = 1, duration = "concentration"),
+                            "concentration"
+                        )
+                        char = char.copy(activeModifiers = (others + nextMod).toTypedArray())
+                        logEvent("spell_cast", "Switched Protection from Energy", "Resistance changed to $elemLabel damage")
+                    }
+                }
             }
 
             "TOGGLE_CONDITION" -> {

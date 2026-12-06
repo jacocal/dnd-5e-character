@@ -322,8 +322,12 @@ object GameEngine {
             }
 
             // 2024 PHB p. 12: Advantage and Disadvantage cancel out to NORMAL
+            val hasForesightBuff = char.activeModifiers?.any {
+                it.sourceId.equals("foresight", ignoreCase = true) ||
+                    it.modifier.target.equals("foresight", ignoreCase = true)
+            } == true
             val hasDisadv = isPoisoned || isFrightened || (key == "stealth" && stealthDisadvFromArmor) || (hasArmorPenalty && (ability == "str" || ability == "dex"))
-            val hasAdv = (isRaging && ability == "str") || (isChampionFighter3Plus && key == "athletics")
+            val hasAdv = (isRaging && ability == "str") || (isChampionFighter3Plus && key == "athletics") || hasForesightBuff
             val advState = when {
                 hasAdv && hasDisadv -> "NORMAL"
                 hasDisadv -> "DISADVANTAGE"
@@ -398,8 +402,14 @@ object GameEngine {
             if (isProficient) total += pb
 
             val autoFail = isParalyzedOrStunnedOrUnconscious && (ab == "str" || ab == "dex")
+            val hasBuffSaveAdv = char.activeModifiers?.any { am ->
+                am.sourceId.equals("foresight", ignoreCase = true) ||
+                    am.modifier.target.equals("foresight", ignoreCase = true) ||
+                    (am.modifier.type.equals("save_advantage", ignoreCase = true) &&
+                        (am.modifier.target.equals(ab, ignoreCase = true) || am.modifier.target.equals("all", ignoreCase = true)))
+            } == true
             val hasSaveDisadv = (isRestrained && ab == "dex") || (hasArmorPenalty && (ab == "str" || ab == "dex"))
-            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha"))
+            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha")) || hasBuffSaveAdv
             val advState = when {
                 hasSaveAdv && hasSaveDisadv -> "NORMAL"
                 hasSaveDisadv -> "DISADVANTAGE"
@@ -644,11 +654,17 @@ object GameEngine {
                 inv.equipped && (inv.item.strengthRequirement ?: 0) > (effScoreMap["str"] ?: 10)
             }
         ) 10 else 0
-        val rawSpeed = if (activeWildShape != null) {
+        val rawSpeedBase = if (activeWildShape != null) {
             ModifierCalculator.calculateStatWithModifiers(activeWildShape.speedFt, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed
         } else {
             ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed - heavyArmorStrPenalty
         }
+        val speedMultiplier = (char.activeModifiers ?: emptyArray())
+            .filter { it.modifier.type.equals("speed_multiplier", ignoreCase = true) }
+            .mapNotNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() }
+            .filter { it > 1 }
+            .maxOrNull() ?: 1
+        val rawSpeed = rawSpeedBase * speedMultiplier
         val speed = if (isGrappled || isRestrained || isParalyzedOrStunnedOrUnconscious || char.exhaustion >= 6) {
             0
         } else {

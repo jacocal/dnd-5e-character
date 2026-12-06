@@ -285,6 +285,54 @@ object RollResolver {
         val isIncapacitated = activeCondIdsGlobal.any {
             it in setOf("incapacitated", "unconscious", "paralyzed", "stunned", "petrified")
         }
+        val hasForesight = char.activeModifiers?.any {
+            it.sourceId.equals("foresight", ignoreCase = true) ||
+                it.modifier.target.equals("foresight", ignoreCase = true)
+        } == true
+        val hasBeaconOfHope = char.activeModifiers?.any {
+            it.sourceId.equals("beacon-of-hope", ignoreCase = true) ||
+                it.modifier.target.equals("beacon_of_hope", ignoreCase = true)
+        } == true
+
+        fun resolveAttackConditionAdvDisadv(): Pair<String, String> {
+            var condAdv = "NORMAL"
+            var condDisadv = "NORMAL"
+            if (activeCondIdsGlobal.contains("blinded")) {
+                triggeredEffects.add("Blinded (Condition): Disadvantage on attack roll!")
+                condDisadv = "DISADVANTAGE"
+            }
+            if (activeCondIdsGlobal.contains("poisoned")) {
+                triggeredEffects.add("Poisoned (Condition): Disadvantage on attack roll!")
+                condDisadv = "DISADVANTAGE"
+            }
+            if (activeCondIdsGlobal.contains("prone")) {
+                triggeredEffects.add("Prone (Condition): Disadvantage on attack roll!")
+                condDisadv = "DISADVANTAGE"
+            }
+            if (activeCondIdsGlobal.contains("restrained")) {
+                triggeredEffects.add("Restrained (Condition): Disadvantage on attack roll!")
+                condDisadv = "DISADVANTAGE"
+            }
+            if (activeCondIdsGlobal.contains("frightened")) {
+                triggeredEffects.add("Frightened (Condition): Disadvantage on attack roll (while source of fear is in sight)!")
+                condDisadv = "DISADVANTAGE"
+            }
+            if (activeCondIdsGlobal.contains("invisible")) {
+                triggeredEffects.add("Invisible (Condition): Advantage on attack roll!")
+                condAdv = "ADVANTAGE"
+            }
+            if (hasForesight) {
+                triggeredEffects.add("Foresight (Spell): Advantage on attack roll!")
+                condAdv = "ADVANTAGE"
+            }
+            if (activeCondIdsGlobal.contains("grappled")) {
+                triggeredEffects.add("Grappled (2024 Condition): Disadvantage on attacks against targets other than your grappler.")
+            }
+            if (activeCondIdsGlobal.contains("charmed")) {
+                triggeredEffects.add("Charmed (Condition): You cannot attack the charmer.")
+            }
+            return Pair(condAdv, condDisadv)
+        }
 
         when (rollTypeLower) {
             "skill" -> {
@@ -294,7 +342,16 @@ object RollResolver {
                 }
                 val mod = skill?.total ?: 0
                 val title = "${skill?.name ?: request.targetId} Check"
-                val adv = combineAdvantage(request.advantageMode, skill?.advantageState, riderAdvMode)
+                if (activeCondIdsGlobal.contains("blinded") && skill?.key in setOf("perception", "investigation")) {
+                    triggeredEffects.add("Blinded (Condition): Automatically fail checks that require sight!")
+                }
+                if (activeCondIdsGlobal.contains("deafened") && skill?.key == "perception") {
+                    triggeredEffects.add("Deafened (Condition): Automatically fail checks that require hearing!")
+                }
+                if (hasForesight) {
+                    triggeredEffects.add("Foresight (Spell): Advantage on ability check!")
+                }
+                val adv = combineAdvantage(request.advantageMode, skill?.advantageState, riderAdvMode, if (hasForesight) "ADVANTAGE" else "NORMAL")
                 val (d20Rolls, rawChosenD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
 
                 val chosenD20 = if (hasReliableTalent && (skill?.isProficient == true || skill?.isExpertise == true) && rawChosenD20 <= 9) {
@@ -408,13 +465,20 @@ object RollResolver {
                 }
                 // 2024 PHB Initiative Conditions: Invisible -> Advantage; Incapacitated / Surprised -> Disadvantage
                 val isInvisible = activeCondIdsGlobal.contains("invisible")
-                val isSurprisedOrIncap = activeCondIdsGlobal.any { it in setOf("surprised", "incapacitated", "paralyzed", "stunned", "unconscious", "petrified") }
+                val isSurprisedOrIncap = activeCondIdsGlobal.any {
+                    it in setOf("incapacitated", "paralyzed", "stunned", "unconscious", "petrified") ||
+                        (!hasForesight && it == "surprised")
+                }
                 val hasFeralInstinct = (char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0) >= 7
                 val hasRemarkableAthlete = char.classes?.any {
                     it.classId.equals("fighter", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("champion", ignoreCase = true) == true)
                 } == true
                 val initAdvSource = if (isInit) {
                     when {
+                        hasForesight -> {
+                            triggeredEffects.add("Foresight (Spell): Advantage on Initiative roll (and cannot be Surprised)!")
+                            "ADVANTAGE"
+                        }
                         hasFeralInstinct -> {
                             triggeredEffects.add("Feral Instinct (Barbarian Lv 7+): Advantage on Initiative roll!")
                             "ADVANTAGE"
@@ -429,6 +493,9 @@ object RollResolver {
                         }
                         else -> "NORMAL"
                     }
+                } else if (hasForesight) {
+                    triggeredEffects.add("Foresight (Spell): Advantage on ability check!")
+                    "ADVANTAGE"
                 } else "NORMAL"
                 val initDisadvSource = if (isInit && isSurprisedOrIncap) {
                     triggeredEffects.add("Surprised / Incapacitated (2024 PHB): Disadvantage on Initiative roll!")
@@ -488,7 +555,8 @@ object RollResolver {
                     triggeredEffects.add("Armor Proficiency Penalty: Disadvantage on $attackAbil attack roll while wearing non-proficient armor!")
                     "DISADVANTAGE"
                 } else "NORMAL"
-                val weaponAdv = combineAdvantage(request.advantageMode, armorDisadv, riderAdvMode)
+                val (condAtkAdv, condAtkDisadv) = resolveAttackConditionAdvDisadv()
+                val weaponAdv = combineAdvantage(request.advantageMode, armorDisadv, riderAdvMode, condAtkAdv, condAtkDisadv)
                 val (d20Rolls, chosenD20) = rollD20(weaponAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
                 val isCrit = chosenD20 >= critThreshold
                 if (isCrit && chosenD20 < 20) {
@@ -833,7 +901,12 @@ object RollResolver {
                     triggeredEffects.add("Innate Sorcery (Sorcerer): Granted Advantage on Sorcerer spell attack roll & +1 Spell Save DC!")
                     "ADVANTAGE"
                 } else "NORMAL"
-                val spellAdvantage = combineAdvantage(request.advantageMode, innateAdv, riderAdvMode)
+                val (spellCondAdv, spellCondDisadv) = if (actionType == "attack") {
+                    resolveAttackConditionAdvDisadv()
+                } else {
+                    Pair("NORMAL", "NORMAL")
+                }
+                val spellAdvantage = combineAdvantage(request.advantageMode, innateAdv, riderAdvMode, spellCondAdv, spellCondDisadv)
 
                 var d20Rolls: Array<Int> = emptyArray()
                 var chosenD20: Int? = null
@@ -864,6 +937,9 @@ object RollResolver {
 
                 val damageParts = mutableListOf<DamageBreakdownPart>()
                 var totalHealing = 0
+                var totalTempHp = 0
+                val spellIdLower = (spell?.id ?: lookupSpellId).lowercase()
+                val isTempHpOnlySpell = spellIdLower in setOf("false-life", "armor-of-agathys", "power-word-fortify", "heroism")
                 val isMissedAttack = actionType == "attack" && isSpellHit == false
 
                 if (isItemSpell) {
@@ -886,7 +962,7 @@ object RollResolver {
                 }
 
                 // Damage Calculation (Base + Cantrip Scaling + Upcast Scaling + Class/Item/Active Modifiers + Optional SpellMod Toggle + Riders)
-                if (!isMissedAttack || isEvokerPotentCantrip) {
+                if (!isTempHpOnlySpell && (!isMissedAttack || isEvokerPotentCantrip)) {
                     val effectiveDamageList: List<SpellDamagePart> = mech?.damage?.toList()?.takeIf { it.isNotEmpty() }
                         ?: matchedAction?.baseDamageDice?.let { diceStr ->
                             listOf(
@@ -1062,10 +1138,34 @@ object RollResolver {
                     }
                 }
 
-                // Healing Calculation (+ Healer Feat reroll 1s + globalSpellHeal + Life Cleric Disciple of Life)
-                val effectiveHealPart: SpellHealingPart? = mech?.healing ?: matchedAction?.healingDice?.let { hDice ->
-                    SpellHealingPart(dice = hDice, flatBonus = matchedAction.healingBonus, addSpellMod = false)
+                // Temporary HP Spells (2024 PHB: Grant Temp HP, NEVER heal real HP!)
+                when (spellIdLower) {
+                    "false-life" -> {
+                        val flRolled = rollDice(DiceSpec(2, 4), isCritical = false, request.diceMode, physicalQueue)
+                        val flBonus = 4 + (5 * upcastLevels)
+                        totalTempHp = max(1, flRolled.sum() + flBonus)
+                        triggeredEffects.add("False Life (Lvl $castSlotLevel): Rolled 2d4 [${flRolled.joinToString("+")}] + $flBonus → Granted +$totalTempHp Temporary HP!")
+                    }
+                    "armor-of-agathys" -> {
+                        totalTempHp = 5 * max(1, castSlotLevel)
+                        triggeredEffects.add("Armor of Agathys (Lvl $castSlotLevel): Granted +$totalTempHp Temporary HP & $totalTempHp Cold melee retaliation while Temp HP persists!")
+                    }
+                    "power-word-fortify" -> {
+                        totalTempHp = 120
+                        triggeredEffects.add("Power Word Fortify: Granted 120 Temporary HP pool!")
+                    }
+                    "heroism" -> {
+                        totalTempHp = max(1, spellMod)
+                        triggeredEffects.add("Heroism: Granted +$totalTempHp Temporary HP ($spellAbil mod) & immune to Frightened while concentrating!")
+                    }
                 }
+
+                // Healing Calculation (+ Healer Feat reroll 1s + Beacon of Hope Max Dice + globalSpellHeal + Life Cleric Disciple of Life)
+                val effectiveHealPart: SpellHealingPart? = if (isTempHpOnlySpell) null else (
+                    mech?.healing ?: matchedAction?.healingDice?.let { hDice ->
+                        SpellHealingPart(dice = hDice, flatBonus = matchedAction.healingBonus, addSpellMod = false)
+                    }
+                    )
                 effectiveHealPart?.let { healPart ->
                     val baseSpec = parseDice(healPart.dice)
                     val perSlotHeal = max(1, mech?.upcast?.perSlotLevel ?: 1)
@@ -1091,15 +1191,20 @@ object RollResolver {
                     val flat = healPart.flatBonus + upcastFlat + (if (inherentSpellModOnHeal) spellMod else 0) + globalSpellHeal + discipleBonus
                     val rolled = if (baseSpec != null) {
                         val combined = DiceSpec(baseSpec.count + upcastDiceCount, baseSpec.sides)
-                        rollDice(
-                            combined,
-                            isCritical = false,
-                            request.diceMode,
-                            physicalQueue,
-                            rerollOnes = hasHealerFeat,
-                            triggeredEffects = triggeredEffects,
-                            rerollSourceLabel = "Healer (Origin Feat)"
-                        ).toTypedArray()
+                        if (hasBeaconOfHope) {
+                            triggeredEffects.add("Beacon of Hope (Spell): Maximized all healing dice (${combined.count}×${combined.sides})!")
+                            Array(combined.count) { combined.sides }
+                        } else {
+                            rollDice(
+                                combined,
+                                isCritical = false,
+                                request.diceMode,
+                                physicalQueue,
+                                rerollOnes = hasHealerFeat,
+                                triggeredEffects = triggeredEffects,
+                                rerollSourceLabel = "Healer (Origin Feat)"
+                            ).toTypedArray()
+                        }
                     } else emptyArray()
                     totalHealing = max(1, rolled.sum() + flat)
                 }
@@ -1155,6 +1260,7 @@ object RollResolver {
                     summaryParts.add("Damage: $totalDamage ($dmgDetail)")
                 }
                 if (totalHealing > 0) summaryParts.add("Healing: $totalHealing HP")
+                if (totalTempHp > 0) summaryParts.add("Temp HP: +$totalTempHp")
                 if (resolvedConcentration) summaryParts.add("Concentrating on $title")
 
                 return RollOutcome(
@@ -1177,6 +1283,7 @@ object RollResolver {
                     damageParts = damageParts.toTypedArray(),
                     totalDamage = totalDamage,
                     totalHealing = totalHealing,
+                    totalTempHp = totalTempHp,
                     consumedSlotLevel = consumedSlot,
                     consumedPactSlot = consumedPact,
                     consumedFreeCastSlotId = consumedFreeSlotId,
@@ -1227,7 +1334,12 @@ object RollResolver {
                     triggeredEffects.add("Innate Sorcery (Sorcerer): Granted Advantage on Sorcerer spell attack roll & +1 Spell Save DC!")
                     "ADVANTAGE"
                 } else "NORMAL"
-                val concAdvantage = combineAdvantage(request.advantageMode, innateAdv, riderAdvMode)
+                val (concCondAdv, concCondDisadv) = if (actionType == "attack") {
+                    resolveAttackConditionAdvDisadv()
+                } else {
+                    Pair("NORMAL", "NORMAL")
+                }
+                val concAdvantage = combineAdvantage(request.advantageMode, innateAdv, riderAdvMode, concCondAdv, concCondDisadv)
 
                 var d20Rolls: Array<Int> = emptyArray()
                 var chosenD20: Int? = null
@@ -1254,10 +1366,11 @@ object RollResolver {
                 val isMissedAttack = actionType == "attack" && isHit == false
                 val damageParts = mutableListOf<DamageBreakdownPart>()
                 var totalHealing = 0
+                var totalTempHp = 0
 
                 triggeredEffects.add("Active Concentration (${spec?.castingTime ?: matchedAction?.castingTime ?: "Ongoing"}): 0 Spell Slots expended; Concentration maintained.")
 
-                if (!isMissedAttack && actionType != "heal") {
+                if (!isMissedAttack && actionType != "heal" && actionType != "temp_hp") {
                     val diceStr = if (spec != null) {
                         CombatRules.scaleConcentrationDice(spec, baseLevel, castSlotLevel)
                     } else {
@@ -1350,23 +1463,32 @@ object RollResolver {
                     }
                 }
 
-                // Direct Healing (Aura of Vitality)
+                // Direct Healing (Aura of Vitality) & Temp HP (Heroism)
                 val healDiceStr = spec?.healingDice ?: matchedAction?.healingDice
                 if (actionType == "heal" && !healDiceStr.isNullOrBlank()) {
                     val hSpec = parseDice(healDiceStr)
                     if (hSpec != null) {
-                        val rolled = rollDice(
-                            hSpec,
-                            isCritical = false,
-                            request.diceMode,
-                            physicalQueue,
-                            rerollOnes = hasHealerFeat,
-                            triggeredEffects = triggeredEffects,
-                            rerollSourceLabel = "Healer (Origin Feat)"
-                        ).toTypedArray()
+                        val rolled = if (hasBeaconOfHope) {
+                            triggeredEffects.add("Beacon of Hope (Spell): Maximized all healing dice (${hSpec.count}×${hSpec.sides})!")
+                            Array(hSpec.count) { hSpec.sides }
+                        } else {
+                            rollDice(
+                                hSpec,
+                                isCritical = false,
+                                request.diceMode,
+                                physicalQueue,
+                                rerollOnes = hasHealerFeat,
+                                triggeredEffects = triggeredEffects,
+                                rerollSourceLabel = "Healer (Origin Feat)"
+                            ).toTypedArray()
+                        }
                         totalHealing = max(1, rolled.sum() + (matchedAction?.healingBonus ?: 0))
                         triggeredEffects.add("$title: Restored +$totalHealing HP ([${rolled.joinToString("+")}])!")
                     }
+                }
+                if (actionType == "temp_hp") {
+                    totalTempHp = max(1, spellMod)
+                    triggeredEffects.add("$title: Granted +$totalTempHp Temporary HP ($spellAbil mod)!")
                 }
 
                 val summaryParts = mutableListOf<String>()
@@ -1394,6 +1516,7 @@ object RollResolver {
                     summaryParts.add("Damage: $totalDamage ($dmgDetail)")
                 }
                 if (totalHealing > 0) summaryParts.add("Healing: +$totalHealing HP")
+                if (totalTempHp > 0) summaryParts.add("Temp HP: +$totalTempHp")
 
                 return RollOutcome(
                     rollType = "concentration",
@@ -1415,6 +1538,7 @@ object RollResolver {
                     damageParts = damageParts.toTypedArray(),
                     totalDamage = totalDamage,
                     totalHealing = totalHealing,
+                    totalTempHp = totalTempHp,
                     consumedSlotLevel = null,
                     consumedPactSlot = false,
                     consumedFreeCastSlotId = null,
@@ -1446,7 +1570,15 @@ object RollResolver {
                     triggeredEffects.add("Durable (2024 Feat): Advantage on Death Saving Throw!")
                     "ADVANTAGE"
                 } else "NORMAL"
-                val deathAdv = combineAdvantage(request.advantageMode, durableAdv, riderAdvMode)
+                val beaconDeathAdv = if (hasBeaconOfHope) {
+                    triggeredEffects.add("Beacon of Hope (Spell): Advantage on Death Saving Throw!")
+                    "ADVANTAGE"
+                } else "NORMAL"
+                val foresightDeathAdv = if (hasForesight) {
+                    triggeredEffects.add("Foresight (Spell): Advantage on Death Saving Throw!")
+                    "ADVANTAGE"
+                } else "NORMAL"
+                val deathAdv = combineAdvantage(request.advantageMode, durableAdv, beaconDeathAdv, foresightDeathAdv, riderAdvMode)
 
                 val deathMod = disciplinedBonus - exhPenalty
                 val (d20Rolls, chosenD20) = rollD20(deathAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
@@ -1575,8 +1707,15 @@ object RollResolver {
                 val dmgFlat = if (useSec) comp!!.secondaryDamageBonus else (comp?.damageBonus ?: 2)
                 val dmgType = if (useSec) (comp!!.secondaryDamageType ?: "physical") else (comp?.damageType ?: "physical")
 
+                val (wsCondAdv, wsCondDisadv) = if (isWildShape) {
+                    resolveAttackConditionAdvDisadv()
+                } else {
+                    Pair("NORMAL", "NORMAL")
+                }
+                val compAdv = combineAdvantage(request.advantageMode, riderAdvMode, wsCondAdv, wsCondDisadv)
+
                 val (d20Rolls, chosenD20) = rollD20(
-                    effectiveAdvantage,
+                    compAdv,
                     request.diceMode,
                     request.physicalD20Rolls,
                     hasHalflingLucky = isWildShape && hasHalflingLucky,
@@ -1665,7 +1804,7 @@ object RollResolver {
                     targetId = request.targetId,
                     title = "$compName: $atkName",
                     diceMode = request.diceMode,
-                    advantageMode = effectiveAdvantage,
+                    advantageMode = compAdv,
                     d20Rolls = d20Rolls,
                     chosenD20 = chosenD20,
                     isCriticalHit = isCrit,

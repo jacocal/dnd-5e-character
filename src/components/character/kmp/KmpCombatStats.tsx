@@ -66,6 +66,13 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
         out.push({ type: "cold", source: "Draconic Resistance" });
     }
 
+    for (const am of activeMods) {
+        const m = am?.modifier;
+        if (String(m?.type || "").toLowerCase() === "damage_resistance" && m?.target) {
+            out.push({ type: String(m.target).toLowerCase(), source: am.sourceName || am.sourceId || "Active Effect" });
+        }
+    }
+
     for (const tr of character?.traits || []) {
         for (const m of tr?.modifiers || []) {
             if (String(m?.type || "").toLowerCase() === "damage_resistance" && m?.target) {
@@ -74,6 +81,23 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
         }
     }
 
+    const seen = new Set<string>();
+    return out.filter((entry) => {
+        const key = `${entry.type}:${entry.source}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+}
+
+function getAutomaticImmunities(character: any): Array<{ type: string; source: string }> {
+    const out: Array<{ type: string; source: string }> = [];
+    for (const am of character?.activeModifiers || []) {
+        const m = am?.modifier;
+        if (String(m?.type || "").toLowerCase() === "damage_immunity" && m?.target) {
+            out.push({ type: String(m.target).toLowerCase(), source: am.sourceName || am.sourceId || "Active Effect" });
+        }
+    }
     const seen = new Set<string>();
     return out.filter((entry) => {
         const key = `${entry.type}:${entry.source}`;
@@ -107,11 +131,13 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
     if (!character) return null;
 
     const autoResistances = getAutomaticResistances(character, state?.resolvedConditions || []);
+    const autoImmunities = getAutomaticImmunities(character);
     const customResistances: string[] = Array.isArray(character.resistances) ? character.resistances : [];
     const customImmunities: string[] = Array.isArray(character.immunities) ? character.immunities : [];
     const customVulnerabilities: string[] = Array.isArray(character.vulnerabilities) ? character.vulnerabilities : [];
     const hasAnyDefenses =
         autoResistances.length > 0 ||
+        autoImmunities.length > 0 ||
         customResistances.length > 0 ||
         customImmunities.length > 0 ||
         customVulnerabilities.length > 0;
@@ -338,6 +364,16 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                                 >
                                     <span className="text-[9px] uppercase opacity-75">Res</span>
                                     {r.type}
+                                </span>
+                            ))}
+                            {autoImmunities.map((im) => (
+                                <span
+                                    key={`auto-imm-${im.type}-${im.source}`}
+                                    title={`Automatic Immunity (${im.source})`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold capitalize bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/30"
+                                >
+                                    <span className="text-[9px] uppercase opacity-75">Imm</span>
+                                    {im.type}
                                 </span>
                             ))}
                             {customResistances.map((t) => (

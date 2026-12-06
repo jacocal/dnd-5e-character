@@ -180,6 +180,7 @@ data class RollOutcome(
     val damageParts: Array<DamageBreakdownPart> = emptyArray(),
     val totalDamage: Int = 0,
     val totalHealing: Int = 0,
+    val totalTempHp: Int = 0,
     val consumedSlotLevel: Int? = null,
     val consumedPactSlot: Boolean = false,
     val consumedFreeCastSlotId: String? = null,

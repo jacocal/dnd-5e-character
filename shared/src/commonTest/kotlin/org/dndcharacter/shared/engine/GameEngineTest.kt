@@ -2279,4 +2279,306 @@ class GameEngineTest {
         )
         assertTrue(bcConc.sheet.availableRiders.any { it.id == "conc-bestow-curse" && it.dice == "1d8" })
     }
+
+    @Test
+    fun testConditionAttackAdvantageDisadvantage() {
+        val longsword = Item(
+            id = "longsword", name = "Longsword", type = "Martial Melee Weapon", category = "weapon",
+            damageDice = "1d8", damageType = "slashing", tags = arrayOf("weapon:martial", "weapon:melee")
+        )
+        val fireBolt = Spell(
+            id = "fire-bolt", name = "Fire Bolt", level = 0, school = "Evocation",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "attack", damage = arrayOf(SpellDamagePart(dice = "1d10", type = "fire")))
+        )
+        val fighterClass = RuleClass(
+            id = "fighter", name = "Fighter", hitDie = 10,
+            savingThrows = arrayOf("STR", "CON"),
+            weaponProficiencies = arrayOf("Simple", "Martial")
+        )
+        val druidClass = RuleClass(
+            id = "druid", name = "Druid", hitDie = 8,
+            savingThrows = arrayOf("INT", "WIS"),
+            spellcastingAbility = "WIS", spellcastingType = "full"
+        )
+        val condDefs = listOf("blinded", "poisoned", "prone", "restrained", "frightened", "invisible", "grappled").map {
+            RuleCondition(id = it, name = it.replaceFirstChar { c -> c.uppercase() }, description = it)
+        }.toTypedArray()
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(fighterClass, druidClass),
+            items = arrayOf(longsword),
+            spells = arrayOf(fireBolt),
+            conditions = condDefs
+        )
+
+        val baseHero = Character(
+            id = 401, name = "Lae'zel", raceId = "human", level = 5, str = 16, hpCurrent = 45, hpMax = 45,
+            classes = arrayOf(CharacterClass(characterId = 401, classId = "fighter", level = 5, hitDie = 10)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 401, itemId = "longsword", quantity = 1, equipped = true, item = longsword)),
+            spells = arrayOf(CharacterSpell(characterId = 401, spellId = "fire-bolt", prepared = true, spell = fireBolt))
+        )
+
+        // 1. Each of Blinded, Poisoned, Prone, Restrained, Frightened imposes DISADVANTAGE on weapon AND spell attacks
+        for (condId in listOf("blinded", "poisoned", "prone", "restrained", "frightened")) {
+            val afflicted = baseHero.copy(
+                conditions = arrayOf(CharacterCondition(id = 1, characterId = 401, conditionId = condId, conditionName = condId))
+            )
+            val sheet = GameEngine.resolve(afflicted, catalog)
+            val wpnRoll = RollResolver.executeRoll(
+                sheet,
+                RollRequest(rollType = "weapon_attack", targetId = "longsword", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(18, 6), physicalDamageRolls = arrayOf(5))
+            )
+            assertEquals("DISADVANTAGE", wpnRoll.advantageMode, "$condId must impose DISADVANTAGE on weapon attacks")
+            assertEquals(6, wpnRoll.chosenD20)
+
+            val spRoll = RollResolver.executeRoll(
+                sheet,
+                RollRequest(rollType = "spell", targetId = "fire-bolt", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(19, 4), physicalDamageRolls = arrayOf(7))
+            )
+            assertEquals("DISADVANTAGE", spRoll.advantageMode, "$condId must impose DISADVANTAGE on spell attacks")
+            assertEquals(4, spRoll.chosenD20)
+        }
+
+        // 2. Invisible grants ADVANTAGE on attacks; Invisible + Poisoned cancel out to NORMAL (2024 PHB p. 12)
+        val invisibleHero = baseHero.copy(
+            conditions = arrayOf(CharacterCondition(id = 1, characterId = 401, conditionId = "invisible", conditionName = "Invisible"))
+        )
+        val invRoll = RollResolver.executeRoll(
+            GameEngine.resolve(invisibleHero, catalog),
+            RollRequest(rollType = "weapon_attack", targetId = "longsword", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(5, 17), physicalDamageRolls = arrayOf(6))
+        )
+        assertEquals("ADVANTAGE", invRoll.advantageMode)
+        assertEquals(17, invRoll.chosenD20)
+
+        val invAndPoisoned = baseHero.copy(
+            conditions = arrayOf(
+                CharacterCondition(id = 1, characterId = 401, conditionId = "invisible", conditionName = "Invisible"),
+                CharacterCondition(id = 2, characterId = 401, conditionId = "poisoned", conditionName = "Poisoned")
+            )
+        )
+        val cancelledRoll = RollResolver.executeRoll(
+            GameEngine.resolve(invAndPoisoned, catalog),
+            RollRequest(rollType = "weapon_attack", targetId = "longsword", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(12), physicalDamageRolls = arrayOf(6))
+        )
+        assertEquals("NORMAL", cancelledRoll.advantageMode)
+
+        // 3. Wild Shape Druid inherits Poisoned Disadvantage on Beast attacks
+        val wsDruid = Character(
+            id = 402, name = "Jaheira", raceId = "human", level = 4, wis = 16, hpCurrent = 30, hpMax = 30,
+            classes = arrayOf(CharacterClass(characterId = 402, classId = "druid", level = 4, hitDie = 8)),
+            conditions = arrayOf(CharacterCondition(id = 1, characterId = 402, conditionId = "poisoned", conditionName = "Poisoned")),
+            proficiencies = CharacterProficiencies(activeCompanionId = "ws-wolf")
+        )
+        val wsSheet = GameEngine.resolve(wsDruid, catalog)
+        val wsAtk = RollResolver.executeRoll(
+            wsSheet,
+            RollRequest(rollType = "companion_attack", targetId = "ws-wolf", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(17, 5), physicalDamageRolls = arrayOf(4))
+        )
+        assertEquals("DISADVANTAGE", wsAtk.advantageMode)
+        assertEquals(5, wsAtk.chosenD20)
+    }
+
+    @Test
+    fun testTempHpAndDefensiveBuffSpells() {
+        val wizardClass = RuleClass(
+            id = "wizard", name = "Wizard", hitDie = 6,
+            savingThrows = arrayOf("INT", "WIS"),
+            spellcastingAbility = "INT", spellcastingType = "full"
+        )
+        val clericClass = RuleClass(
+            id = "cleric", name = "Cleric", hitDie = 8,
+            savingThrows = arrayOf("WIS", "CHA"),
+            spellcastingAbility = "WIS", spellcastingType = "full"
+        )
+        // Simulate legacy un-reseeded rows too (empty appliesModifiers / legacy healing on false-life) to prove engine fallbacks!
+        val falseLife = Spell(
+            id = "false-life", name = "False Life", level = 1, school = "Necromancy",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "buff", healing = SpellHealingPart(dice = "2d4", flatBonus = 4, addSpellMod = false))
+        )
+        val armorOfAgathys = Spell(
+            id = "armor-of-agathys", name = "Armor of Agathys", level = 1, school = "Abjuration",
+            classes = arrayOf("wizard", "warlock"),
+            mechanics = SpellMechanics(actionType = "buff", damage = arrayOf(SpellDamagePart(dice = "0d0", flatBonus = 5, type = "cold")))
+        )
+        val heroism = Spell(
+            id = "heroism", name = "Heroism", level = 1, school = "Enchantment", isConcentration = true,
+            classes = arrayOf("cleric", "paladin", "bard"),
+            mechanics = SpellMechanics(actionType = "buff")
+        )
+        val haste = Spell(
+            id = "haste", name = "Haste", level = 3, school = "Transmutation", isConcentration = true,
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "save") // Legacy wrong actionType!
+        )
+        val barkskin = Spell(
+            id = "barkskin", name = "Barkskin", level = 2, school = "Transmutation",
+            classes = arrayOf("wizard", "druid"),
+            mechanics = SpellMechanics(actionType = "utility")
+        )
+        val fireShield = Spell(
+            id = "fire-shield", name = "Fire Shield", level = 4, school = "Evocation",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "utility")
+        )
+        val longstrider = Spell(
+            id = "longstrider", name = "Longstrider", level = 1, school = "Transmutation",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "utility")
+        )
+        val darkvisionSp = Spell(
+            id = "darkvision", name = "Darkvision", level = 2, school = "Transmutation",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "utility")
+        )
+        val stoneskin = Spell(
+            id = "stone-skin", name = "Stoneskin", level = 4, school = "Transmutation", isConcentration = true,
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "buff")
+        )
+        val wardingBond = Spell(
+            id = "warding-bond", name = "Warding Bond", level = 2, school = "Abjuration",
+            classes = arrayOf("cleric"),
+            mechanics = SpellMechanics(actionType = "utility")
+        )
+        val mindBlank = Spell(
+            id = "mind-blank", name = "Mind Blank", level = 8, school = "Abjuration",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "utility")
+        )
+        val beaconOfHope = Spell(
+            id = "beacon-of-hope", name = "Beacon of Hope", level = 3, school = "Abjuration", isConcentration = true,
+            classes = arrayOf("cleric"),
+            mechanics = SpellMechanics(actionType = "buff")
+        )
+        val cureWounds = Spell(
+            id = "cure-wounds", name = "Cure Wounds", level = 1, school = "Abjuration",
+            classes = arrayOf("cleric"),
+            mechanics = SpellMechanics(actionType = "heal", healing = SpellHealingPart(dice = "2d8", addSpellMod = true))
+        )
+        val foresight = Spell(
+            id = "foresight", name = "Foresight", level = 9, school = "Divination",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "utility")
+        )
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(wizardClass, clericClass),
+            spells = arrayOf(
+                falseLife, armorOfAgathys, heroism, haste, barkskin, fireShield,
+                longstrider, darkvisionSp, stoneskin, wardingBond, mindBlank,
+                beaconOfHope, cureWounds, foresight
+            )
+        )
+
+        val wizard = Character(
+            id = 410, name = "Elminster", raceId = "human", level = 17, int = 20, dex = 14, con = 14, hpCurrent = 60, hpMax = 100,
+            classes = arrayOf(CharacterClass(characterId = 410, classId = "wizard", level = 17, hitDie = 6)),
+            spells = catalog.spells.map { CharacterSpell(characterId = 410, spellId = it.id, prepared = true, spell = it) }.toTypedArray()
+        )
+
+        // 1. False Life (Lv 2): grants 2d4 + 4 + 5 Temp HP and NEVER heals real HP!
+        val flRes = GameEngine.dispatch(
+            wizard, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "spell", targetId = "false-life", slotLevel = 2, diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(3, 4))
+            )
+        )
+        assertEquals(0, flRes.lastRollOutcome?.totalHealing)
+        assertEquals(16, flRes.lastRollOutcome?.totalTempHp) // 3+4+4+5
+        assertEquals(60, flRes.character.hpCurrent) // Real HP untouched!
+        assertEquals(16, flRes.character.tempHp)
+
+        // 2. Armor of Agathys (Lv 3): 15 Temp HP + 15 Cold retaliation, persists on partial hit, auto-expires when Temp HP hits 0!
+        val aoaRes = GameEngine.dispatch(
+            wizard, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "armor-of-agathys", slotLevel = 3))
+        )
+        assertEquals(15, aoaRes.lastRollOutcome?.totalTempHp)
+        assertEquals(15, aoaRes.character.tempHp)
+        assertTrue(aoaRes.character.activeModifiers?.any { it.sourceId == "armor-of-agathys" && it.modifier.value == 15 } == true)
+
+        val partialHit = GameEngine.dispatch(aoaRes.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 6, damageType = "slashing"))
+        assertEquals(9, partialHit.character.tempHp)
+        assertTrue(partialHit.character.activeModifiers?.any { it.sourceId == "armor-of-agathys" } == true)
+        assertTrue(partialHit.events.any { it.summary.contains("15 Cold damage") })
+
+        val breakHit = GameEngine.dispatch(partialHit.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 12, damageType = "slashing"))
+        assertEquals(0, breakHit.character.tempHp)
+        assertFalse(breakHit.character.activeModifiers?.any { it.sourceId == "armor-of-agathys" } == true) // Auto-expired!
+
+        // 3. Haste: +2 AC (12 -> 14), 2x Speed (30 -> 60), ADVANTAGE on DEX save; all revert on drop Concentration!
+        val hasteRes = GameEngine.dispatch(
+            wizard, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "haste", slotLevel = 3))
+        )
+        assertEquals(14, hasteRes.sheet.combatStats.armorClass)
+        assertEquals(60, hasteRes.sheet.combatStats.speed)
+        assertEquals("ADVANTAGE", hasteRes.sheet.savingThrows.first { it.ability == "dex" }.advantageState)
+        val hasteDropped = GameEngine.dispatch(hasteRes.character, catalog, GameCommandPayload(type = "SET_CONCENTRATION", targetId = null))
+        assertEquals(12, hasteDropped.sheet.combatStats.armorClass)
+        assertEquals(30, hasteDropped.sheet.combatStats.speed)
+        assertEquals("NORMAL", hasteDropped.sheet.savingThrows.first { it.ability == "dex" }.advantageState)
+
+        // 4. Barkskin (AC floor 17), Longstrider (+10 ft.), Darkvision (150 ft.)
+        val barkRes = GameEngine.dispatch(wizard, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "barkskin", slotLevel = 2)))
+        assertEquals(17, barkRes.sheet.combatStats.armorClass)
+        val lsRes = GameEngine.dispatch(barkRes.character, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "longstrider", slotLevel = 1)))
+        assertEquals(40, lsRes.sheet.combatStats.speed)
+        val dvRes = GameEngine.dispatch(lsRes.character, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "darkvision", slotLevel = 2)))
+        assertEquals(150, dvRes.sheet.combatStats.darkvision)
+
+        // 5. Fire Shield: Warm Shield halves Cold; SWITCH_EFFECT_VARIANT to Chill halves Fire!
+        val fsRes = GameEngine.dispatch(wizard, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "fire-shield", slotLevel = 4)))
+        val coldHitWarm = GameEngine.dispatch(fsRes.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "cold"))
+        assertEquals(50, coldHitWarm.character.hpCurrent) // 20 halved to 10 (60 -> 50)
+        val chillRes = GameEngine.dispatch(fsRes.character, catalog, GameCommandPayload(type = "SWITCH_EFFECT_VARIANT", targetId = "fire-shield", textValue = "chill"))
+        val fireHitChill = GameEngine.dispatch(chillRes.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "fire"))
+        assertEquals(50, fireHitChill.character.hpCurrent) // 20 halved to 10
+
+        // 6. Stoneskin (halves physical) & Mind Blank (Psychic immunity -> 0 damage) & Foresight (Adv on all D20 Tests)
+        val stoneRes = GameEngine.dispatch(wizard, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "stone-skin", slotLevel = 4)))
+        val physHit = GameEngine.dispatch(stoneRes.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "physical"))
+        assertEquals(50, physHit.character.hpCurrent)
+        val mbRes = GameEngine.dispatch(wizard, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "mind-blank", slotLevel = 8)))
+        val psyHit = GameEngine.dispatch(mbRes.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 30, damageType = "psychic"))
+        assertEquals(60, psyHit.character.hpCurrent) // Immune -> 0 dmg!
+        val foreRes = GameEngine.dispatch(wizard, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "foresight", slotLevel = 9)))
+        assertEquals("ADVANTAGE", foreRes.sheet.savingThrows.first { it.ability == "str" }.advantageState)
+        assertEquals("ADVANTAGE", foreRes.sheet.skills.first { it.key == "perception" }.advantageState)
+
+        // 7. Cleric: Heroism (Temp HP + 0-slot follow-up), Warding Bond (+1 AC, +1 saves, Res all), Beacon of Hope (Max healing + Death Save Adv)
+        val cleric = Character(
+            id = 411, name = "Shadowheart", raceId = "human", level = 5, wis = 18, dex = 12, con = 14, hpCurrent = 15, hpMax = 38,
+            classes = arrayOf(CharacterClass(characterId = 411, classId = "cleric", level = 5, hitDie = 8)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 411, spellId = "heroism", prepared = true, spell = heroism),
+                CharacterSpell(characterId = 411, spellId = "warding-bond", prepared = true, spell = wardingBond),
+                CharacterSpell(characterId = 411, spellId = "beacon-of-hope", prepared = true, spell = beaconOfHope),
+                CharacterSpell(characterId = 411, spellId = "cure-wounds", prepared = true, spell = cureWounds)
+            )
+        )
+        val heroCast = GameEngine.dispatch(cleric, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "heroism", slotLevel = 1)))
+        assertEquals(4, heroCast.character.tempHp) // WIS +4
+        assertTrue(heroCast.sheet.actions.any { it.id == "concentration:heroism" })
+        val heroTick = GameEngine.dispatch(heroCast.character.copy(tempHp = 0), catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "concentration", targetId = "concentration:heroism")))
+        assertEquals(4, heroTick.character.tempHp)
+        assertNull(heroTick.lastRollOutcome?.consumedSlotLevel)
+
+        val wbCast = GameEngine.dispatch(cleric, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "warding-bond", slotLevel = 2)))
+        assertEquals(12, wbCast.sheet.combatStats.armorClass) // 11 base + 1 Warding Bond
+        assertEquals(5, GameEngine.dispatch(wbCast.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 10, damageType = "fire")).let { 15 - it.character.hpCurrent })
+
+        val bohCast = GameEngine.dispatch(cleric, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "beacon-of-hope", slotLevel = 3)))
+        assertEquals("ADVANTAGE", bohCast.sheet.savingThrows.first { it.ability == "wis" }.advantageState)
+        val maxHeal = GameEngine.dispatch(bohCast.character, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "cure-wounds", slotLevel = 1)))
+        // 2d8 maximized = 16 + 4 WIS = 20 HP!
+        assertEquals(20, maxHeal.lastRollOutcome?.totalHealing)
+        assertEquals(35, maxHeal.character.hpCurrent) // 15 + 20
+        val deathSaveBoh = RollResolver.executeRoll(bohCast.sheet, RollRequest(rollType = "death_save", targetId = "death_save", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(4, 15)))
+        assertEquals("ADVANTAGE", deathSaveBoh.advantageMode)
+        assertEquals(15, deathSaveBoh.chosenD20)
+    }
 }
