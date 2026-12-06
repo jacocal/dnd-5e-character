@@ -23,6 +23,7 @@ interface ActiveModifier {
         type: string;
         target: string;
         value?: number;
+        valueString?: string;
         condition?: string;
         duration?: string;
     };
@@ -273,6 +274,19 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                                                 if (m.target === "shillelagh") return "Spell Mod Force Club/Staff";
                                                 if (m.target === "sacred_weapon") return `+${m.value ?? 1} CHA to Hit`;
                                                 if (m.target === "vow_of_enmity") return "Adv vs Marked Target";
+                                                if (m.target === "dragons_breath_element") {
+                                                    const elem = String(m.valueString || "fire");
+                                                    return `15-ft. Cone (${elem.charAt(0).toUpperCase() + elem.slice(1)})`;
+                                                }
+                                                if (m.target === "enlarge_str_adv") return "+1d4 Wpn Dmg & Adv STR";
+                                                if (m.target === "reduce_str_disadv") return "-1d4 Wpn Dmg & Disadv STR";
+                                                if (m.target === "bane_debuff") return "-1d4 Enemy Attacks & Saves";
+                                                if (m.target === "searing_smite_burn")
+                                                    return `${m.value ?? 1}d6 Fire/turn (CON Save)`;
+                                                if (m.target === "regenerate_tick") return "+1 HP at start of turn";
+                                                if (m.target === "faithful_hound") return "4d8 Piercing Bite (DEX Save)";
+                                                if (m.target === "cordon_arrows_remaining")
+                                                    return `${m.value ?? 4} arrow${(m.value ?? 4) === 1 ? "" : "s"} left (1d6 DEX Save)`;
                                                 return `${m.target}${
                                                     m.value !== undefined && m.value !== 0
                                                         ? ` ${m.value > 0 ? `+${m.value}` : m.value}`
@@ -300,6 +314,58 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                                             title="Cycle Resistance Element (Fire / Cold / Lightning / Acid / Thunder)"
                                         >
                                             ⇄ Element
+                                        </button>
+                                    )}
+                                    {source.sourceId === "dragons-breath" && (
+                                        <button
+                                            type="button"
+                                            onClick={() => viewModel?.switchEffectVariant("dragons-breath")}
+                                            className="px-1.5 py-0.2 rounded bg-amber-600/20 hover:bg-amber-600/35 text-[9px] font-bold text-amber-800 dark:text-amber-200 border border-amber-500/40"
+                                            title="Cycle Dragon's Breath Element (Fire / Cold / Lightning / Acid / Poison)"
+                                        >
+                                            ⇄ Element
+                                        </button>
+                                    )}
+                                    {source.sourceId === "enlargereduce" && (
+                                        <button
+                                            type="button"
+                                            onClick={() => viewModel?.switchEffectVariant("enlargereduce")}
+                                            className="px-1.5 py-0.2 rounded bg-amber-600/20 hover:bg-amber-600/35 text-[9px] font-bold text-amber-800 dark:text-amber-200 border border-amber-500/40"
+                                            title="Toggle between Enlarge (+1d4 weapon damage, STR Adv) and Reduce (-1d4 weapon damage, STR Disadv)"
+                                        >
+                                            ⇄ Enlarge/Reduce
+                                        </button>
+                                    )}
+                                    {source.sourceId === "regenerate" && (
+                                        <button
+                                            type="button"
+                                            onClick={() => viewModel?.heal(1)}
+                                            className="px-1.5 py-0.2 rounded bg-emerald-600/20 hover:bg-emerald-600/35 text-[9px] font-bold text-emerald-800 dark:text-emerald-200 border border-emerald-500/40"
+                                            title="Regenerate: Restore +1 HP at the start of your turn"
+                                        >
+                                            ⚡ +1 HP
+                                        </button>
+                                    )}
+                                    {(source.sourceId === "searing-smite-burn" ||
+                                        source.sourceId === "mordenkainens-faithful-hound" ||
+                                        source.sourceId === "cordon-of-arrows") && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const ongoingId =
+                                                    source.sourceId === "searing-smite-burn"
+                                                        ? "ongoing:searing-smite"
+                                                        : `ongoing:${source.sourceId}`;
+                                                executeInstantRoll({
+                                                    rollType: "concentration",
+                                                    targetId: ongoingId,
+                                                    label: source.sourceName
+                                                });
+                                            }}
+                                            className="px-1.5 py-0.2 rounded bg-indigo-600/20 hover:bg-indigo-600/35 text-[9px] font-bold text-indigo-800 dark:text-indigo-200 border border-indigo-500/40"
+                                            title={`Trigger ${source.sourceName} (0 Spell Slots • Non-Concentration)`}
+                                        >
+                                            ⚡ Trigger
                                         </button>
                                     )}
                                     <Badge

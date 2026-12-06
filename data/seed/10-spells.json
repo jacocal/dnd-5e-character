@@ -2032,7 +2032,7 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "6d10 HP worth of creatures in a 15ft cone are Blinded",
+      "description": "2024 PHB: Dazzling lights flash in a 15-ft. Cone; each creature must succeed on a CON save or have the Blinded condition until the end of your next turn.",
       "classes": [
         "bard",
         "sorcerer",
@@ -2040,7 +2040,10 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "save",
+        "saveAbility": "CON",
+        "saveHalfDamage": false,
+        "appliesCondition": "blinded"
       }
     },
     {
@@ -2537,7 +2540,7 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "Create a 20ft radius, 40ft high cylinder of ammo dealing 8d8 damage (Dex save)",
+      "description": "2024 PHB: Create a 40-ft. radius, 20-ft. high cylinder of phantom ammunition; creatures make a DEX save, taking 8d8 Force damage on a fail or half on a success.",
       "classes": [
         "ranger"
       ],
@@ -2545,7 +2548,13 @@
       "mechanics": {
         "actionType": "save",
         "saveAbility": "DEX",
-        "saveHalfDamage": false
+        "saveHalfDamage": true,
+        "damage": [
+          {
+            "dice": "8d8",
+            "type": "force"
+          }
+        ]
       }
     },
     {
@@ -2797,7 +2806,7 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "Set 4 pieces of ammo as a trap; they fire automatically at enemies for 1d6 Piercing",
+      "description": "2024 PHB: Plant 4 pieces of ammunition (+2 per slot level above 2) as an 8-hour trap (no Concentration); enemies entering 30 ft. make a DEX save or take 1d6 Piercing damage.",
       "classes": [
         "ranger"
       ],
@@ -2805,18 +2814,15 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
-        "attackType": "melee_spell",
+        "actionType": "save",
+        "saveAbility": "DEX",
+        "saveHalfDamage": false,
         "damage": [
           {
             "dice": "1d6",
             "type": "piercing"
           }
-        ],
-        "upcast": {
-          "perSlotLevel": 1,
-          "bonusDice": "1d6"
-        }
+        ]
       }
     },
     {
@@ -5873,7 +5879,19 @@
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "utility"
+        "actionType": "save",
+        "saveAbility": "DEX",
+        "saveHalfDamage": true,
+        "damage": [
+          {
+            "dice": "5d8",
+            "type": "elemental"
+          }
+        ],
+        "upcast": {
+          "perSlotLevel": 1,
+          "bonusDice": "1d8"
+        }
       }
     },
     {
@@ -8753,7 +8771,7 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "Conjure an invisible dog that barks when creatures are near and attacks for 4d8 Piercing",
+      "description": "2024 PHB: Conjure an invisible phantom watchdog for 8 hours (no Concentration); at the start of each of your turns it bites an enemy within 5 ft. (DEX save or 4d8 Piercing).",
       "classes": [
         "wizard"
       ],
@@ -8761,18 +8779,15 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
-        "attackType": "ranged_spell",
+        "actionType": "save",
+        "saveAbility": "DEX",
+        "saveHalfDamage": false,
         "damage": [
           {
             "dice": "4d8",
             "type": "piercing"
           }
-        ],
-        "upcast": {
-          "perSlotLevel": 1,
-          "bonusDice": "1d8"
-        }
+        ]
       }
     },
     {
@@ -9380,7 +9395,7 @@
       "level": 0,
       "school": "Necromancy",
       "casting_time": "1 Action",
-      "range": "10 feet",
+      "range": "30 feet",
       "components": {
         "v": true,
         "s": true,
@@ -9391,7 +9406,7 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "1d12 Poison damage to a creature within 10ft (Con save)",
+      "description": "2024 PHB: Make a ranged spell attack against a creature within 30 ft., dealing 1d12 Poison damage on a hit (scales to 2d12/3d12/4d12).",
       "classes": [
         "druid",
         "sorcerer",
@@ -11106,7 +11121,7 @@
       },
       "is_ritual": false,
       "is_concentration": true,
-      "description": "Roll 5d8; creatures with total HP equal to or less than the roll fall Unconscious",
+      "description": "2024 PHB: Each creature in a 5-ft. radius sphere must make a WIS save or become Incapacitated until the end of its next turn, then save again or fall Unconscious for the duration.",
       "classes": [
         "bard",
         "sorcerer",

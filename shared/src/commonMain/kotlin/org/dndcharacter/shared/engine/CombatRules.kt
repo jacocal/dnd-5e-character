@@ -62,6 +62,7 @@ internal object CombatRules {
         ConcentrationFollowUpSpec("tsunami", "save", "Start of Your Turn", baseDice = "5d10", damageType = "bludgeoning", saveAbility = "STR", saveHalfDamage = true, upcastBonusDice = null, triggerSummary = "Crashing Wall: STR Save (half on success) (0 slots)"),
         ConcentrationFollowUpSpec("delayed-blast-fireball", "save", "Release / End Conc.", baseDice = "12d6", damageType = "fire", saveAbility = "DEX", saveHalfDamage = true, upcastBonusDice = "1d6", triggerSummary = "Detonate bead (+1d6 per round held): DEX Save (half on success) (0 slots)"),
         ConcentrationFollowUpSpec("ensnaring-strike", "save", "Start of Target's Turn", baseDice = "1d6", damageType = "piercing", saveAbility = "STR", saveHalfDamage = false, upcastBonusDice = "1d6", triggerSummary = "Restrained target takes Piercing damage at start of turn (0 slots)"),
+        ConcentrationFollowUpSpec("dragons-breath", "save", "1 Magic Action", baseDice = "3d6", damageType = "fire", saveAbility = "DEX", saveHalfDamage = true, upcastBonusDice = "1d6", triggerSummary = "15-ft. Cone: DEX Save (half on success; switch element on Active Effects pill) (0 slots)"),
 
         // Spell Attack (0 slots)
         ConcentrationFollowUpSpec("spiritual-weapon", "attack", "1 Bonus Action", baseDice = "1d8", damageType = "force", addSpellMod = true, upcastBonusDice = "1d8", triggerSummary = "Move 20 ft. & make Melee Spell Attack (0 slots)"),
@@ -69,6 +70,7 @@ internal object CombatRules {
         ConcentrationFollowUpSpec("flame-blade", "attack", "1 Magic Action", baseDice = "3d6", damageType = "fire", addSpellMod = true, upcastBonusDice = "1d6", triggerSummary = "Melee Spell Attack with fiery scimitar (3d6 + Spell Mod Fire, 0 slots)"),
         ConcentrationFollowUpSpec("vampiric-touch", "attack", "1 Magic Action", baseDice = "3d6", damageType = "necrotic", upcastBonusDice = "1d6", selfHealHalfDamage = true, triggerSummary = "Melee Spell Attack + Self-Heal half Necrotic damage dealt (0 slots)"),
         ConcentrationFollowUpSpec("bigbys-hand", "attack", "1 Bonus Action", baseDice = "4d8", damageType = "force", upcastBonusDice = "2d8", triggerSummary = "Clenched Fist Melee Spell Attack (0 slots)"),
+        ConcentrationFollowUpSpec("alter-self", "attack", "1 Action", baseDice = "1d6", damageType = "bludgeoning", addSpellMod = true, upcastBonusDice = null, triggerSummary = "Natural Weapons melee strike (1d6 + Spell Mod, 0 slots)"),
 
         // Healing & Temp HP (0 slots)
         ConcentrationFollowUpSpec("aura-of-vitality", "heal", "1 Bonus Action", healingDice = "2d6", triggerSummary = "Heal one creature within 30 ft. for 2d6 HP (0 slots)"),
@@ -103,8 +105,15 @@ internal object CombatRules {
                 NormalizedSpellMechanics("auto_damage", null, false)
             "moonbeam", "insect-plague", "cloud-kill", "cloudkill", "wall-of-ice" ->
                 NormalizedSpellMechanics("save", "CON", true)
-            "flaming-sphere", "wall-of-fire", "incendiary-cloud", "wall-of-thorns", "delayed-blast-fireball" ->
+            "flaming-sphere", "wall-of-fire", "incendiary-cloud", "wall-of-thorns", "delayed-blast-fireball",
+            "conjure-volley", "glyph-of-warding" ->
                 NormalizedSpellMechanics("save", "DEX", true)
+            "mordenkainens-faithful-hound", "cordon-of-arrows" ->
+                NormalizedSpellMechanics("save", "DEX", false)
+            "color-spray" ->
+                NormalizedSpellMechanics("save", "CON", false)
+            "sleep" ->
+                NormalizedSpellMechanics("save", "WIS", false)
             "evards-black-tentacles" ->
                 NormalizedSpellMechanics("save", "STR", false)
             "tsunami", "wind-wall" ->
@@ -823,6 +832,22 @@ internal object CombatRules {
                 )
             )
         }
+        val isReduceVariant = char.activeModifiers?.any {
+            it.sourceId.equals("enlargereduce", ignoreCase = true) &&
+                it.modifier.target.equals("reduce_str_disadv", ignoreCase = true)
+        } == true
+        if (activeConcSpellId == "enlargereduce" && !isReduceVariant) {
+            riders.add(
+                CombatRider(
+                    id = "conc-enlarge",
+                    name = "Enlarge (+1d4 Weapon Damage)",
+                    source = "Spell: Enlarge/Reduce",
+                    dice = "1d4",
+                    damageType = "weapon",
+                    appliesTo = "weapon_damage"
+                )
+            )
+        }
 
         return riders.distinctBy { it.id }.toTypedArray()
     }
@@ -1387,6 +1412,14 @@ internal object CombatRules {
                 val castSlotLvl = (char.proficiencies?.concentrationSlotLevel ?: sp.level).coerceAtLeast(sp.level)
                 val scaledDice = scaleConcentrationDice(spec, sp.level, castSlotLvl)
                 val concDmgBonus = if (spec.addSpellMod) spellMod else 0
+                val effectiveConcDmgType = if (sp.id.equals("dragons-breath", ignoreCase = true)) {
+                    char.activeModifiers?.find {
+                        it.sourceId.equals("dragons-breath", ignoreCase = true) ||
+                            it.modifier.target.equals("dragons_breath_element", ignoreCase = true)
+                    }?.modifier?.valueString?.lowercase() ?: spec.damageType ?: "fire"
+                } else {
+                    spec.damageType
+                }
 
                 val concEligibleRiders = availableRiders.filter { r ->
                     if (r.id in setOf("rider-agonizing-blast", "rider-empowered-evocation", "rider-elemental-affinity")) return@filter false
@@ -1406,17 +1439,25 @@ internal object CombatRules {
                 }.toTypedArray()
 
                 val concBreakdown = when (spec.actionType) {
-                    "attack" -> "Active Conc. (0 Slots) • Spell Attack +$spellToHit ($spellAbilName) • Dmg: ${scaledDice ?: ""}${if (concDmgBonus > 0) "+$concDmgBonus" else ""} ${spec.damageType ?: ""}${if (spec.selfHealHalfDamage) " + Half Self-Heal" else ""}"
-                    "save" -> "Active Conc. (0 Slots) • Save DC $spellDc ${spec.saveAbility ?: "DEX"}${if (spec.saveHalfDamage) " (Half)" else ""} • Dmg: ${scaledDice ?: ""} ${spec.damageType ?: ""}"
+                    "attack" -> "Active Conc. (0 Slots) • Spell Attack +$spellToHit ($spellAbilName) • Dmg: ${scaledDice ?: ""}${if (concDmgBonus > 0) "+$concDmgBonus" else ""} ${effectiveConcDmgType ?: ""}${if (spec.selfHealHalfDamage) " + Half Self-Heal" else ""}"
+                    "save" -> "Active Conc. (0 Slots) • Save DC $spellDc ${spec.saveAbility ?: "DEX"}${if (spec.saveHalfDamage) " (Half)" else ""} • Dmg: ${scaledDice ?: ""} ${effectiveConcDmgType ?: ""}"
                     "heal" -> "Active Conc. (0 Slots) • Heal: ${spec.healingDice ?: "2d6"} HP"
                     "temp_hp" -> "Active Conc. (0 Slots) • Temp HP: +${max(1, spellMod)} ($spellAbilName Mod)"
-                    else -> "Active Conc. (0 Slots) • Auto-Hit • Dmg: ${scaledDice ?: ""} ${spec.damageType ?: ""}"
+                    else -> "Active Conc. (0 Slots) • Auto-Hit • Dmg: ${scaledDice ?: ""} ${effectiveConcDmgType ?: ""}"
+                }
+
+                val concDisplayName = if (sp.id.equals("dragons-breath", ignoreCase = true)) {
+                    "${sp.name} (${effectiveConcDmgType?.replaceFirstChar { it.uppercase() } ?: "Fire"})"
+                } else if (sp.id.equals("alter-self", ignoreCase = true)) {
+                    "Alter Self: Natural Weapons"
+                } else {
+                    "${sp.name} (Concentration)"
                 }
 
                 actions.add(
                     ResolvedAttackAction(
                         id = "concentration:${sp.id}",
-                        name = "${sp.name} (Concentration)",
+                        name = concDisplayName,
                         actionCategory = "concentration",
                         castingTime = spec.castingTime,
                         range = sp.range,
@@ -1428,7 +1469,7 @@ internal object CombatRules {
                         saveHalfDamage = spec.saveHalfDamage,
                         baseDamageDice = scaledDice,
                         damageBonus = concDmgBonus,
-                        damageType = spec.damageType,
+                        damageType = effectiveConcDmgType,
                         healingDice = spec.healingDice,
                         healingBonus = 0,
                         spellLevel = castSlotLvl,
@@ -1441,6 +1482,122 @@ internal object CombatRules {
                     )
                 )
             }
+        }
+
+        // 0b. Active Non-Concentration Ongoing Spell Actions (0-Slot Triggers without touching Concentration)
+        val ongoingPrimarySpellStat = spellcastingStats.firstOrNull()
+        val ongoingSpellAbil = ongoingPrimarySpellStat?.ability ?: "CHA"
+        val ongoingSpellDc = ongoingPrimarySpellStat?.saveDC ?: (8 + pb + maxOf(chaMod, wisMod, intMod))
+
+        val searingSmiteBurnMod = char.activeModifiers?.find {
+            it.sourceId.equals("searing-smite-burn", ignoreCase = true) ||
+                it.modifier.target.equals("searing_smite_burn", ignoreCase = true)
+        }
+        if (searingSmiteBurnMod != null) {
+            val burnSlot = (searingSmiteBurnMod.modifier.value ?: 1).coerceAtLeast(1)
+            val burnDice = "${burnSlot}d6"
+            val smiteCastStat = spellcastingStats.find { it.classId.equals("paladin", ignoreCase = true) } ?: ongoingPrimarySpellStat
+            val smiteDc = smiteCastStat?.saveDC ?: ongoingSpellDc
+            val smiteAbil = smiteCastStat?.ability ?: ongoingSpellAbil
+            actions.add(
+                ResolvedAttackAction(
+                    id = "ongoing:searing-smite",
+                    name = "Searing Smite — Ongoing Burn",
+                    actionCategory = "ongoing",
+                    castingTime = "Start of Target's Turn",
+                    range = "Ongoing",
+                    isProficient = true,
+                    attackAbility = smiteAbil,
+                    saveAbility = "CON",
+                    saveDC = smiteDc,
+                    saveHalfDamage = false,
+                    baseDamageDice = burnDice,
+                    damageBonus = 0,
+                    damageType = "fire",
+                    spellLevel = burnSlot,
+                    isConcentration = false,
+                    isRitual = false,
+                    activeTriggers = arrayOf(
+                        "Ongoing Effect (0 Spell Slots • Non-Concentration • Lvl $burnSlot)",
+                        "Target takes $burnDice Fire damage at start of its turn, then makes CON Save DC $smiteDc to extinguish"
+                    ),
+                    freeCastAvailable = true,
+                    breakdown = "Ongoing Burn (0 Slots) • Save DC $smiteDc CON • Dmg: $burnDice Fire"
+                )
+            )
+        }
+
+        val faithfulHoundMod = char.activeModifiers?.find {
+            it.sourceId.equals("mordenkainens-faithful-hound", ignoreCase = true) ||
+                it.modifier.target.equals("faithful_hound", ignoreCase = true)
+        }
+        if (faithfulHoundMod != null) {
+            val houndStat = spellcastingStats.find { it.classId.equals("wizard", ignoreCase = true) } ?: ongoingPrimarySpellStat
+            val houndDc = houndStat?.saveDC ?: ongoingSpellDc
+            val houndAbil = houndStat?.ability ?: ongoingSpellAbil
+            actions.add(
+                ResolvedAttackAction(
+                    id = "ongoing:mordenkainens-faithful-hound",
+                    name = "Faithful Hound — Bite",
+                    actionCategory = "ongoing",
+                    castingTime = "Start of Your Turn",
+                    range = "30 ft.",
+                    isProficient = true,
+                    attackAbility = houndAbil,
+                    saveAbility = "DEX",
+                    saveDC = houndDc,
+                    saveHalfDamage = false,
+                    baseDamageDice = "4d8",
+                    damageBonus = 0,
+                    damageType = "piercing",
+                    spellLevel = 4,
+                    isConcentration = false,
+                    isRitual = false,
+                    activeTriggers = arrayOf(
+                        "Ongoing Effect (0 Spell Slots • 8 hr Non-Concentration)",
+                        "Phantom hound bites enemy within 5 ft.: DEX Save DC $houndDc or 4d8 Piercing"
+                    ),
+                    freeCastAvailable = true,
+                    breakdown = "Ongoing Hound (0 Slots) • Save DC $houndDc DEX • Dmg: 4d8 Piercing"
+                )
+            )
+        }
+
+        val cordonArrowsMod = char.activeModifiers?.find {
+            it.sourceId.equals("cordon-of-arrows", ignoreCase = true) ||
+                it.modifier.target.equals("cordon_arrows_remaining", ignoreCase = true)
+        }
+        if (cordonArrowsMod != null) {
+            val arrowsLeft = (cordonArrowsMod.modifier.value ?: 4).coerceAtLeast(1)
+            val cordonStat = spellcastingStats.find { it.classId.equals("ranger", ignoreCase = true) } ?: ongoingPrimarySpellStat
+            val cordonDc = cordonStat?.saveDC ?: ongoingSpellDc
+            val cordonAbil = cordonStat?.ability ?: ongoingSpellAbil
+            actions.add(
+                ResolvedAttackAction(
+                    id = "ongoing:cordon-of-arrows",
+                    name = "Cordon of Arrows — Trap ($arrowsLeft left)",
+                    actionCategory = "ongoing",
+                    castingTime = "On Enemy Approach",
+                    range = "30 ft.",
+                    isProficient = true,
+                    attackAbility = cordonAbil,
+                    saveAbility = "DEX",
+                    saveDC = cordonDc,
+                    saveHalfDamage = false,
+                    baseDamageDice = "1d6",
+                    damageBonus = 0,
+                    damageType = "piercing",
+                    spellLevel = 2,
+                    isConcentration = false,
+                    isRitual = false,
+                    activeTriggers = arrayOf(
+                        "Ongoing Effect (0 Spell Slots • $arrowsLeft arrow${if (arrowsLeft == 1) "" else "s"} remaining)",
+                        "Fires when enemy enters 30 ft.: DEX Save DC $cordonDc or 1d6 Piercing (consumes 1 arrow)"
+                    ),
+                    freeCastAvailable = true,
+                    breakdown = "Ongoing Trap (0 Slots, $arrowsLeft left) • Save DC $cordonDc DEX • Dmg: 1d6 Piercing"
+                )
+            )
         }
 
         // 1. Equipped Weapons
@@ -1968,14 +2125,18 @@ internal object CombatRules {
                     }
                 } else null
 
-                val firstDmg = mech?.damage?.firstOrNull()
+                val firstDmg = mech?.damage?.firstOrNull() ?: when (sp.id.lowercase()) {
+                    "conjure-volley" -> SpellDamagePart(dice = "8d8", type = "force")
+                    "glyph-of-warding" -> SpellDamagePart(dice = "5d8", type = "elemental")
+                    else -> null
+                }
                 val scaledDice = when {
                     isTrueStrike -> trueStrikeWeapon?.damageDice ?: firstDmg?.dice ?: "1d6"
-                    sp.level == 0 && firstDmg != null && !mech.cantripScaling.isNullOrEmpty() -> {
+                    sp.level == 0 && firstDmg != null && !mech?.cantripScaling.isNullOrEmpty() -> {
                         when {
-                            char.level >= 17 -> mech.cantripScaling["17"] ?: firstDmg.dice
-                            char.level >= 11 -> mech.cantripScaling["11"] ?: firstDmg.dice
-                            char.level >= 5 -> mech.cantripScaling["5"] ?: firstDmg.dice
+                            char.level >= 17 -> mech?.cantripScaling?.get("17") ?: firstDmg.dice
+                            char.level >= 11 -> mech?.cantripScaling?.get("11") ?: firstDmg.dice
+                            char.level >= 5 -> mech?.cantripScaling?.get("5") ?: firstDmg.dice
                             else -> firstDmg.dice
                         }
                     }
@@ -2083,6 +2244,19 @@ internal object CombatRules {
                     if (globalSpellDmg != 0) add("Active/Item Spell Dmg Mod (+$globalSpellDmg)")
                     if (isEvoker && wizardLvl >= 3 && sp.level == 0 && firstDmg != null) add("Potent Cantrip (Half Dmg on Miss/Save)")
                     if (sp.id == "sorcerous-burst") add("Exploding d8s on rolled 8s")
+                    if (sp.id == "eldritch-blast") {
+                        val ebBeams = when {
+                            char.level >= 17 -> 4
+                            char.level >= 11 -> 3
+                            char.level >= 5 -> 2
+                            else -> 1
+                        }
+                        if (ebBeams > 1) add("Multi-Beam: $ebBeams independent Spell Attacks (1d10 each)")
+                    }
+                    if (sp.id == "scorching-ray") add("Multi-Ray: 3+ independent Spell Attacks (2d6 Fire each, +1 ray/upcast)")
+                    if (sp.id == "steel-wind-strike") add("Multi-Attack: 5 independent Melee Spell Attacks (6d10 Force each)")
+                    if (sp.id == "magic-missile") add("Multi-Dart: 3+ Auto-Hit Darts (1d4+1 Force each, +1 dart/upcast)")
+                    if (sp.id == "chromatic-orb") add("2024 Leap: Matching d8 damage dice bounce to another target within 30 ft.")
                     if (actType == "heal" && hasHealerFeat) add("Feat: Healer (Reroll 1s)")
                     if (actType == "attack" && hasSpellSniper) add("Feat: Spell Sniper (Ignore Cover, No Melee Disadv, +60 ft. Range)")
                     if (actType == "heal" && isLifeCleric && sp.level > 0) add("Feature: Disciple of Life (+${2 + sp.level} HP)")

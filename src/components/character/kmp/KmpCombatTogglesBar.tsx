@@ -46,6 +46,7 @@ export const CONCENTRATION_AUTO_ON_RIDER_IDS = new Set([
     "spell-crusaders-mantle",
     "spell-elemental-weapon",
     "conc-bestow-curse",
+    "conc-enlarge",
     "spell-divine-favor",
     "rider-sacred-weapon",
     "rider-vow-of-enmity"

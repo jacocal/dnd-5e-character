@@ -136,6 +136,8 @@ export function KmpAttacksList() {
                 <div className="space-y-2.5">
                     {actions.map((atk: any) => {
                         const isConcentrationAction = atk.actionCategory === "concentration";
+                        const isOngoingAction = atk.actionCategory === "ongoing";
+                        const isZeroSlotRecurring = isConcentrationAction || isOngoingAction;
                         const isSpell = atk.actionCategory === "spell" || atk.actionCategory === "cantrip";
                         const isFeature = atk.actionCategory === "feature";
                         const isWeapon = atk.actionCategory === "weapon";
@@ -148,7 +150,7 @@ export function KmpAttacksList() {
                         const rawItem = (state?.resolvedItems || []).find((i: any) => i.item?.id === atk.id)?.item;
                         const rawMasteryProp = rawItem?.weaponMastery;
 
-                        const resolvedRollType = isConcentrationAction
+                        const resolvedRollType = isZeroSlotRecurring
                             ? "concentration"
                             : isSpell
                               ? "spell"
@@ -171,10 +173,10 @@ export function KmpAttacksList() {
                                         targetId: atk.id,
                                         selectedRiderIds: selectedForThisAction,
                                         slotLevel:
-                                            !isConcentrationAction && atk.spellLevel && atk.spellLevel > 0
+                                            !isZeroSlotRecurring && atk.spellLevel && atk.spellLevel > 0
                                                 ? atk.spellLevel
                                                 : null,
-                                        useFreeCast: !isConcentrationAction && atk.freeCastAvailable === true,
+                                        useFreeCast: !isZeroSlotRecurring && atk.freeCastAvailable === true,
                                         label: atk.name
                                     })
                                 }
@@ -182,15 +184,19 @@ export function KmpAttacksList() {
                                     "p-3.5 border rounded-xl cursor-pointer transition-all group shadow-sm",
                                     isConcentrationAction
                                         ? "bg-gradient-to-r from-purple-50/90 to-indigo-50/70 dark:from-purple-950/40 dark:to-indigo-950/30 border-purple-400/70 dark:border-purple-500/50 hover:border-purple-500"
-                                        : !isProficient
-                                          ? "bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/80 border-amber-300 dark:border-amber-800"
-                                          : "bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/80 border-slate-200 dark:border-slate-800 hover:border-indigo-500/50"
+                                        : isOngoingAction
+                                          ? "bg-gradient-to-r from-amber-50/90 to-indigo-50/60 dark:from-amber-950/30 dark:to-indigo-950/30 border-amber-400/70 dark:border-amber-500/50 hover:border-amber-500"
+                                          : !isProficient
+                                            ? "bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/80 border-amber-300 dark:border-amber-800"
+                                            : "bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/80 border-slate-200 dark:border-slate-800 hover:border-indigo-500/50"
                                 )}
                             >
                                 <div className="flex justify-between items-start sm:items-center mb-1.5 gap-2 flex-wrap">
                                     <div className="font-bold text-sm flex items-center gap-1.5 sm:gap-2 min-w-0 flex-wrap">
                                         {isConcentrationAction ? (
                                             <Focus size={15} className="text-purple-500 animate-pulse shrink-0" />
+                                        ) : isOngoingAction ? (
+                                            <Sparkles size={15} className="text-amber-500 shrink-0" />
                                         ) : isSpell ? (
                                             <Flame size={15} className="text-purple-500 shrink-0" />
                                         ) : (
@@ -203,6 +209,11 @@ export function KmpAttacksList() {
                                         {isConcentrationAction && (
                                             <Badge className="text-[9px] h-4 px-1.5 bg-purple-600 text-white">
                                                 Active Concentration • 0 Slots
+                                            </Badge>
+                                        )}
+                                        {isOngoingAction && (
+                                            <Badge className="text-[9px] h-4 px-1.5 bg-amber-600 text-white">
+                                                Ongoing Effect • 0 Slots
                                             </Badge>
                                         )}
                                         {!isProficient && (
@@ -228,7 +239,7 @@ export function KmpAttacksList() {
                                                 {isMastered ? `★ Mastery: ${rawMasteryProp}` : `+ Master (${rawMasteryProp})`}
                                             </button>
                                         )}
-                                        {!isConcentrationAction && atk.freeCastAvailable && (
+                                        {!isZeroSlotRecurring && atk.freeCastAvailable && (
                                             <Badge className="text-[9px] h-4 px-1.5 bg-emerald-600 text-white">
                                                 1/LR Free Cast
                                             </Badge>
@@ -238,7 +249,7 @@ export function KmpAttacksList() {
                                     <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                                         <span className="text-[10px] font-mono uppercase bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-500">
                                             <span className="hidden sm:inline">{atk.castingTime} • </span>
-                                            {isConcentrationAction
+                                            {isZeroSlotRecurring
                                                 ? atk.spellLevel > 0
                                                     ? `Cast Lvl ${atk.spellLevel}`
                                                     : atk.range
@@ -257,10 +268,10 @@ export function KmpAttacksList() {
                                                     targetId: atk.id,
                                                     selectedRiderIds: selectedForThisAction,
                                                     slotLevel:
-                                                        !isConcentrationAction && atk.spellLevel && atk.spellLevel > 0
+                                                        !isZeroSlotRecurring && atk.spellLevel && atk.spellLevel > 0
                                                             ? atk.spellLevel
                                                             : null,
-                                                    useFreeCast: !isConcentrationAction && atk.freeCastAvailable === true,
+                                                    useFreeCast: !isZeroSlotRecurring && atk.freeCastAvailable === true,
                                                     label: atk.name
                                                 });
                                                 // Auto-disarm per-attack slot/resource riders right after rolling
@@ -272,16 +283,20 @@ export function KmpAttacksList() {
                                                 "px-2 py-0.5 rounded text-white text-[10px] font-bold flex items-center gap-1 shadow-sm transition-colors",
                                                 isConcentrationAction
                                                     ? "bg-purple-600 hover:bg-purple-500"
-                                                    : "bg-indigo-600 hover:bg-indigo-500"
+                                                    : isOngoingAction
+                                                      ? "bg-amber-600 hover:bg-amber-500"
+                                                      : "bg-indigo-600 hover:bg-indigo-500"
                                             )}
                                             title={
                                                 isConcentrationAction
                                                     ? "Trigger Active Concentration Effect (0 Spell Slots)"
-                                                    : "1-Click Instant Auto-Roll (uses active toggles above)"
+                                                    : isOngoingAction
+                                                      ? "Trigger Ongoing Non-Concentration Effect (0 Spell Slots)"
+                                                      : "1-Click Instant Auto-Roll (uses active toggles above)"
                                             }
                                         >
                                             <Zap className="w-3 h-3 text-amber-300" />
-                                            {isConcentrationAction ? "Trigger" : "Roll"}
+                                            {isZeroSlotRecurring ? "Trigger" : "Roll"}
                                         </button>
                                         <span title="Click card to open Roll Composer">
                                             <Dices className="w-4 h-4 text-indigo-400 opacity-75 group-hover:opacity-100 transition-opacity" />

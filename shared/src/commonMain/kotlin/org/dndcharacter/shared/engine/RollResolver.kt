@@ -963,14 +963,202 @@ object RollResolver {
                 }
                 val spellAdvantage = combineAdvantage(request.advantageMode, innateAdv, riderAdvMode, spellCondAdv, spellCondDisadv)
 
+                val spellIdLower = (spell?.id ?: lookupSpellId).lowercase()
+                val isMultiBeamAttack = actionType == "attack" && spellIdLower in setOf("eldritch-blast", "scorching-ray", "steel-wind-strike")
+                val isMagicMissile = spellIdLower == "magic-missile"
+                val isTimeStop = spellIdLower == "time-stop"
+
                 var d20Rolls: Array<Int> = emptyArray()
                 var chosenD20: Int? = null
                 var isCrit = false
                 var isFumble = false
                 var totalAttack: Int? = null
                 var isSpellHit: Boolean? = null
+                var multiBeamSummaryText: String? = null
+                var timeStopExtraTurns: Int? = null
 
-                if (actionType == "attack") {
+                val wizardCls = char.classes?.find { it.classId == "wizard" }
+                val isEvokerPotentCantrip = (wizardCls?.level ?: 0) >= 3 &&
+                    (wizardCls?.subclassId?.contains("evoker", ignoreCase = true) == true) &&
+                    baseLevel == 0
+
+                val damageParts = mutableListOf<DamageBreakdownPart>()
+                var totalHealing = 0
+                var totalTempHp = 0
+                val isTempHpOnlySpell = spellIdLower in setOf("false-life", "armor-of-agathys", "power-word-fortify", "heroism")
+
+                val elemAdeptElements = char.proficiencies?.featureChoices?.values
+                    ?.filter { it.startsWith("elem-adept-") }
+                    ?.map { it.removePrefix("elem-adept-").lowercase() }
+                    ?.toSet() ?: emptySet()
+
+                if (isMultiBeamAttack) {
+                    val beamCount = when (spellIdLower) {
+                        "eldritch-blast" -> when {
+                            char.level >= 17 -> 4
+                            char.level >= 11 -> 3
+                            char.level >= 5 -> 2
+                            else -> 1
+                        }
+                        "scorching-ray" -> 3 + upcastLevels
+                        "steel-wind-strike" -> 5
+                        else -> 1
+                    }
+                    val beamDice = when (spellIdLower) {
+                        "eldritch-blast" -> DiceSpec(1, 10)
+                        "scorching-ray" -> DiceSpec(2, 6)
+                        "steel-wind-strike" -> DiceSpec(6, 10)
+                        else -> DiceSpec(1, 10)
+                    }
+                    val beamDmgType = when (spellIdLower) {
+                        "scorching-ray" -> "fire"
+                        else -> "force"
+                    }
+                    val beamLabel = when (spellIdLower) {
+                        "scorching-ray" -> "Ray"
+                        "steel-wind-strike" -> "Strike"
+                        else -> "Beam"
+                    }
+                    val oncePerTurnRiderIds = setOf("rider-celestial-revelation", "rider-giant-fire", "rider-giant-frost")
+                    val appliedOncePerTurnRiders = mutableSetOf<String>()
+                    val physicalD20Queue = ArrayDeque<Int>(request.physicalD20Rolls?.toList() ?: emptyList())
+                    val allBeamChosenD20s = mutableListOf<Int>()
+                    val beamSummaries = mutableListOf<String>()
+                    var hitCount = 0
+                    var anyCrit = false
+
+                    val baseFlatFromAction = matchedAction?.damageBonus ?: 0
+                    val manualSpellModBonus = if (request.addSpellcastingModToDamage) {
+                        triggeredEffects.add("Spellcasting Ability Modifier ($spellAbil): Added +$spellMod to spell damage!")
+                        spellMod
+                    } else 0
+                    val totalFlatPerHit = baseFlatFromAction + manualSpellModBonus
+
+                    for (b in 1..beamCount) {
+                        val sliceSize = if (spellAdvantage == "NORMAL") 1 else 2
+                        val beamPhysD20: Array<Int> = if (request.diceMode.equals("PHYSICAL", ignoreCase = true) && physicalD20Queue.isNotEmpty()) {
+                            val taken = mutableListOf<Int>()
+                            repeat(sliceSize) {
+                                physicalD20Queue.removeFirstOrNull()?.let { taken.add(it) }
+                            }
+                            taken.toTypedArray()
+                        } else emptyArray()
+
+                        val pair = rollD20(
+                            spellAdvantage,
+                            request.diceMode,
+                            beamPhysD20,
+                            hasHalflingLucky,
+                            triggeredEffects,
+                            overrideNatural20 = (b == 1 && hasStrokeOfLuck)
+                        )
+                        val bD20 = pair.second
+                        val bCrit = bD20 == 20
+                        val bFumble = bD20 == 1
+                        val bTotal = bD20 + spellAtkBonus + (if (b == 1) riderD20Bonus else 0)
+                        val bHit = when {
+                            bCrit -> true
+                            bFumble -> false
+                            request.targetAcOrDc != null -> bTotal >= request.targetAcOrDc
+                            else -> true
+                        }
+                        allBeamChosenD20s.add(bD20)
+                        if (bCrit) anyCrit = true
+                        if (b == 1) {
+                            chosenD20 = bD20
+                            totalAttack = bTotal
+                        }
+
+                        if (bHit) {
+                            hitCount++
+                            val rollsMut = rollDice(beamDice, bCrit, request.diceMode, physicalQueue).toMutableList()
+                            if (elemAdeptElements.contains(beamDmgType) && beamDice.sides >= 2) {
+                                var upgraded = 0
+                                for (i in rollsMut.indices) {
+                                    if (rollsMut[i] == 1) {
+                                        rollsMut[i] = 2
+                                        upgraded++
+                                    }
+                                }
+                                if (upgraded > 0) {
+                                    triggeredEffects.add("Elemental Adept (${beamDmgType.replaceFirstChar { it.uppercase() }}): Upgraded $upgraded rolled 1(s) to 2(s) on $beamLabel $b!")
+                                }
+                            }
+                            val rolled = rollsMut.toTypedArray()
+                            // Agonizing Blast applies to EVERY hitting Eldritch Blast beam; single-roll class bonuses (e.g. Draconic Elemental Affinity on Scorching Ray) apply on the first hitting ray
+                            val beamFlat = if (spellIdLower == "eldritch-blast") {
+                                totalFlatPerHit
+                            } else {
+                                if (hitCount == 1) totalFlatPerHit else 0
+                            }
+                            val beamBaseSub = (rolled.sum() + beamFlat).coerceAtLeast(0)
+                            val shownCount = if (bCrit) beamDice.count * 2 else beamDice.count
+                            damageParts.add(
+                                DamageBreakdownPart(
+                                    source = "$beamLabel $b (${if (bCrit) "CRIT! $bTotal" else "Hit $bTotal"})",
+                                    diceFormula = "${shownCount}d${beamDice.sides}${if (beamFlat != 0) (if (beamFlat > 0) "+$beamFlat" else "$beamFlat") else ""}",
+                                    rolledValues = rolled,
+                                    flatBonus = beamFlat,
+                                    subtotal = beamBaseSub,
+                                    damageType = beamDmgType
+                                )
+                            )
+                            var thisBeamTotal = beamBaseSub
+
+                            // Apply eligible riders: per-hit riders (Hex, Conjure Minor Elementals, Bestow Curse) proc on EVERY hitting beam; 1/Turn riders proc ONLY on the first hitting beam!
+                            for (rider in selectedRiders) {
+                                val riderEligible = when (rider.appliesTo) {
+                                    "damage", "spell_damage" -> true
+                                    "cantrip_damage" -> baseLevel == 0
+                                    "attack_damage" -> true
+                                    else -> false
+                                }
+                                if (!riderEligible) continue
+                                val rIdLower = rider.id.lowercase()
+                                val isOncePerTurn = rIdLower in oncePerTurnRiderIds ||
+                                    !rider.consumesResourceId.isNullOrBlank() ||
+                                    rider.name.contains("1/Turn", ignoreCase = true)
+                                if (isOncePerTurn && !appliedOncePerTurnRiders.add(rIdLower)) continue
+
+                                val rDiceStr = evaluateRiderDice(rider, char)
+                                val rSpec = parseDice(rDiceStr)
+                                val rFlat = evaluateRiderFlatBonus(rider, sheet)
+                                val rRolls = if (rSpec != null) rollDice(rSpec, bCrit, request.diceMode, physicalQueue).toTypedArray() else emptyArray()
+                                val rSub = (rRolls.sum() + rFlat).coerceAtLeast(0)
+                                if (rSub > 0) {
+                                    damageParts.add(
+                                        DamageBreakdownPart(
+                                            source = if (isOncePerTurn) "${rider.name} ($beamLabel $b • 1/Turn)" else "${rider.name} ($beamLabel $b)",
+                                            diceFormula = listOfNotNull(
+                                                rSpec?.let { "${if (bCrit) it.count * 2 else it.count}d${it.sides}" },
+                                                if (rFlat != 0) (if (rFlat > 0) "+$rFlat" else "$rFlat") else null
+                                            ).joinToString(""),
+                                            rolledValues = rRolls,
+                                            flatBonus = rFlat,
+                                            subtotal = rSub,
+                                            damageType = rider.damageType ?: beamDmgType
+                                        )
+                                    )
+                                    thisBeamTotal += rSub
+                                }
+                                if (!rider.consumesResourceId.isNullOrBlank()) {
+                                    consumedD20Resources.add(rider.consumesResourceId)
+                                }
+                            }
+                            beamSummaries.add("$beamLabel $b (${if (bCrit) "CRIT $bTotal" else "$bTotal"}): $thisBeamTotal $beamDmgType")
+                        } else {
+                            beamSummaries.add("$beamLabel $b (MISS $bTotal)")
+                        }
+                    }
+
+                    d20Rolls = allBeamChosenD20s.toTypedArray()
+                    isCrit = anyCrit
+                    isFumble = hitCount == 0 && allBeamChosenD20s.all { it == 1 }
+                    isSpellHit = hitCount > 0
+                    val plural = "${beamLabel.lowercase()}s"
+                    multiBeamSummaryText = "$hitCount/$beamCount $plural hit • ${beamSummaries.joinToString(" • ")}"
+                    triggeredEffects.add("$title: $multiBeamSummaryText")
+                } else if (actionType == "attack") {
                     val pair = rollD20(spellAdvantage, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
                     d20Rolls = pair.first
                     chosenD20 = pair.second
@@ -985,20 +1173,17 @@ object RollResolver {
                     }
                 }
 
-                val wizardCls = char.classes?.find { it.classId == "wizard" }
-                val isEvokerPotentCantrip = (wizardCls?.level ?: 0) >= 3 &&
-                    (wizardCls?.subclassId?.contains("evoker", ignoreCase = true) == true) &&
-                    baseLevel == 0
-
-                val damageParts = mutableListOf<DamageBreakdownPart>()
-                var totalHealing = 0
-                var totalTempHp = 0
-                val spellIdLower = (spell?.id ?: lookupSpellId).lowercase()
-                val isTempHpOnlySpell = spellIdLower in setOf("false-life", "armor-of-agathys", "power-word-fortify", "heroism")
                 val isMissedAttack = actionType == "attack" && isSpellHit == false
 
                 if (isItemSpell) {
                     triggeredEffects.add("Magic Item Spell ($title): Cast via item charges (0 caster Spell Slots expended)!")
+                }
+
+                if (isTimeStop) {
+                    val tsRolled = rollDice(DiceSpec(1, 4), isCritical = false, request.diceMode, physicalQueue)
+                    val extraTurns = tsRolled.sum() + 1
+                    timeStopExtraTurns = extraTurns
+                    triggeredEffects.add("Time Stop: Rolled 1d4+1 [${tsRolled.joinToString("+")}]+1 → Gained $extraTurns extra turns immediately!")
                 }
 
                 // Log any auto-included class/subclass/item spell damage triggers from matchedAction
@@ -1016,8 +1201,37 @@ object RollResolver {
                     }
                 }
 
+                // Per-Dart Magic Missile (3 + upcast darts of 1d4+1 Force each)
+                if (isMagicMissile) {
+                    val dartCount = 3 + upcastLevels
+                    val rawSeedFlat = mech?.damage?.firstOrNull()?.flatBonus ?: 0
+                    val extraGlobalFlat = if (matchedAction != null) {
+                        (matchedAction.damageBonus - rawSeedFlat).coerceAtLeast(0)
+                    } else 0
+                    val manualSpellModBonus = if (request.addSpellcastingModToDamage) {
+                        triggeredEffects.add("Spellcasting Ability Modifier ($spellAbil): Added +$spellMod to spell damage!")
+                        spellMod
+                    } else 0
+                    for (d in 1..dartCount) {
+                        val dartRoll = rollDice(DiceSpec(1, 4), isCritical = false, request.diceMode, physicalQueue).toTypedArray()
+                        val flat = 1 + (if (d == 1) extraGlobalFlat + manualSpellModBonus else 0)
+                        val sub = dartRoll.sum() + flat
+                        damageParts.add(
+                            DamageBreakdownPart(
+                                source = "Magic Missile — Dart $d",
+                                diceFormula = "1d4+$flat",
+                                rolledValues = dartRoll,
+                                flatBonus = flat,
+                                subtotal = sub,
+                                damageType = "force"
+                            )
+                        )
+                    }
+                    triggeredEffects.add("Magic Missile (Lvl $castSlotLevel): Fired $dartCount auto-hit Force darts (${damageParts.sumOf { it.subtotal }} total Force damage)!")
+                }
+
                 // Damage Calculation (Base + Cantrip Scaling + Upcast Scaling + Class/Item/Active Modifiers + Optional SpellMod Toggle + Riders)
-                if (!isTempHpOnlySpell && (!isMissedAttack || isEvokerPotentCantrip)) {
+                if (!isMultiBeamAttack && !isMagicMissile && !isTimeStop && !isTempHpOnlySpell && (!isMissedAttack || isEvokerPotentCantrip)) {
                     val isTrueStrike = spellIdLower == "true-strike"
                     val effectiveDamageList: List<SpellDamagePart> = if (isTrueStrike) {
                         val weaponDice = matchedAction?.baseDamageDice ?: "1d6"
@@ -1035,6 +1249,11 @@ object RollResolver {
                         }
                     } else {
                         mech?.damage?.toList()?.takeIf { it.isNotEmpty() }
+                            ?: when (spellIdLower) {
+                                "conjure-volley" -> listOf(SpellDamagePart(dice = "8d8", type = "force"))
+                                "glyph-of-warding" -> listOf(SpellDamagePart(dice = "5d8", type = "elemental"))
+                                else -> null
+                            }
                             ?: matchedAction?.baseDamageDice?.let { diceStr ->
                                 listOf(
                                     SpellDamagePart(
@@ -1050,7 +1269,9 @@ object RollResolver {
 
                     val perSlot = max(1, mech?.upcast?.perSlotLevel ?: 1)
                     val upcastSteps = if (upcastLevels > 0) upcastLevels / perSlot else 0
-                    val upcastSpec = if (upcastSteps > 0 && !mech?.upcast?.bonusDice.isNullOrBlank()) parseDice(mech?.upcast?.bonusDice) else null
+                    val effectiveUpcastDiceStr = mech?.upcast?.bonusDice?.takeIf { it.isNotBlank() }
+                        ?: if (spellIdLower == "glyph-of-warding") "1d8" else null
+                    val upcastSpec = if (upcastSteps > 0 && !effectiveUpcastDiceStr.isNullOrBlank()) parseDice(effectiveUpcastDiceStr) else null
                     val upcastFlatOnce = if (upcastSteps > 0) (mech?.upcast?.bonusFlat ?: 0) * upcastSteps else 0
                     var upcastDiceApplied = false
 
@@ -1118,6 +1339,12 @@ object RollResolver {
                             }
 
                             val rolled = initialRolls.toTypedArray()
+
+                            // 2024 PHB Chromatic Orb: If any two rolled damage dice show the same number, the orb leaps to another target within 30 ft.!
+                            if (spellIdLower == "chromatic-orb" && idx == 0 && !isMissedAttack && rolled.size >= 2 && rolled.size != rolled.distinct().size) {
+                                val maxLeaps = max(1, castSlotLevel)
+                                triggeredEffects.add("Chromatic Orb Leap (2024 PHB): Matching dice rolled [${rolled.joinToString(", ")}]! The orb leaps to another target within 30 ft. (up to $maxLeaps leap(s))!")
+                            }
                             val inherentSpellMod = dmgPart.addSpellMod ||
                                 (idx == 0 && spell?.id in setOf("true-strike", "shillelagh", "flame-blade", "spiritual-weapon"))
 
@@ -1310,7 +1537,9 @@ object RollResolver {
                         "Cast $title (Cantrip)"
                     }
                 )
-                if (totalAttack != null) {
+                if (multiBeamSummaryText != null) {
+                    summaryParts.add(multiBeamSummaryText)
+                } else if (totalAttack != null) {
                     val riderText = if (riderD20Strings.isNotEmpty()) " + ${riderD20Strings.joinToString(" + ")}" else ""
                     val hitFormula = "d20($chosenD20) + $spellAtkBonus [$spellAbil ${if (spellMod >= 0) "+$spellMod" else "$spellMod"}, PB +$pb]$riderText = $totalAttack"
                     val hitPrefix = when {
@@ -1319,6 +1548,9 @@ object RollResolver {
                         else -> "Spell Attack: $hitFormula"
                     }
                     summaryParts.add(hitPrefix)
+                }
+                if (timeStopExtraTurns != null) {
+                    summaryParts.add("Extra Turns: $timeStopExtraTurns")
                 }
                 if (resolvedSaveAbility != null) {
                     summaryParts.add("Target Save: DC $spellSaveDc $resolvedSaveAbility [8 + $spellAbil ${if (spellMod >= 0) "+$spellMod" else "$spellMod"} + PB +$pb]${if (resolvedSaveHalf || isEvokerPotentCantrip) " (Half on save)" else ""}")
@@ -1368,16 +1600,25 @@ object RollResolver {
                 )
             }
 
-            "concentration" -> {
-                val spellId = request.targetId.removePrefix("concentration:")
-                val matchedAction = sheet.actions.find { it.id == request.targetId || it.id == "concentration:$spellId" }
+            "concentration", "ongoing" -> {
+                val isOngoing = request.rollType == "ongoing" || request.targetId.startsWith("ongoing:")
+                val spellId = request.targetId.removePrefix("concentration:").removePrefix("ongoing:")
+                val matchedAction = sheet.actions.find {
+                    it.id == request.targetId ||
+                        it.id == "concentration:$spellId" ||
+                        it.id == "ongoing:$spellId"
+                }
                 val knownSpell = sheet.knownSpells.find { it.spell.id.equals(spellId, ignoreCase = true) }
                 val spell = knownSpell?.spell
-                val spec = CombatRules.resolveConcentrationFollowUpSpec(spellId)
+                val spec = if (isOngoing) null else CombatRules.resolveConcentrationFollowUpSpec(spellId)
                 val baseLevel = spell?.level ?: matchedAction?.spellLevel ?: 1
-                val castSlotLevel = (char.proficiencies?.concentrationSlotLevel ?: matchedAction?.spellLevel ?: baseLevel)
-                    .coerceAtLeast(baseLevel)
-                val title = matchedAction?.name ?: "${spell?.name ?: spellId} (Concentration)"
+                val castSlotLevel = if (isOngoing) {
+                    matchedAction?.spellLevel ?: baseLevel
+                } else {
+                    (char.proficiencies?.concentrationSlotLevel ?: matchedAction?.spellLevel ?: baseLevel)
+                        .coerceAtLeast(baseLevel)
+                }
+                val title = matchedAction?.name ?: if (isOngoing) "${spell?.name ?: spellId} (Ongoing)" else "${spell?.name ?: spellId} (Concentration)"
 
                 val primaryCastStat = spell?.let { sp ->
                     sheet.spellcastingStats.find { stat ->
@@ -1440,15 +1681,35 @@ object RollResolver {
                 var totalHealing = 0
                 var totalTempHp = 0
 
-                triggeredEffects.add("Active Concentration (${spec?.castingTime ?: matchedAction?.castingTime ?: "Ongoing"}): 0 Spell Slots expended; Concentration maintained.")
+                if (isOngoing) {
+                    triggeredEffects.add("Ongoing Effect (${matchedAction?.castingTime ?: "Ongoing"}): 0 Spell Slots expended; active Concentration untouched.")
+                } else {
+                    triggeredEffects.add("Active Concentration (${spec?.castingTime ?: matchedAction?.castingTime ?: "Ongoing"}): 0 Spell Slots expended; Concentration maintained.")
+                }
 
                 if (!isMissedAttack && actionType != "heal" && actionType != "temp_hp") {
                     val diceStr = if (spec != null) {
                         CombatRules.scaleConcentrationDice(spec, baseLevel, castSlotLevel)
                     } else {
-                        matchedAction?.baseDamageDice
+                        matchedAction?.baseDamageDice ?: when (spellId.lowercase()) {
+                            "searing-smite" -> "${castSlotLevel.coerceAtLeast(1)}d6"
+                            "mordenkainens-faithful-hound" -> "4d8"
+                            "cordon-of-arrows" -> "1d6"
+                            else -> null
+                        }
                     }
-                    val dmgType = spec?.damageType ?: matchedAction?.damageType ?: "force"
+                    val dmgType = if (!isOngoing && spellId.equals("dragons-breath", ignoreCase = true)) {
+                        char.activeModifiers?.find {
+                            it.sourceId.equals("dragons-breath", ignoreCase = true) ||
+                                it.modifier.target.equals("dragons_breath_element", ignoreCase = true)
+                        }?.modifier?.valueString?.lowercase() ?: spec?.damageType ?: "fire"
+                    } else {
+                        spec?.damageType ?: matchedAction?.damageType ?: when (spellId.lowercase()) {
+                            "searing-smite" -> "fire"
+                            "mordenkainens-faithful-hound", "cordon-of-arrows" -> "piercing"
+                            else -> "force"
+                        }
+                    }
                     val baseSpec = parseDice(diceStr)
                     if (baseSpec != null) {
                         val rollsMut = rollDice(baseSpec, isCrit && actionType == "attack", request.diceMode, physicalQueue).toMutableList()
@@ -1591,7 +1852,7 @@ object RollResolver {
                 if (totalTempHp > 0) summaryParts.add("Temp HP: +$totalTempHp")
 
                 return RollOutcome(
-                    rollType = "concentration",
+                    rollType = if (isOngoing) "ongoing" else "concentration",
                     targetId = request.targetId,
                     title = title,
                     diceMode = request.diceMode,

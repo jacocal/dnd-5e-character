@@ -326,8 +326,17 @@ object GameEngine {
                 it.sourceId.equals("foresight", ignoreCase = true) ||
                     it.modifier.target.equals("foresight", ignoreCase = true)
             } == true
-            val hasDisadv = isPoisoned || isFrightened || (key == "stealth" && stealthDisadvFromArmor) || (hasArmorPenalty && (ability == "str" || ability == "dex"))
-            val hasAdv = (isRaging && ability == "str") || (isChampionFighter3Plus && key == "athletics") || hasForesightBuff
+            val hasEnlargeStrAdv = char.activeModifiers?.any {
+                it.modifier.target.equals("enlarge_str_adv", ignoreCase = true)
+            } == true
+            val hasReduceStrDisadv = char.activeModifiers?.any {
+                it.modifier.target.equals("reduce_str_disadv", ignoreCase = true)
+            } == true
+            val hasDisadv = isPoisoned || isFrightened || (key == "stealth" && stealthDisadvFromArmor) ||
+                (hasArmorPenalty && (ability == "str" || ability == "dex")) ||
+                (hasReduceStrDisadv && ability == "str")
+            val hasAdv = (isRaging && ability == "str") || (isChampionFighter3Plus && key == "athletics") ||
+                hasForesightBuff || (hasEnlargeStrAdv && ability == "str")
             val advState = when {
                 hasAdv && hasDisadv -> "NORMAL"
                 hasDisadv -> "DISADVANTAGE"
@@ -408,8 +417,14 @@ object GameEngine {
                     (am.modifier.type.equals("save_advantage", ignoreCase = true) &&
                         (am.modifier.target.equals(ab, ignoreCase = true) || am.modifier.target.equals("all", ignoreCase = true)))
             } == true
-            val hasSaveDisadv = (isRestrained && ab == "dex") || (hasArmorPenalty && (ab == "str" || ab == "dex"))
-            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha")) || hasBuffSaveAdv
+            val hasEnlargeSaveAdv = ab == "str" && char.activeModifiers?.any {
+                it.modifier.target.equals("enlarge_str_adv", ignoreCase = true)
+            } == true
+            val hasReduceSaveDisadv = ab == "str" && char.activeModifiers?.any {
+                it.modifier.target.equals("reduce_str_disadv", ignoreCase = true)
+            } == true
+            val hasSaveDisadv = (isRestrained && ab == "dex") || (hasArmorPenalty && (ab == "str" || ab == "dex")) || hasReduceSaveDisadv
+            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha")) || hasBuffSaveAdv || hasEnlargeSaveAdv
             val advState = when {
                 hasSaveAdv && hasSaveDisadv -> "NORMAL"
                 hasSaveDisadv -> "DISADVANTAGE"

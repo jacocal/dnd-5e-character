@@ -103,6 +103,47 @@ internal object CommandDispatcher {
                 rollOutcome = outcome
 
                 // 1. Consume Spell Slot, Pact Slot, Item Charges, or 1/Long Rest Free Cast if applicable
+                if (req.rollType == "weapon_attack" && outcome.isSuccess == true &&
+                    req.selectedRiderIds.any { it.equals("spell-searing-smite", ignoreCase = true) }
+                ) {
+                    // 2024 PHB Searing Smite: Non-concentration ongoing burn (Nd6 Fire at start of target's turn, CON save)
+                    val effBurnSlot = (req.smiteSlotLevel ?: outcome.consumedSlotLevel ?: 1).coerceAtLeast(1)
+                    val withoutOldBurn = (char.activeModifiers ?: emptyArray()).filterNot {
+                        it.sourceId.equals("searing-smite-burn", ignoreCase = true)
+                    }
+                    val burnMod = ActiveModifier(
+                        sourceId = "searing-smite-burn",
+                        sourceName = "Searing Smite Burn (Lvl $effBurnSlot)",
+                        modifier = Modifier(type = "state", target = "searing_smite_burn", value = effBurnSlot, duration = "manual_disable"),
+                        expiresOn = "manual_disable"
+                    )
+                    char = char.copy(activeModifiers = (withoutOldBurn + burnMod).toTypedArray())
+                }
+                if ((req.rollType == "concentration" || req.rollType == "ongoing") &&
+                    req.targetId.removePrefix("ongoing:").equals("cordon-of-arrows", ignoreCase = true)
+                ) {
+                    val currentMods = (char.activeModifiers ?: emptyArray()).toList()
+                    val cordonMod = currentMods.find {
+                        it.sourceId.equals("cordon-of-arrows", ignoreCase = true) ||
+                            it.modifier.target.equals("cordon_arrows_remaining", ignoreCase = true)
+                    }
+                    if (cordonMod != null) {
+                        val remaining = (cordonMod.modifier.value ?: 1) - 1
+                        val others = currentMods.filterNot {
+                            it.sourceId.equals("cordon-of-arrows", ignoreCase = true) ||
+                                it.modifier.target.equals("cordon_arrows_remaining", ignoreCase = true)
+                        }
+                        if (remaining <= 0) {
+                            char = char.copy(activeModifiers = others.toTypedArray())
+                        } else {
+                            val updatedCordon = cordonMod.copy(
+                                sourceName = "Cordon of Arrows ($remaining left)",
+                                modifier = cordonMod.modifier.copy(value = remaining)
+                            )
+                            char = char.copy(activeModifiers = (others + updatedCordon).toTypedArray())
+                        }
+                    }
+                }
                 if (outcome.consumedFreeCastSlotId != null) {
                     // 2024 PHB Wizard Lv 18 Spell Mastery is At-Will (does NOT consume a 1/LR counter)
                     if (!outcome.consumedFreeCastSlotId.startsWith("class:wizard:spell-mastery:")) {
@@ -335,6 +376,27 @@ internal object CommandDispatcher {
                                 Modifier(type = "damage_resistance", target = "physical", value = 1, duration = "concentration"),
                                 Modifier(type = "set", target = "fly_speed", value = 10, duration = "concentration")
                             )
+                            "dragons-breath" -> arrayOf(
+                                Modifier(type = "state", target = "dragons_breath_element", valueString = "fire", duration = "concentration")
+                            )
+                            "enlargereduce" -> arrayOf(
+                                Modifier(type = "state", target = "enlarge_str_adv", value = 1, duration = "concentration")
+                            )
+                            "bane" -> arrayOf(
+                                Modifier(type = "state", target = "bane_debuff", value = 1, duration = "concentration")
+                            )
+                            "regenerate" -> arrayOf(
+                                Modifier(type = "state", target = "regenerate_tick", value = 1, duration = "manual_disable")
+                            )
+                            "mordenkainens-faithful-hound" -> arrayOf(
+                                Modifier(type = "state", target = "faithful_hound", value = 1, duration = "manual_disable")
+                            )
+                            "cordon-of-arrows" -> {
+                                val upLvls = (castLvl - 2).coerceAtLeast(0)
+                                arrayOf(
+                                    Modifier(type = "state", target = "cordon_arrows_remaining", value = 4 + (2 * upLvls), duration = "manual_disable")
+                                )
+                            }
                             "heroes-feast" -> {
                                 val feastOut = RollResolver.executeRoll(
                                     preSheet,
@@ -355,9 +417,9 @@ internal object CommandDispatcher {
                         }
 
                         val rawSeedMods = castSpell.mechanics?.appliesModifiers
-                        // Always use dynamic fallback for armor-of-agathys (upcast scaling) & heroes-feast (2d10 roll)
+                        // Always use dynamic fallback for armor-of-agathys, heroes-feast, & cordon-of-arrows (upcast/rolled scaling)
                         val appliedMods = when {
-                            spellIdLower == "armor-of-agathys" || spellIdLower == "heroes-feast" -> fallbackMods
+                            spellIdLower in setOf("armor-of-agathys", "heroes-feast", "cordon-of-arrows") -> fallbackMods
                             !rawSeedMods.isNullOrEmpty() -> rawSeedMods
                             else -> fallbackMods
                         }
@@ -380,10 +442,16 @@ internal object CommandDispatcher {
                                 if (cleanTarget.equals("hp_max", ignoreCase = true) && effectiveVal > 0) {
                                     hpMaxBoost += effectiveVal
                                 }
+                                val displaySourceName = when (spellIdLower) {
+                                    "dragons-breath" -> "Dragon's Breath (Fire)"
+                                    "enlargereduce" -> "Enlarge"
+                                    "cordon-of-arrows" -> "Cordon of Arrows ($effectiveVal left)"
+                                    else -> castSpell.name
+                                }
                                 activeList.add(
                                     ActiveModifier(
                                         sourceId = castSpell.id,
-                                        sourceName = castSpell.name,
+                                        sourceName = displaySourceName,
                                         modifier = m.copy(type = cleanType, target = cleanTarget, value = effectiveVal),
                                         expiresOn = m.duration ?: (if (castSpell.isConcentration) "concentration" else "long_rest")
                                     )
@@ -399,7 +467,7 @@ internal object CommandDispatcher {
 
                 val evtType = when (req.rollType) {
                     "weapon_attack" -> "attack"
-                    "spell", "concentration" -> "spell_cast"
+                    "spell", "concentration", "ongoing" -> "spell_cast"
                     else -> "roll"
                 }
                 logEvent(evtType, outcome.title, outcome.summary)
@@ -770,10 +838,11 @@ internal object CommandDispatcher {
                         else -> res
                     }
                 }.toTypedArray()
-                // Expire short-rest buffs AND short-duration combat buffs (Rage, Innate Sorcery, Celestial Revelation, Divine Favor, Shillelagh, Channel Divinity weapon states)
+                // Expire short-rest buffs AND short-duration combat buffs (Rage, Innate Sorcery, Celestial Revelation, Divine Favor, Shillelagh, Channel Divinity weapon states, Searing Smite Burn)
                 val shortDurationIds = setOf(
                     "rage", "innate-sorcery", "celestial-revelation",
-                    "divine-favor", "shillelagh", "sacred-weapon", "vow-of-enmity"
+                    "divine-favor", "shillelagh", "sacred-weapon", "vow-of-enmity",
+                    "searing-smite-burn"
                 )
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     it.getExpiration() == ExpirationTrigger.SHORT_REST ||
@@ -823,7 +892,8 @@ internal object CommandDispatcher {
                 val clearedSpells = (char.spells ?: emptyArray()).map { it.copy(isConcentrating = false) }.toTypedArray()
                 val longRestClearedIds = setOf(
                     "rage", "innate-sorcery", "celestial-revelation",
-                    "divine-favor", "shillelagh", "sacred-weapon", "vow-of-enmity"
+                    "divine-favor", "shillelagh", "sacred-weapon", "vow-of-enmity",
+                    "searing-smite-burn", "regenerate", "mordenkainens-faithful-hound", "cordon-of-arrows"
                 )
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     val exp = it.getExpiration()
@@ -1251,6 +1321,56 @@ internal object CommandDispatcher {
                         )
                         char = char.copy(activeModifiers = (others + nextMod).toTypedArray())
                         logEvent("spell_cast", "Switched Protection from Energy", "Resistance changed to $elemLabel damage")
+                    }
+                    "dragons-breath" -> {
+                        val cycle = listOf("fire", "cold", "lightning", "acid", "poison")
+                        val currElem = currentMods.find {
+                            it.sourceId.equals("dragons-breath", ignoreCase = true) ||
+                                it.modifier.target.equals("dragons_breath_element", ignoreCase = true)
+                        }?.modifier?.valueString?.lowercase()
+                        val requested = command.textValue?.lowercase()?.takeIf { it in cycle }
+                        val nextElem = requested ?: cycle[((cycle.indexOf(currElem) + 1) % cycle.size)]
+                        val elemLabel = nextElem.replaceFirstChar { it.uppercase() }
+                        val nextMod = ActiveModifier(
+                            "dragons-breath",
+                            "Dragon's Breath ($elemLabel)",
+                            Modifier(type = "state", target = "dragons_breath_element", valueString = nextElem, duration = "concentration"),
+                            "concentration"
+                        )
+                        char = char.copy(activeModifiers = (others + nextMod).toTypedArray())
+                        logEvent("spell_cast", "Switched Dragon's Breath Element", "Breath damage changed to $elemLabel (15-ft. Cone, DEX Save)")
+                    }
+                    "enlargereduce" -> {
+                        val currentlyReduce = currentMods.any {
+                            it.sourceId.equals("enlargereduce", ignoreCase = true) &&
+                                it.modifier.target.equals("reduce_str_disadv", ignoreCase = true)
+                        }
+                        val nextReduce = when (command.textValue?.lowercase()) {
+                            "reduce" -> true
+                            "enlarge" -> false
+                            else -> !currentlyReduce
+                        }
+                        val nextMod = if (nextReduce) {
+                            ActiveModifier(
+                                "enlargereduce",
+                                "Reduce",
+                                Modifier(type = "state", target = "reduce_str_disadv", value = 1, duration = "concentration"),
+                                "concentration"
+                            )
+                        } else {
+                            ActiveModifier(
+                                "enlargereduce",
+                                "Enlarge",
+                                Modifier(type = "state", target = "enlarge_str_adv", value = 1, duration = "concentration"),
+                                "concentration"
+                            )
+                        }
+                        char = char.copy(activeModifiers = (others + nextMod).toTypedArray())
+                        logEvent(
+                            "spell_cast",
+                            "Switched Enlarge/Reduce Variant",
+                            if (nextReduce) "Reduce: Size -1, Disadvantage on STR checks & saves (-1d4 weapon damage)" else "Enlarge: Size +1, Advantage on STR checks & saves (+1d4 weapon damage)"
+                        )
                     }
                 }
             }
