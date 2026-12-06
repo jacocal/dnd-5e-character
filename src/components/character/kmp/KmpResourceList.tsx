@@ -24,6 +24,7 @@ export function KmpResourceList() {
                 <ResourceRow
                     key={res.resource.id}
                     res={res}
+                    state={state}
                     viewModel={viewModel}
                 />
             ))}
@@ -31,7 +32,7 @@ export function KmpResourceList() {
     );
 }
 
-function ResourceRow({ res, viewModel }: { res: any; viewModel: any }) {
+function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewModel: any }) {
     const max = res.max || 1;
     const currentUsed = res.used || 0;
     const remaining = Math.max(0, max - currentUsed);
@@ -162,6 +163,30 @@ function ResourceRow({ res, viewModel }: { res: any; viewModel: any }) {
                         Heal (2d6)
                     </Button>
                 )}
+                {resourceId === "ki-points" && (
+                    <>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={remaining < 1}
+                            className="h-7 text-xs px-2 border-sky-500/40 text-sky-700 dark:text-sky-300 hover:bg-sky-500/10"
+                            onClick={() => viewModel?.useFocusAction("patient-defense")}
+                            title="Patient Defense (1 Focus): Disengage + Dodge (+2 MA Die Temp HP at Lv 10+)"
+                        >
+                            Patient Defense
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={remaining < 1}
+                            className="h-7 text-xs px-2 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                            onClick={() => viewModel?.useFocusAction("step-of-the-wind")}
+                            title="Step of the Wind (1 Focus): Disengage + Dash + 2× Jump Distance"
+                        >
+                            Step of Wind
+                        </Button>
+                    </>
+                )}
                 <Button
                     size="sm"
                     className="h-7 text-xs px-3.5 bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm"
@@ -177,6 +202,71 @@ function ResourceRow({ res, viewModel }: { res: any; viewModel: any }) {
                           : ""}
                 </Button>
             </div>
+
+            {/* Sorcerer 2024 Flexible Casting (Font of Magic: SP <-> Spell Slots) */}
+            {resourceId === "sorcery-points" && (() => {
+                const sorcLvl =
+                    (state?.character?.classes || []).find(
+                        (c: any) => String(c.classId).toLowerCase() === "sorcerer"
+                    )?.level || 0;
+                if (sorcLvl < 2) return null;
+                const slotCostTable = [
+                    { lvl: 1, sp: 2, minLvl: 2 },
+                    { lvl: 2, sp: 3, minLvl: 3 },
+                    { lvl: 3, sp: 5, minLvl: 5 },
+                    { lvl: 4, sp: 6, minLvl: 7 },
+                    { lvl: 5, sp: 7, minLvl: 9 }
+                ].filter((row) => sorcLvl >= row.minLvl);
+
+                const maxSlotsMap = state?.resolvedSpellSlots?.slots || {};
+                const usedSlotsMap = state?.character?.usedSpellSlots?.slots || {};
+                const availableSlotLvls: number[] = [];
+                for (let lvl = 1; lvl <= 9; lvl++) {
+                    const maxS = Number(maxSlotsMap[lvl] ?? maxSlotsMap[String(lvl)] ?? 0);
+                    const usedS = Number(usedSlotsMap[String(lvl)] ?? usedSlotsMap[lvl] ?? 0);
+                    if (maxS - usedS > 0) availableSlotLvls.push(lvl);
+                }
+
+                return (
+                    <div className="mt-2.5 pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80 space-y-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-300">
+                            Flexible Casting (2024 Font of Magic)
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[10px] text-slate-500 mr-1">Create Slot:</span>
+                            {slotCostTable.map((row) => (
+                                <button
+                                    key={`sp-to-slot-${row.lvl}`}
+                                    type="button"
+                                    disabled={remaining < row.sp}
+                                    onClick={() => viewModel?.convertSorceryPoints("to_slot", row.lvl)}
+                                    className="px-2 py-0.5 rounded text-[10px] font-mono border border-purple-500/40 bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 dark:text-purple-200 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                                    title={`Spend ${row.sp} SP (Bonus Action) to create a Level ${row.lvl} Spell Slot`}
+                                >
+                                    {row.sp} SP → Lvl {row.lvl}
+                                </button>
+                            ))}
+                        </div>
+                        {availableSlotLvls.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[10px] text-slate-500 mr-1">Burn Slot:</span>
+                                {availableSlotLvls.map((lvl) => (
+                                    <button
+                                        key={`slot-to-sp-${lvl}`}
+                                        type="button"
+                                        disabled={remaining >= max}
+                                        onClick={() => viewModel?.convertSorceryPoints("to_sp", lvl)}
+                                        className="px-2 py-0.5 rounded text-[10px] font-mono border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-200 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                                        title={`Convert 1 Level ${lvl} Spell Slot into +${lvl} Sorcery Points (capped at max ${max})`}
+                                    >
+                                        Lvl {lvl} → +{lvl} SP
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                );
+            })()}
         </div>
     );
 }

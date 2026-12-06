@@ -254,6 +254,20 @@ internal object CommandDispatcher {
                             ?: 1
                     }
                     val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(concentrationSlotLevel = castSlotLvl)
+                    if (req.rollType == "spell" &&
+                        req.selectedRiderIds.any { it.equals("mm-extended", ignoreCase = true) } &&
+                        outcome.triggeredEffects.any { it.contains("Extended Spell", ignoreCase = true) }
+                    ) {
+                        cleanedActive.removeAll { it.sourceId.equals("extended-spell", ignoreCase = true) }
+                        cleanedActive.add(
+                            ActiveModifier(
+                                sourceId = "extended-spell",
+                                sourceName = "Extended Spell",
+                                modifier = Modifier(type = "state", target = "extended_conc_adv", value = 1, duration = "concentration"),
+                                expiresOn = "concentration"
+                            )
+                        )
+                    }
                     char = char.copy(
                         spells = updatedSpells,
                         activeModifiers = cleanedActive.toTypedArray(),
@@ -842,7 +856,7 @@ internal object CommandDispatcher {
                 val shortDurationIds = setOf(
                     "rage", "innate-sorcery", "celestial-revelation",
                     "divine-favor", "shillelagh", "sacred-weapon", "vow-of-enmity",
-                    "searing-smite-burn"
+                    "searing-smite-burn", "patient-defense", "step-of-the-wind"
                 )
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     it.getExpiration() == ExpirationTrigger.SHORT_REST ||
@@ -893,7 +907,8 @@ internal object CommandDispatcher {
                 val longRestClearedIds = setOf(
                     "rage", "innate-sorcery", "celestial-revelation",
                     "divine-favor", "shillelagh", "sacred-weapon", "vow-of-enmity",
-                    "searing-smite-burn", "regenerate", "mordenkainens-faithful-hound", "cordon-of-arrows"
+                    "searing-smite-burn", "regenerate", "mordenkainens-faithful-hound", "cordon-of-arrows",
+                    "patient-defense", "step-of-the-wind"
                 )
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     val exp = it.getExpiration()
@@ -1129,6 +1144,54 @@ internal object CommandDispatcher {
                                 "Recovered Spell Slot(s): Level ${recoveredLevels.joinToString(", ")}"
                             } else "All Spell Slots already full!"
                         }
+                        "ki-points" -> {
+                            val monkLvl = char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: char.level
+                            val maSides = if (monkLvl >= 17) 12 else if (monkLvl >= 11) 10 else if (monkLvl >= 5) 8 else 6
+                            when (command.textValue?.lowercase()) {
+                                "patient-defense" -> {
+                                    activeMods.removeAll { it.sourceId.equals("patient-defense", ignoreCase = true) }
+                                    activeMods.add(
+                                        ActiveModifier(
+                                            sourceId = "patient-defense",
+                                            sourceName = "Patient Defense",
+                                            modifier = Modifier(type = "state", target = "patient_defense", value = 1, duration = "manual_disable"),
+                                            expiresOn = "manual_disable"
+                                        )
+                                    )
+                                    if (monkLvl >= 10) {
+                                        // 2024 PHB Lv 10 Heightened Focus: Patient Defense also grants 2 × Martial Arts Die Temp HP!
+                                        val pdOut = RollResolver.executeRoll(
+                                            preSheet,
+                                            RollRequest(rollType = "custom_dice", targetId = "2d$maSides", diceMode = "SIMULATED")
+                                        )
+                                        val grant = max(2, pdOut.totalDamage)
+                                        newTempHp = max(char.tempHp, grant)
+                                        rollOutcome = pdOut.copy(
+                                            title = "Patient Defense — Heightened Focus (2d$maSides Temp HP)",
+                                            totalDamage = 0,
+                                            totalTempHp = grant,
+                                            summary = "Patient Defense (1 Focus): Disengage + Dodge + Granted +$grant Temp HP (2d$maSides)! • $extraEffectSummary"
+                                        )
+                                        extraEffectSummary = "Disengage + Dodge (Adv DEX Saves) + Heightened Focus: +$grant Temp HP (2d$maSides)! • $extraEffectSummary"
+                                    } else {
+                                        extraEffectSummary = "Disengage + Dodge (Attackers Disadv, Adv DEX Saves until next turn) • $extraEffectSummary"
+                                    }
+                                }
+                                "step-of-the-wind" -> {
+                                    activeMods.removeAll { it.sourceId.equals("step-of-the-wind", ignoreCase = true) }
+                                    activeMods.add(
+                                        ActiveModifier(
+                                            sourceId = "step-of-the-wind",
+                                            sourceName = "Step of the Wind",
+                                            modifier = Modifier(type = "state", target = "step_of_the_wind", value = 1, duration = "manual_disable"),
+                                            expiresOn = "manual_disable"
+                                        )
+                                    )
+                                    val carryNote = if (monkLvl >= 10) " & can carry a willing creature (Heightened Focus)" else ""
+                                    extraEffectSummary = "Disengage + Dash + 2× Jump Distance$carryNote • $extraEffectSummary"
+                                }
+                            }
+                        }
                         "innate-sorcery" -> {
                             if (activeMods.none { it.sourceId == "innate-sorcery" }) {
                                 activeMods.add(
@@ -1268,6 +1331,112 @@ internal object CommandDispatcher {
                 }
                 char = char.copy(activeModifiers = remaining, conditions = updatedConditions)
                 logEvent("resource", "Deactivated Effect", "Ended active effect: $sourceId")
+            }
+
+            "CONVERT_SORCERY_POINTS" -> {
+                val direction = command.textValue?.trim()?.lowercase() ?: "to_slot"
+                val slotLvl = command.intValue ?: command.amount ?: 1
+                val sorcLvl = char.classes?.find { it.classId.equals("sorcerer", ignoreCase = true) }?.level ?: 0
+                val spTracked = preSheet.trackedResources.find { it.resource.id.equals("sorcery-points", ignoreCase = true) }
+                if (spTracked == null || sorcLvl < 2) {
+                    logEvent("resource", "Flexible Casting Unavailable", "Requires Sorcerer Level 2+ with Font of Magic.")
+                    return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                }
+                val currentResList = (char.resources?.toList() ?: emptyList()).toMutableList()
+                val spIdx = currentResList.indexOfFirst { it.resourceId.equals("sorcery-points", ignoreCase = true) }
+                val currentSpUsed = if (spIdx >= 0) currentResList[spIdx].usedUses else spTracked.used
+                val currentSpAvail = (spTracked.max - currentSpUsed).coerceAtLeast(0)
+                val currentSlotsMap = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
+
+                when (direction) {
+                    "to_sp" -> {
+                        if (slotLvl !in 1..9) {
+                            logEvent("resource", "Invalid Spell Slot Level", "Spell slot level must be between 1 and 9.")
+                            return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                        }
+                        val maxForLvl = preSheet.spellSlots.slots.getOrElse(slotLvl) { 0 }
+                        val usedForLvl = currentSlotsMap[slotLvl.toString()] ?: 0
+                        if (usedForLvl >= maxForLvl) {
+                            logEvent("resource", "No Level $slotLvl Slot Available", "You have no remaining Level $slotLvl spell slots to convert into Sorcery Points.")
+                            return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                        }
+                        currentSlotsMap[slotLvl.toString()] = usedForLvl + 1
+                        val nextSpUsed = (currentSpUsed - slotLvl).coerceAtLeast(0)
+                        val gainedSp = currentSpUsed - nextSpUsed
+                        if (spIdx >= 0) {
+                            currentResList[spIdx] = currentResList[spIdx].copy(usedUses = nextSpUsed)
+                        } else {
+                            currentResList.add(CharacterResource(characterId = char.id, resourceId = "sorcery-points", usedUses = nextSpUsed))
+                        }
+                        char = char.copy(
+                            usedSpellSlots = SpellSlotMap(currentSlotsMap),
+                            resources = currentResList.toTypedArray()
+                        )
+                        val nextAvail = (spTracked.max - nextSpUsed).coerceAtLeast(0)
+                        logEvent(
+                            "resource",
+                            "Flexible Casting: Lvl $slotLvl Slot → +$gainedSp SP",
+                            "Expended 1 Level $slotLvl spell slot → Sorcery Points now $nextAvail/${spTracked.max} (capped at max per 2024 PHB)."
+                        )
+                    }
+                    "to_slot" -> {
+                        // 2024 PHB Font of Magic Table (p. 140): Lvl 1=2 SP, Lvl 2=3 SP, Lvl 3=5 SP, Lvl 4=6 SP, Lvl 5=7 SP
+                        val spCost = when (slotLvl) {
+                            1 -> 2
+                            2 -> 3
+                            3 -> 5
+                            4 -> 6
+                            5 -> 7
+                            else -> null
+                        }
+                        val minSorcLvl = when (slotLvl) {
+                            1 -> 2
+                            2 -> 3
+                            3 -> 5
+                            4 -> 7
+                            5 -> 9
+                            else -> 99
+                        }
+                        if (spCost == null) {
+                            logEvent("resource", "Invalid Flexible Casting Slot Level", "Flexible Casting can only create Level 1–5 spell slots.")
+                            return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                        }
+                        if (sorcLvl < minSorcLvl) {
+                            logEvent("resource", "Sorcerer Level Too Low", "Creating a Level $slotLvl spell slot requires Sorcerer Level $minSorcLvl+ (currently Level $sorcLvl).")
+                            return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                        }
+                        if (currentSpAvail < spCost) {
+                            logEvent("resource", "Insufficient Sorcery Points", "Creating a Level $slotLvl slot requires $spCost SP (only $currentSpAvail SP remaining).")
+                            return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                        }
+                        val nextSpUsed = currentSpUsed + spCost
+                        if (spIdx >= 0) {
+                            currentResList[spIdx] = currentResList[spIdx].copy(usedUses = nextSpUsed)
+                        } else {
+                            currentResList.add(CharacterResource(characterId = char.id, resourceId = "sorcery-points", usedUses = nextSpUsed))
+                        }
+                        val usedForLvl = currentSlotsMap[slotLvl.toString()] ?: 0
+                        val createdBonus: Boolean
+                        if (usedForLvl > 0) {
+                            currentSlotsMap[slotLvl.toString()] = usedForLvl - 1
+                            createdBonus = false
+                        } else {
+                            val bonusKey = "bonus:$slotLvl"
+                            currentSlotsMap[bonusKey] = (currentSlotsMap[bonusKey] ?: 0) + 1
+                            createdBonus = true
+                        }
+                        char = char.copy(
+                            usedSpellSlots = SpellSlotMap(currentSlotsMap),
+                            resources = currentResList.toTypedArray()
+                        )
+                        val nextAvail = (spTracked.max - nextSpUsed).coerceAtLeast(0)
+                        logEvent(
+                            "resource",
+                            "Flexible Casting: $spCost SP → Lvl $slotLvl Slot",
+                            "Spent $spCost Sorcery Points ($nextAvail/${spTracked.max} SP left) → ${if (createdBonus) "Created temporary Level $slotLvl slot (vanishes on Long Rest)" else "Restored Level $slotLvl spell slot"}."
+                        )
+                    }
+                }
             }
 
             "SWITCH_EFFECT_VARIANT" -> {

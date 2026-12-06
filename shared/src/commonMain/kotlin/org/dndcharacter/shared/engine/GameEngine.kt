@@ -420,11 +420,15 @@ object GameEngine {
             val hasEnlargeSaveAdv = ab == "str" && char.activeModifiers?.any {
                 it.modifier.target.equals("enlarge_str_adv", ignoreCase = true)
             } == true
+            val hasPatientDefenseAdv = ab == "dex" && char.activeModifiers?.any {
+                it.sourceId.equals("patient-defense", ignoreCase = true) ||
+                    it.modifier.target.equals("patient_defense", ignoreCase = true)
+            } == true
             val hasReduceSaveDisadv = ab == "str" && char.activeModifiers?.any {
                 it.modifier.target.equals("reduce_str_disadv", ignoreCase = true)
             } == true
             val hasSaveDisadv = (isRestrained && ab == "dex") || (hasArmorPenalty && (ab == "str" || ab == "dex")) || hasReduceSaveDisadv
-            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha")) || hasBuffSaveAdv || hasEnlargeSaveAdv
+            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha")) || hasBuffSaveAdv || hasEnlargeSaveAdv || hasPatientDefenseAdv
             val advState = when {
                 hasSaveAdv && hasSaveDisadv -> "NORMAL"
                 hasSaveDisadv -> "DISADVANTAGE"
@@ -455,7 +459,13 @@ object GameEngine {
                 ?: "none"
             ClassSpellcastingInfo(classId = cls.classId, level = cls.level, spellcastingType = effectiveType)
         }.toTypedArray()
-        val spellSlots = SpellSlotCalculator.calculate(classSpellInfos)
+        val baseSpellSlots = SpellSlotCalculator.calculate(classSpellInfos)
+        val mergedSlots = baseSpellSlots.slots.copyOf()
+        for (lvl in 1..5) {
+            val bonusCount = char.usedSpellSlots?.slots?.get("bonus:$lvl") ?: 0
+            if (bonusCount > 0) mergedSlots[lvl] += bonusCount
+        }
+        val spellSlots = baseSpellSlots.copy(slots = mergedSlots)
 
         val isInnateSorceryActive = activeCondIds.contains("innate-sorcery") ||
             (char.activeModifiers?.any { it.sourceId.equals("innate-sorcery", ignoreCase = true) } == true)
