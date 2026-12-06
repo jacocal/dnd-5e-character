@@ -3,7 +3,7 @@
 import React from "react";
 import { useKmpCharacter } from "@/components/character/kmp/KmpCharacterProvider";
 import { cn } from "@/lib/utils";
-import { Flame, Focus, Lock, Sparkles, Swords, X, Zap } from "lucide-react";
+import { Flame, Lock, Sparkles, X, Zap } from "lucide-react";
 
 export interface KmpCombatTogglesBarProps {
     activeRiderIds: string[];
@@ -153,21 +153,19 @@ export function KmpCombatTogglesBar({
     const trackedResources: any[] = state.resolvedResources || [];
     const activeModifiers: any[] = state.activeModifiers || [];
     const activeConditions: any[] = state.resolvedConditions || [];
-    const concentrationSpell = (state.resolvedSpells || []).find((s: any) => s.isConcentrating);
     const availableRiders: any[] = state.availableRiders || [];
 
-    // 1. Resource-Backed & Spell-Backed States (Read-Only when OFF; Click X to End when ON)
     const paladinSub = String(
         (character?.classes || []).find((c: any) => String(c.classId).toLowerCase() === "paladin")?.subclassId || ""
     ).toLowerCase();
+
     const resourceStateDefs = [
         {
             resourceId: "rage",
             sourceId: "rage",
             label: "Rage",
             onlyWhenActive: false,
-            activeClass:
-                "bg-red-500/15 border-red-500/50 text-red-700 dark:text-red-200 shadow-sm",
+            activeClass: "bg-red-500/15 border-red-500/40 text-red-700 dark:text-red-300",
             dotClass: "bg-red-500",
             isActive:
                 activeConditions.some((c: any) => String(c.condition?.id).toLowerCase() === "raging") ||
@@ -178,24 +176,18 @@ export function KmpCombatTogglesBar({
             sourceId: "innate-sorcery",
             label: "Innate Sorcery",
             onlyWhenActive: false,
-            activeClass:
-                "bg-violet-500/15 border-violet-500/50 text-violet-700 dark:text-violet-200 shadow-sm",
+            activeClass: "bg-violet-500/15 border-violet-500/40 text-violet-700 dark:text-violet-300",
             dotClass: "bg-violet-500",
-            isActive: activeModifiers.some(
-                (m: any) => String(m.sourceId).toLowerCase() === "innate-sorcery"
-            )
+            isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "innate-sorcery")
         },
         {
             resourceId: "celestial-revelation",
             sourceId: "celestial-revelation",
             label: "Celestial Revelation",
             onlyWhenActive: false,
-            activeClass:
-                "bg-amber-500/15 border-amber-500/50 text-amber-800 dark:text-amber-200 shadow-sm",
+            activeClass: "bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300",
             dotClass: "bg-amber-500",
-            isActive: activeModifiers.some(
-                (m: any) => String(m.sourceId).toLowerCase() === "celestial-revelation"
-            )
+            isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "celestial-revelation")
         },
         ...(paladinSub.includes("devotion")
             ? [
@@ -204,12 +196,9 @@ export function KmpCombatTogglesBar({
                       sourceId: "sacred-weapon",
                       label: "Sacred Weapon",
                       onlyWhenActive: false,
-                      activeClass:
-                          "bg-yellow-500/15 border-yellow-500/50 text-yellow-800 dark:text-yellow-200 shadow-sm",
+                      activeClass: "bg-yellow-500/15 border-yellow-500/40 text-yellow-800 dark:text-yellow-300",
                       dotClass: "bg-yellow-500",
-                      isActive: activeModifiers.some(
-                          (m: any) => String(m.sourceId).toLowerCase() === "sacred-weapon"
-                      )
+                      isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "sacred-weapon")
                   }
               ]
             : []),
@@ -220,12 +209,9 @@ export function KmpCombatTogglesBar({
                       sourceId: "vow-of-enmity",
                       label: "Vow of Enmity",
                       onlyWhenActive: false,
-                      activeClass:
-                          "bg-rose-500/15 border-rose-500/50 text-rose-800 dark:text-rose-200 shadow-sm",
+                      activeClass: "bg-rose-500/15 border-rose-500/40 text-rose-800 dark:text-rose-300",
                       dotClass: "bg-rose-500",
-                      isActive: activeModifiers.some(
-                          (m: any) => String(m.sourceId).toLowerCase() === "vow-of-enmity"
-                      )
+                      isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "vow-of-enmity")
                   }
               ]
             : []),
@@ -234,24 +220,18 @@ export function KmpCombatTogglesBar({
             sourceId: "divine-favor",
             label: "Divine Favor",
             onlyWhenActive: true,
-            activeClass:
-                "bg-amber-500/15 border-amber-500/50 text-amber-800 dark:text-amber-200 shadow-sm",
+            activeClass: "bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300",
             dotClass: "bg-amber-500",
-            isActive: activeModifiers.some(
-                (m: any) => String(m.sourceId).toLowerCase() === "divine-favor"
-            )
+            isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "divine-favor")
         },
         {
             resourceId: "",
             sourceId: "shillelagh",
             label: "Shillelagh",
             onlyWhenActive: true,
-            activeClass:
-                "bg-emerald-500/15 border-emerald-500/50 text-emerald-800 dark:text-emerald-200 shadow-sm",
+            activeClass: "bg-emerald-500/15 border-emerald-500/40 text-emerald-800 dark:text-emerald-300",
             dotClass: "bg-emerald-500",
-            isActive: activeModifiers.some(
-                (m: any) => String(m.sourceId).toLowerCase() === "shillelagh"
-            )
+            isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "shillelagh")
         }
     ];
 
@@ -259,9 +239,7 @@ export function KmpCombatTogglesBar({
         .map((def) => {
             if (def.onlyWhenActive && !def.isActive) return null;
             const tracked = def.resourceId
-                ? trackedResources.find(
-                      (r: any) => String(r.resource?.id).toLowerCase() === def.resourceId
-                  )
+                ? trackedResources.find((r: any) => String(r.resource?.id).toLowerCase() === def.resourceId)
                 : null;
             if (!tracked && !def.isActive) return null;
             const maxUses = tracked?.max ?? 0;
@@ -270,7 +248,6 @@ export function KmpCombatTogglesBar({
         })
         .filter(Boolean) as Array<(typeof resourceStateDefs)[number] & { maxUses: number; remUses: number }>;
 
-    // 2. Free Situational Stance / Active-State Riders (Freely Toggleable ON/OFF)
     const freeStanceRiders = availableRiders.filter(
         (r: any) =>
             ATTACK_RIDER_APPLIES.has(r.appliesTo) &&
@@ -279,7 +256,6 @@ export function KmpCombatTogglesBar({
             !r.consumesResourceId
     );
 
-    // 3. Armable Per-Attack Resource/Slot Riders (Requires Uses/Slots > 0, Auto-Disarm After Roll)
     const armableResourceRiders = availableRiders.filter(
         (r: any) =>
             ATTACK_RIDER_APPLIES.has(r.appliesTo) &&
@@ -288,96 +264,62 @@ export function KmpCombatTogglesBar({
     );
 
     const hasAnything =
-        visibleResourceStates.length > 0 ||
-        !!concentrationSpell ||
-        freeStanceRiders.length > 0 ||
-        armableResourceRiders.length > 0;
+        visibleResourceStates.length > 0 || freeStanceRiders.length > 0 || armableResourceRiders.length > 0;
 
     if (!hasAnything) return null;
 
     return (
-        <div className="p-3 rounded-xl bg-slate-50/90 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2.5 shadow-sm">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                    <Swords className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>Combat States &amp; Attack Toggles</span>
-                </div>
-                <span className="text-[10px] text-slate-400">
-                    Resource states activate in Resources • Stances apply to 1-Click Roll &amp; Composer
-                </span>
-            </div>
-
-            {/* Row 1: Engine-Backed Active States (Read-only when OFF, Click X to End when ON) */}
-            {(visibleResourceStates.length > 0 || concentrationSpell) && (
+        <div className="rounded-xl bg-muted/40 border border-border px-3 py-2.5 space-y-2">
+            {/* Active & Resource-Backed States */}
+            {visibleResourceStates.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mr-0.5">
+                        States
+                    </span>
                     {visibleResourceStates.map((st) =>
                         st.isActive ? (
-                            <div
-                                key={st.resourceId}
+                            <span
+                                key={st.sourceId}
                                 className={cn(
-                                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold transition-all",
+                                    "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-semibold",
                                     st.activeClass
                                 )}
-                                title={`${st.label} is active. Click × to end it early.`}
+                                title={`${st.label} is active. Click × to end early.`}
                             >
-                                <span className={cn("w-2 h-2 rounded-full animate-pulse", st.dotClass)} />
-                                <span>{st.label} ACTIVE</span>
+                                <span className={cn("w-1.5 h-1.5 rounded-full animate-pulse", st.dotClass)} />
+                                <span>{st.label}</span>
                                 <button
                                     type="button"
                                     onClick={() => viewModel?.deactivateResourceEffect(st.sourceId)}
-                                    className="ml-0.5 p-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
+                                    className="p-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
                                     title={`End ${st.label}`}
                                     aria-label={`End ${st.label}`}
                                 >
                                     <X className="w-3 h-3" />
                                 </button>
-                            </div>
+                            </span>
                         ) : (
-                            <div
-                                key={st.resourceId}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950/60 text-[11px] text-slate-500 dark:text-slate-400 select-none cursor-default"
-                                title={`Spend ${st.label} in the Resources tab to activate (${st.remUses}/${st.maxUses} remaining). Cannot be toggled on for free.`}
+                            <span
+                                key={st.sourceId}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-dashed border-border bg-background/60 text-[11px] text-muted-foreground select-none"
+                                title={`Activate ${st.label} in Resources below (${st.remUses}/${st.maxUses} remaining)`}
                             >
-                                <Lock className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="font-semibold">{st.label}</span>
-                                <span className="text-[10px] font-mono text-slate-400">
-                                    Use in Resources ({st.remUses}/{st.maxUses})
+                                <Lock className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                                <span>{st.label}</span>
+                                <span className="text-[10px] font-mono tabular-nums opacity-75">
+                                    {st.remUses}/{st.maxUses}
                                 </span>
-                            </div>
+                            </span>
                         )
-                    )}
-
-                    {concentrationSpell && (
-                        <div
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-purple-500/50 bg-purple-500/15 text-purple-800 dark:text-purple-200 text-[11px] font-bold shadow-sm"
-                            title="Active Concentration spell. Click × to drop Concentration."
-                        >
-                            <Focus className="w-3 h-3 text-purple-500 animate-pulse shrink-0" />
-                            <span>Conc: {concentrationSpell.spell?.name}</span>
-                            <button
-                                type="button"
-                                onClick={() =>
-                                    viewModel?.setConcentration(
-                                        concentrationSpell.spell?.id,
-                                        concentrationSpell.spell?.name
-                                    )
-                                }
-                                className="ml-0.5 p-0.5 rounded-full hover:bg-purple-500/20 transition-colors"
-                                title="Drop Concentration"
-                                aria-label="Drop Concentration"
-                            >
-                                <X className="w-3 h-3" />
-                            </button>
-                        </div>
                     )}
                 </div>
             )}
 
-            {/* Row 2: Free Situational Stances & Active-State Riders (Toggleable ON/OFF) */}
+            {/* Situational Stances */}
             {freeStanceRiders.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mr-0.5">
-                        Stances:
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mr-0.5">
+                        Stances
                     </span>
                     {freeStanceRiders.map((rider: any) => {
                         const isOn = activeRiderIds.includes(rider.id);
@@ -389,24 +331,22 @@ export function KmpCombatTogglesBar({
                                 type="button"
                                 onClick={() => onToggleStance(rider.id)}
                                 className={cn(
-                                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-all",
+                                    "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-all",
                                     isOn
                                         ? isConcRider
-                                            ? "bg-purple-600 text-white border-purple-500 shadow-sm"
-                                            : "bg-indigo-600 text-white border-indigo-500 shadow-sm"
-                                        : "bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-indigo-400"
+                                            ? "bg-purple-600 text-white border-purple-500 shadow-xs"
+                                            : "bg-indigo-600 text-white border-indigo-500 shadow-xs"
+                                        : "bg-background text-muted-foreground border-border hover:border-indigo-500/50 hover:text-foreground"
                                 )}
-                                title={`${rider.name}${rider.source ? ` (${rider.source})` : ""} — Click to toggle ${isOn ? "OFF" : "ON"}`}
+                                title={`${rider.name}${rider.source ? ` (${rider.source})` : ""} — Tap to toggle`}
                             >
-                                <Sparkles className={cn("w-3 h-3 shrink-0", isOn ? "text-amber-300" : "text-slate-400")} />
+                                <Sparkles className={cn("w-3 h-3 shrink-0", isOn ? "text-amber-200" : "opacity-60")} />
                                 <span>{rider.name.split("(")[0].trim()}</span>
                                 {bonusText && (
                                     <span
                                         className={cn(
-                                            "font-mono text-[10px] px-1 rounded",
-                                            isOn
-                                                ? "bg-white/20 text-white"
-                                                : "bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-indigo-300"
+                                            "font-mono tabular-nums text-[10px] px-1 rounded",
+                                            isOn ? "bg-white/20 text-white" : "bg-muted text-foreground"
                                         )}
                                     >
                                         {bonusText}
@@ -418,11 +358,11 @@ export function KmpCombatTogglesBar({
                 </div>
             )}
 
-            {/* Row 3: Armable Per-Attack Slot / Resource Riders (Auto-Disarm After Roll) */}
+            {/* Arm Next Hit (Auto-disarms after rolling) */}
             {armableResourceRiders.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mr-0.5">
-                        Arm Next Hit:
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mr-0.5">
+                        Arm Hit
                     </span>
                     {armableResourceRiders.map((rider: any) => {
                         const rem = getRemainingUsesForRider(rider, state);
@@ -430,7 +370,7 @@ export function KmpCombatTogglesBar({
                         const isArmed = !depleted && armedResourceRiderIds.includes(rider.id);
                         const bonusText = formatRiderShortBonus(rider, character, pb);
                         const costLabel = rider.consumesResourceId
-                            ? `${rem} left`
+                            ? `${rem}`
                             : rider.id === "inv-eldritch-smite"
                               ? `${rem} Pact`
                               : `${rem} slot${rem === 1 ? "" : "s"}`;
@@ -442,17 +382,17 @@ export function KmpCombatTogglesBar({
                                 disabled={depleted}
                                 onClick={() => onToggleArmedRider(rider.id)}
                                 className={cn(
-                                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-all",
+                                    "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-all",
                                     depleted
-                                        ? "bg-slate-100 dark:bg-slate-950/50 text-slate-400 border-slate-200 dark:border-slate-800 opacity-60 cursor-not-allowed"
+                                        ? "bg-muted/40 text-muted-foreground/50 border-border/60 cursor-not-allowed"
                                         : isArmed
-                                          ? "bg-amber-500 text-slate-950 border-amber-400 shadow-sm"
-                                          : "bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 border-amber-400/50 dark:border-amber-700/60 hover:border-amber-500"
+                                          ? "bg-amber-500 text-slate-950 border-amber-400 font-semibold shadow-xs"
+                                          : "bg-background text-foreground border-amber-500/40 hover:border-amber-500"
                                 )}
                                 title={
                                     depleted
                                         ? `${rider.name}: No uses/slots remaining`
-                                        : `${rider.name} — Click to ${isArmed ? "disarm" : "arm for your next attack roll"} (auto-disarms after rolling)`
+                                        : `${rider.name} — Tap to ${isArmed ? "disarm" : "arm for next attack"} (auto-disarms after roll)`
                                 }
                             >
                                 {isArmed ? (
@@ -464,7 +404,7 @@ export function KmpCombatTogglesBar({
                                 {bonusText && (
                                     <span
                                         className={cn(
-                                            "font-mono text-[10px] px-1 rounded",
+                                            "font-mono tabular-nums text-[10px] px-1 rounded",
                                             isArmed
                                                 ? "bg-black/15 text-slate-950"
                                                 : "bg-amber-500/10 text-amber-700 dark:text-amber-300"
@@ -475,8 +415,8 @@ export function KmpCombatTogglesBar({
                                 )}
                                 <span
                                     className={cn(
-                                        "text-[9px] font-mono",
-                                        isArmed ? "text-slate-900/80" : "text-slate-400"
+                                        "text-[10px] font-mono tabular-nums",
+                                        isArmed ? "text-slate-950/75" : "text-muted-foreground"
                                     )}
                                 >
                                     ({costLabel})
