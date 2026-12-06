@@ -585,6 +585,30 @@ object GameEngine {
                     trackedResources.add(TrackedResource(resource = effectiveRes, used = used, max = maxUses))
                 }
             }
+            // 2024 PHB Gloom Stalker Lv 3+: Dreadful Strike / Dread Ambusher (WIS mod, min 1 uses per Long Rest)
+            if (cls.classId.equals("ranger", ignoreCase = true) && cls.level >= 3 &&
+                cls.subclassId?.contains("gloom", ignoreCase = true) == true &&
+                addedResourceIds.add("dread-ambusher")
+            ) {
+                val maxUses = max(1, effModMap["wis"] ?: 0)
+                val used = existingResourceUsage["dread-ambusher"]?.usedUses ?: 0
+                trackedResources.add(
+                    TrackedResource(
+                        resource = RuleResource(
+                            id = "dread-ambusher",
+                            classId = "ranger",
+                            subclassId = cls.subclassId,
+                            name = "Dreadful Strike (Gloom Stalker)",
+                            description = "2024 PHB: Add +2d6 Psychic (+2d8 at Lv 11) to a weapon hit (WIS mod/Long Rest).",
+                            maxFormula = "wis_mod",
+                            rechargeOn = "long",
+                            unlockLevel = 3
+                        ),
+                        used = used,
+                        max = maxUses
+                    )
+                )
+            }
         }
 
         // 11b. Species & Feat Resources (2024 PHB: Dragonborn Breath Weapon, Goliath Giant Ancestry, Orc Adrenaline Rush, Aasimar, Lucky feat)

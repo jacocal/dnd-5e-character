@@ -66,8 +66,13 @@ object RollResolver {
         diceMode: String,
         physicalD20: Array<Int>,
         hasHalflingLucky: Boolean = false,
-        triggeredEffects: MutableList<String>? = null
+        triggeredEffects: MutableList<String>? = null,
+        overrideNatural20: Boolean = false
     ): Pair<Array<Int>, Int> {
+        if (overrideNatural20) {
+            triggeredEffects?.add("Stroke of Luck (Rogue Lv 20): Turned d20 roll into a Natural 20!")
+            return Pair(arrayOf(20), 20)
+        }
         val needTwo = advantageMode.equals("ADVANTAGE", ignoreCase = true) ||
             advantageMode.equals("DISADVANTAGE", ignoreCase = true)
 
@@ -161,6 +166,8 @@ object RollResolver {
         } ?: when {
             hint.contains("zealot") || hint.contains("divine-fury") || hint.contains("brutal") || hint.contains("rage") ->
                 char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }
+            hint.contains("indomitable") ->
+                char.classes?.find { it.classId.equals("fighter", ignoreCase = true) }
             hint.contains("assassin") || hint.contains("sneak") ->
                 char.classes?.find { it.classId.equals("rogue", ignoreCase = true) }
             hint.contains("smite") && !hint.contains("eldritch") ->
@@ -199,6 +206,7 @@ object RollResolver {
             "int_mod" -> max(0, getMod("int"))
             "wis_mod" -> max(0, getMod("wis"))
             "cha_mod" -> max(0, getMod("cha"))
+            "cha_mod_min_1" -> max(1, getMod("cha"))
             else -> 0
         }
     }
@@ -293,6 +301,7 @@ object RollResolver {
             it.sourceId.equals("beacon-of-hope", ignoreCase = true) ||
                 it.modifier.target.equals("beacon_of_hope", ignoreCase = true)
         } == true
+        val hasStrokeOfLuck = selectedRiders.any { it.id.equals("rider-stroke-of-luck", ignoreCase = true) }
 
         fun resolveAttackConditionAdvDisadv(): Pair<String, String> {
             var condAdv = "NORMAL"
@@ -352,7 +361,7 @@ object RollResolver {
                     triggeredEffects.add("Foresight (Spell): Advantage on ability check!")
                 }
                 val adv = combineAdvantage(request.advantageMode, skill?.advantageState, riderAdvMode, if (hasForesight) "ADVANTAGE" else "NORMAL")
-                val (d20Rolls, rawChosenD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
+                val (d20Rolls, rawChosenD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
 
                 val chosenD20 = if (hasReliableTalent && (skill?.isProficient == true || skill?.isExpertise == true) && rawChosenD20 <= 9) {
                     triggeredEffects.add("Reliable Talent (Rogue Lv 7+): Proficient d20 roll of $rawChosenD20 treated as 10!")
@@ -420,7 +429,7 @@ object RollResolver {
                     triggeredEffects.add("Aura of Protection (Paladin Lv 6+): +$chaMod bonus included in Saving Throw!")
                 }
 
-                val (d20Rolls, chosenD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
+                val (d20Rolls, chosenD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
                 val total = if (save?.autoFail == true) 0 else (chosenD20 + mod + riderD20Bonus)
                 val dc = request.targetAcOrDc ?: (if (isConc) 10 else null)
                 val success = if (save?.autoFail == true) false else dc?.let { total >= it }
@@ -506,7 +515,7 @@ object RollResolver {
                     triggeredEffects.add("Initiative Advantage & Disadvantage cancel out to a straight roll!")
                 }
                 val title = if (isInit) "Initiative Roll" else "${ab.uppercase()} Ability Check"
-                val (d20Rolls, chosenD20) = rollD20(checkAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
+                val (d20Rolls, chosenD20) = rollD20(checkAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
                 val total = chosenD20 + mod + riderD20Bonus
                 val success = request.targetAcOrDc?.let { total >= it }
                 val riderSuffix = if (riderD20Strings.isNotEmpty()) " + " + riderD20Strings.joinToString(" + ") else ""
@@ -557,7 +566,7 @@ object RollResolver {
                 } else "NORMAL"
                 val (condAtkAdv, condAtkDisadv) = resolveAttackConditionAdvDisadv()
                 val weaponAdv = combineAdvantage(request.advantageMode, armorDisadv, riderAdvMode, condAtkAdv, condAtkDisadv)
-                val (d20Rolls, chosenD20) = rollD20(weaponAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
+                val (d20Rolls, chosenD20) = rollD20(weaponAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
                 val isCrit = chosenD20 >= critThreshold
                 if (isCrit && chosenD20 < 20) {
                     val critLabel = if (isChampion && (fighterCls?.level ?: 0) >= 15) "Superior Critical" else "Improved Critical"
@@ -587,7 +596,12 @@ object RollResolver {
 
                 var consumedSlot: Int? = null
                 var consumedPact = false
+                var consumedFreeCastSlotId: String? = null
                 val consumedResources = consumedD20Resources.toMutableList()
+                if (request.targetId.equals("war-priest-strike", ignoreCase = true)) {
+                    consumedResources.add("war-priest")
+                    triggeredEffects.add("War Priest (War Domain Cleric): Expended 1 War Priest charge for Bonus Action strike!")
+                }
                 val mastery = action?.weaponMastery
 
                 if (isHit) {
@@ -734,17 +748,40 @@ object RollResolver {
                             else -> false
                         }
                         if (riderEligible) {
+                            val rIdLower = rider.id.lowercase()
+                            val isDivineSmiteRider = rIdLower == "rider-divine-smite" || rIdLower == "spell-divine-smite"
+                            val isSmiteOrStrikeSpellRider = isDivineSmiteRider || rIdLower in setOf(
+                                "spell-searing-smite", "spell-thunderous-smite", "spell-wrathful-smite",
+                                "spell-shining-smite", "spell-blinding-smite", "spell-staggering-smite",
+                                "spell-banishing-smite", "spell-ensnaring-strike", "spell-hail-of-thorns",
+                                "spell-lightning-arrow"
+                            )
+                            val baseSmiteSlot = rider.consumesSlotLevel ?: 1
+                            val effSmiteSlot = if (isSmiteOrStrikeSpellRider) {
+                                (request.smiteSlotLevel ?: baseSmiteSlot).coerceAtLeast(baseSmiteSlot)
+                            } else baseSmiteSlot
+                            val smiteUpcastExtraDice = if (isSmiteOrStrikeSpellRider) (effSmiteSlot - baseSmiteSlot).coerceAtLeast(0) else 0
+                            val undeadExtraDice = if (isDivineSmiteRider && request.smiteVsUndeadOrFiend) 1 else 0
+
                             val rDiceStr = evaluateRiderDice(rider, char)
-                            val rSpec = parseDice(rDiceStr)
+                            val rawRSpec = parseDice(rDiceStr)
+                            val rSpec = if (rawRSpec != null && (smiteUpcastExtraDice > 0 || undeadExtraDice > 0)) {
+                                DiceSpec(rawRSpec.count + smiteUpcastExtraDice + undeadExtraDice, rawRSpec.sides)
+                            } else rawRSpec
                             val rFlat = evaluateRiderFlatBonus(rider, sheet)
                             val rRolls = if (rSpec != null) {
                                 rollDice(rSpec, isCrit, request.diceMode, physicalQueue).toTypedArray()
                             } else emptyArray()
                             val rSubtotal = (rRolls.sum() + rFlat).coerceAtLeast(0)
+                            val displayRiderSource = when {
+                                isDivineSmiteRider && undeadExtraDice > 0 -> "Divine Smite (Lvl $effSmiteSlot vs Fiend/Undead)"
+                                isSmiteOrStrikeSpellRider && effSmiteSlot > baseSmiteSlot -> "${rider.name.substringBefore("(").trim()} (Lvl $effSmiteSlot)"
+                                else -> rider.name
+                            }
                             if (rSubtotal > 0 || rSpec != null) {
                                 damageParts.add(
                                     DamageBreakdownPart(
-                                        source = rider.name,
+                                        source = displayRiderSource,
                                         diceFormula = listOfNotNull(
                                             rSpec?.let { "${if (isCrit) it.count * 2 else it.count}d${it.sides}" },
                                             if (rFlat != 0) (if (rFlat > 0) "+$rFlat" else "$rFlat") else null
@@ -755,12 +792,20 @@ object RollResolver {
                                         damageType = rider.damageType?.takeIf { it != "weapon" } ?: baseDmgType
                                     )
                                 )
-                                triggeredEffects.add("${rider.name} (${rider.source.ifBlank { "Rider" }}): Added +$rSubtotal ${rider.damageType?.takeIf { it != "weapon" } ?: baseDmgType} damage!")
+                                triggeredEffects.add("$displayRiderSource (${rider.source.ifBlank { "Rider" }}): Added +$rSubtotal ${rider.damageType?.takeIf { it != "weapon" } ?: baseDmgType} damage!")
                             }
+                            val paladinFreeSmiteSlot = if (isDivineSmiteRider && request.useFreeCast && effSmiteSlot == 1) {
+                                sheet.spellGrantSlots.find {
+                                    it.slotId == "class:paladin:smite:divine-smite" && it.grantsFreeCastPerLongRest && !it.freeCastUsed
+                                }
+                            } else null
                             if (rider.id == "inv-eldritch-smite") {
                                 consumedPact = true
+                            } else if (paladinFreeSmiteSlot != null) {
+                                consumedFreeCastSlotId = paladinFreeSmiteSlot.slotId
+                                triggeredEffects.add("Paladin's Smite (2024 PHB): Used 1/Long Rest Free Cast Divine Smite (0 Spell Slots expended)!")
                             } else if (rider.consumesSlotLevel != null) {
-                                consumedSlot = rider.consumesSlotLevel
+                                consumedSlot = effSmiteSlot
                             }
                             if (!rider.consumesResourceId.isNullOrBlank()) consumedResources.add(rider.consumesResourceId)
                         }
@@ -834,6 +879,7 @@ object RollResolver {
                     totalDamage = totalDamage,
                     consumedSlotLevel = consumedSlot,
                     consumedPactSlot = consumedPact,
+                    consumedFreeCastSlotId = consumedFreeCastSlotId,
                     consumedResourceIds = consumedResources.toTypedArray(),
                     triggeredEffects = triggeredEffects.toTypedArray(),
                     detailedFormula = "$hitLabel | Damage: $totalDamage ($dmgBreakdownStr)",
@@ -863,7 +909,16 @@ object RollResolver {
                         it.selectedSpellId == spell?.id && it.grantsFreeCastPerLongRest && !it.freeCastUsed
                     }
                 } else null
-                val usedFreeCast = !isItemSpell && request.useFreeCast && matchingGrantSlot != null
+                val starMapTracked = if (!isItemSpell && spell?.id.equals("guiding-bolt", ignoreCase = true)) {
+                    sheet.trackedResources.find { it.resource.id.equals("starry-form", ignoreCase = true) && it.used < it.max }
+                } else null
+                val usedGrantFreeCast = !isItemSpell && request.useFreeCast && matchingGrantSlot != null
+                val usedStarMapFreeCast = !isItemSpell && request.useFreeCast && !usedGrantFreeCast && starMapTracked != null
+                if (usedStarMapFreeCast) {
+                    consumedD20Resources.add("starry-form")
+                    triggeredEffects.add("Star Map (Circle of the Stars): Cast Guiding Bolt without expending a Spell Slot (1 Star Map charge spent)!")
+                }
+                val usedFreeCast = usedGrantFreeCast || usedStarMapFreeCast
                 val castSlotLevel = when {
                     baseLevel <= 0 -> 0
                     isItemSpell || usedFreeCast -> baseLevel
@@ -916,7 +971,7 @@ object RollResolver {
                 var isSpellHit: Boolean? = null
 
                 if (actionType == "attack") {
-                    val pair = rollD20(spellAdvantage, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
+                    val pair = rollD20(spellAdvantage, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
                     d20Rolls = pair.first
                     chosenD20 = pair.second
                     isCrit = chosenD20 == 20
@@ -963,18 +1018,35 @@ object RollResolver {
 
                 // Damage Calculation (Base + Cantrip Scaling + Upcast Scaling + Class/Item/Active Modifiers + Optional SpellMod Toggle + Riders)
                 if (!isTempHpOnlySpell && (!isMissedAttack || isEvokerPotentCantrip)) {
-                    val effectiveDamageList: List<SpellDamagePart> = mech?.damage?.toList()?.takeIf { it.isNotEmpty() }
-                        ?: matchedAction?.baseDamageDice?.let { diceStr ->
-                            listOf(
-                                SpellDamagePart(
-                                    dice = diceStr,
-                                    type = matchedAction.damageType ?: "force",
-                                    flatBonus = matchedAction.damageBonus,
-                                    addSpellMod = false
-                                )
-                            )
+                    val isTrueStrike = spellIdLower == "true-strike"
+                    val effectiveDamageList: List<SpellDamagePart> = if (isTrueStrike) {
+                        val weaponDice = matchedAction?.baseDamageDice ?: "1d6"
+                        val extraRadDice = when {
+                            char.level >= 17 -> "3d6"
+                            char.level >= 11 -> "2d6"
+                            char.level >= 5 -> "1d6"
+                            else -> null
                         }
-                        ?: emptyList()
+                        buildList {
+                            add(SpellDamagePart(dice = weaponDice, type = "radiant", flatBonus = 0, addSpellMod = true))
+                            if (extraRadDice != null) {
+                                add(SpellDamagePart(dice = extraRadDice, type = "radiant", flatBonus = 0, addSpellMod = false))
+                            }
+                        }
+                    } else {
+                        mech?.damage?.toList()?.takeIf { it.isNotEmpty() }
+                            ?: matchedAction?.baseDamageDice?.let { diceStr ->
+                                listOf(
+                                    SpellDamagePart(
+                                        dice = diceStr,
+                                        type = matchedAction.damageType ?: "force",
+                                        flatBonus = matchedAction.damageBonus,
+                                        addSpellMod = false
+                                    )
+                                )
+                            }
+                            ?: emptyList()
+                    }
 
                     val perSlot = max(1, mech?.upcast?.perSlotLevel ?: 1)
                     val upcastSteps = if (upcastLevels > 0) upcastLevels / perSlot else 0
@@ -983,7 +1055,7 @@ object RollResolver {
                     var upcastDiceApplied = false
 
                     effectiveDamageList.forEachIndexed { idx, dmgPart ->
-                        val scaledDiceStr = if (baseLevel == 0 && mech != null && mech.cantripScaling.isNotEmpty()) {
+                        val scaledDiceStr = if (!isTrueStrike && baseLevel == 0 && mech != null && mech.cantripScaling.isNotEmpty()) {
                             when {
                                 char.level >= 17 -> mech.cantripScaling["17"] ?: dmgPart.dice
                                 char.level >= 11 -> mech.cantripScaling["11"] ?: dmgPart.dice
@@ -1047,7 +1119,7 @@ object RollResolver {
 
                             val rolled = initialRolls.toTypedArray()
                             val inherentSpellMod = dmgPart.addSpellMod ||
-                                spell?.id in setOf("true-strike", "shillelagh", "flame-blade", "spiritual-weapon")
+                                (idx == 0 && spell?.id in setOf("true-strike", "shillelagh", "flame-blade", "spiritual-weapon"))
 
                             // For primary damage part, matchedAction.damageBonus already includes flatBonus + inherentSpellMod + modSources + class features
                             val baseActionDmgMod = if (idx == 0 && matchedAction != null) {
@@ -1210,7 +1282,7 @@ object RollResolver {
                 }
 
                 // Consume 1/Long Rest Free Cast ONLY when explicitly requested via request.useFreeCast
-                val consumedFreeSlotId = if (usedFreeCast) {
+                val consumedFreeSlotId = if (usedGrantFreeCast) {
                     triggeredEffects.add("${matchingGrantSlot!!.sourceName}: Used 1/Long Rest Free Cast (0 Spell Slots expended)!")
                     matchingGrantSlot.slotId
                 } else null
@@ -1581,7 +1653,7 @@ object RollResolver {
                 val deathAdv = combineAdvantage(request.advantageMode, durableAdv, beaconDeathAdv, foresightDeathAdv, riderAdvMode)
 
                 val deathMod = disciplinedBonus - exhPenalty
-                val (d20Rolls, chosenD20) = rollD20(deathAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects)
+                val (d20Rolls, chosenD20) = rollD20(deathAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
                 val total = chosenD20 + deathMod + riderD20Bonus
                 val isNat20 = chosenD20 == 20
                 val isNat1 = chosenD20 == 1

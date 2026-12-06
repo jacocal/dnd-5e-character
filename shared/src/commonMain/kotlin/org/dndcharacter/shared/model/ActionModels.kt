@@ -155,7 +155,9 @@ data class RollRequest(
     val isRitualCast: Boolean = false,
     val useFreeCast: Boolean = false,
     val addSpellcastingModToDamage: Boolean = false,
-    val targetAcOrDc: Int? = null
+    val targetAcOrDc: Int? = null,
+    val smiteSlotLevel: Int? = null,
+    val smiteVsUndeadOrFiend: Boolean = false
 )
 
 @Serializable

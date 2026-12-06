@@ -2581,4 +2581,266 @@ class GameEngineTest {
         assertEquals("ADVANTAGE", deathSaveBoh.advantageMode)
         assertEquals(15, deathSaveBoh.chosenD20)
     }
+
+    @Test
+    fun testBatch2SmitesCantripsAndConnectedRiders() {
+        val longsword = Item(
+            id = "longsword", name = "Longsword", type = "Martial Melee Weapon", category = "weapon",
+            damageDice = "1d8", damageType = "slashing", tags = arrayOf("weapon:martial", "weapon:melee")
+        )
+        val quarterstaff = Item(
+            id = "quarterstaff", name = "Quarterstaff", type = "Simple Melee Weapon", category = "weapon",
+            damageDice = "1d6", damageType = "bludgeoning", tags = arrayOf("weapon:simple", "weapon:melee")
+        )
+        val lightCrossbow = Item(
+            id = "light-crossbow", name = "Light Crossbow", type = "Simple Ranged Weapon", category = "weapon",
+            damageDice = "1d8", damageType = "piercing", properties = arrayOf("ammunition", "two-handed"),
+            tags = arrayOf("weapon:simple", "weapon:ranged")
+        )
+
+        val paladinClass = RuleClass(
+            id = "paladin", name = "Paladin", hitDie = 10, savingThrows = arrayOf("WIS", "CHA"),
+            weaponProficiencies = arrayOf("Simple", "Martial"), spellcastingAbility = "CHA", spellcastingType = "half",
+            combatRiders = arrayOf(
+                CombatRider(id = "rider-divine-smite", name = "Divine Smite (Lvl 1 Slot)", dice = "2d8", damageType = "radiant", appliesTo = "melee_damage", consumesSlotLevel = 1),
+                CombatRider(id = "rider-divine-smite-2", name = "Divine Smite (Lvl 2 Slot)", dice = "3d8", damageType = "radiant", appliesTo = "melee_damage", consumesSlotLevel = 2)
+            )
+        )
+        val devotionSub = Subclass(
+            id = "paladin-devotion", classId = "paladin", name = "Oath of Devotion", description = "",
+            combatRiders = arrayOf(CombatRider(id = "rider-sacred-weapon", name = "Sacred Weapon", formula = "cha_mod", appliesTo = "attack_roll"))
+        )
+        val vengeanceSub = Subclass(
+            id = "paladin-vengeance", classId = "paladin", name = "Oath of Vengeance", description = "",
+            combatRiders = arrayOf(CombatRider(id = "rider-vow-of-enmity", name = "Vow of Enmity", grantsAdvantage = true, appliesTo = "attack_roll"))
+        )
+        val druidClass = RuleClass(
+            id = "druid", name = "Druid", hitDie = 8, savingThrows = arrayOf("INT", "WIS"),
+            weaponProficiencies = arrayOf("Simple"), spellcastingAbility = "WIS", spellcastingType = "full"
+        )
+        val wizardClass = RuleClass(
+            id = "wizard", name = "Wizard", hitDie = 6, savingThrows = arrayOf("INT", "WIS"),
+            weaponProficiencies = arrayOf("Simple"), spellcastingAbility = "INT", spellcastingType = "full"
+        )
+        val monkClass = RuleClass(
+            id = "monk", name = "Monk", hitDie = 8, savingThrows = arrayOf("STR", "DEX"),
+            weaponProficiencies = arrayOf("Simple")
+        )
+        val mercySub = Subclass(
+            id = "monk-mercy", classId = "monk", name = "Warrior of Mercy", description = "",
+            combatRiders = arrayOf(CombatRider(id = "rider-hand-of-harm", name = "Hand of Harm", dice = "1d6", formula = "wis_mod", damageType = "necrotic", appliesTo = "damage"))
+        )
+        val fighterClass = RuleClass(
+            id = "fighter", name = "Fighter", hitDie = 10, savingThrows = arrayOf("STR", "CON"),
+            weaponProficiencies = arrayOf("Simple", "Martial")
+        )
+        val psiSub = Subclass(
+            id = "fighter-psi", classId = "fighter", name = "Psi Warrior", description = "",
+            combatRiders = arrayOf(CombatRider(id = "rider-psionic-strike", name = "Psionic Strike", dice = "1d8", formula = "int_mod", damageType = "force", appliesTo = "damage"))
+        )
+        val rogueClass = RuleClass(
+            id = "rogue", name = "Rogue", hitDie = 8, savingThrows = arrayOf("DEX", "INT"),
+            weaponProficiencies = arrayOf("Simple")
+        )
+        val warlockClass = RuleClass(
+            id = "warlock", name = "Warlock", hitDie = 8, savingThrows = arrayOf("WIS", "CHA"),
+            spellcastingAbility = "CHA", spellcastingType = "pact"
+        )
+        val celestialSub = Subclass(id = "warlock-celestial", classId = "warlock", name = "Celestial Patron", description = "")
+
+        val searingSmite = Spell(
+            id = "searing-smite", name = "Searing Smite", level = 1, school = "Evocation", classes = arrayOf("paladin"),
+            mechanics = SpellMechanics(
+                actionType = "attack", // legacy wrong actionType; should normalize to buff (no duplicate card!)
+                damage = arrayOf(SpellDamagePart(dice = "1d6", type = "fire")),
+                rider = CombatRider(id = "spell-searing-smite", name = "Searing Smite (+1d6 Fire)", dice = "1d6", damageType = "fire", appliesTo = "melee_damage", consumesSlotLevel = 1)
+            )
+        )
+        val divineSmiteSpell = Spell(
+            id = "divine-smite", name = "Divine Smite", level = 1, school = "Evocation", classes = arrayOf("paladin"),
+            mechanics = SpellMechanics(actionType = "buff", rider = CombatRider(id = "spell-divine-smite", name = "Divine Smite (+2d8 Radiant)", dice = "2d8", damageType = "radiant", appliesTo = "melee_damage", consumesSlotLevel = 1))
+        )
+        val divineFavor = Spell(
+            id = "divine-favor", name = "Divine Favor", level = 1, school = "Transmutation", classes = arrayOf("paladin"),
+            mechanics = SpellMechanics(actionType = "buff", rider = CombatRider(id = "spell-divine-favor", name = "Divine Favor (+1d4 Radiant)", dice = "1d4", damageType = "radiant", appliesTo = "damage"))
+        )
+        val shillelagh = Spell(
+            id = "shillelagh", name = "Shillelagh", level = 0, school = "Transmutation", classes = arrayOf("druid"),
+            mechanics = SpellMechanics(actionType = "attack", damage = arrayOf(SpellDamagePart(dice = "1d8", type = "force", addSpellMod = true)))
+        )
+        val trueStrike = Spell(
+            id = "true-strike", name = "True Strike", level = 0, school = "Divination", classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "attack", damage = arrayOf(SpellDamagePart(dice = "1d6", type = "radiant", addSpellMod = true)), cantripScaling = mapOf("5" to "2d6"))
+        )
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(paladinClass, druidClass, wizardClass, monkClass, fighterClass, rogueClass, warlockClass),
+            subclasses = arrayOf(devotionSub, vengeanceSub, mercySub, psiSub, celestialSub),
+            items = arrayOf(longsword, quarterstaff, lightCrossbow),
+            spells = arrayOf(searingSmite, divineSmiteSpell, divineFavor, shillelagh, trueStrike),
+            resources = arrayOf(
+                RuleResource(id = "channel-divinity-paladin", classId = "paladin", name = "Channel Divinity", maxFormula = "channel_divinity_paladin", rechargeOn = "long", unlockLevel = 3),
+                RuleResource(id = "ki-points", classId = "monk", name = "Focus Points", maxFormula = "level", rechargeOn = "short", unlockLevel = 2),
+                RuleResource(id = "psionic-energy-dice-fighter", classId = "fighter", subclassId = "fighter-psi", name = "Psionic Energy Dice", maxFormula = "psionic_energy_dice", rechargeOn = "long", unlockLevel = 3),
+                RuleResource(id = "indomitable", classId = "fighter", name = "Indomitable", maxFormula = "indomitable_charges", rechargeOn = "long", unlockLevel = 9),
+                RuleResource(id = "stroke-of-luck", classId = "rogue", name = "Stroke of Luck", maxFormula = "1", rechargeOn = "short", unlockLevel = 20),
+                RuleResource(id = "healing-light", classId = "warlock", subclassId = "warlock-celestial", name = "Healing Light", maxFormula = "level_plus_1", rechargeOn = "long", unlockLevel = 3),
+                RuleResource(id = "luck-points", sourceType = "feat", sourceId = "lucky", name = "Luck Points", maxFormula = "proficiency", rechargeOn = "long", unlockLevel = 1)
+            )
+        )
+
+        // 1. Paladin: Smite dedup, dynamic Lv 3 + Fiend/Undead (+5d8 Radiant), 1/LR Free Cast, Divine Favor & Sacred Weapon gating
+        val paladin = Character(
+            id = 501, name = "Minthara", raceId = "human", level = 9, str = 18, cha = 16, con = 14, hpCurrent = 75, hpMax = 75,
+            classes = arrayOf(CharacterClass(characterId = 501, classId = "paladin", subclassId = "paladin-devotion", level = 9, hitDie = 10)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 501, itemId = "longsword", quantity = 1, equipped = true, item = longsword)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 501, spellId = "searing-smite", prepared = true, spell = searingSmite),
+                CharacterSpell(characterId = 501, spellId = "divine-favor", prepared = true, spell = divineFavor)
+            )
+        )
+        val palSheet = GameEngine.resolve(paladin, catalog)
+        assertFalse(palSheet.actions.any { it.id == "searing-smite" }) // Deduped: no standalone Smite attack card!
+        assertFalse(palSheet.availableRiders.any { it.id == "rider-divine-smite-2" }) // Consolidated into single dynamic Divine Smite!
+        assertFalse(palSheet.availableRiders.any { it.id == "spell-divine-favor" }) // Gated until Divine Favor is cast!
+        assertFalse(palSheet.availableRiders.any { it.id == "rider-sacred-weapon" }) // Gated until Channel Divinity spent!
+
+        // Upcast Divine Smite at Lv 3 vs Fiend/Undead -> 5d8 Radiant (2+2+1) + consumes Lv 3 slot!
+        val bigSmite = GameEngine.dispatch(
+            paladin, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "weapon_attack",
+                    targetId = "longsword",
+                    selectedRiderIds = arrayOf("rider-divine-smite"),
+                    smiteSlotLevel = 3,
+                    smiteVsUndeadOrFiend = true,
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(16),
+                    physicalDamageRolls = arrayOf(5, 6, 7, 5, 4, 8) // 5+4 STR = 9 sword; + 6+7+5+4+8 = 30 smite -> 39 total!
+                )
+            )
+        )
+        assertEquals(39, bigSmite.lastRollOutcome?.totalDamage)
+        assertEquals(3, bigSmite.lastRollOutcome?.consumedSlotLevel)
+        assertEquals(1, bigSmite.character.usedSpellSlots?.get(3))
+
+        // Paladin 1/LR Free Divine Smite at Lv 1 -> 0 slots spent!
+        val freeSmite = GameEngine.dispatch(
+            paladin, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "weapon_attack",
+                    targetId = "longsword",
+                    selectedRiderIds = arrayOf("rider-divine-smite"),
+                    smiteSlotLevel = 1,
+                    useFreeCast = true,
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(15),
+                    physicalDamageRolls = arrayOf(5, 6, 4) // 9 sword + 10 smite = 19
+                )
+            )
+        )
+        assertEquals(19, freeSmite.lastRollOutcome?.totalDamage)
+        assertNull(freeSmite.lastRollOutcome?.consumedSlotLevel)
+        assertEquals("class:paladin:smite:divine-smite", freeSmite.lastRollOutcome?.consumedFreeCastSlotId)
+        assertEquals(1, freeSmite.character.usedSpellSlots?.slots?.get("free:class:paladin:smite:divine-smite"))
+
+        // Cast Divine Favor -> unlocks spell-divine-favor; Spend Channel Divinity -> unlocks rider-sacred-weapon!
+        val dfActive = GameEngine.dispatch(paladin, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "divine-favor", slotLevel = 1)))
+        assertTrue(dfActive.sheet.availableRiders.any { it.id == "spell-divine-favor" })
+        val swActive = GameEngine.dispatch(dfActive.character, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "channel-divinity-paladin"))
+        assertTrue(swActive.sheet.availableRiders.any { it.id == "rider-sacred-weapon" })
+
+        // 2. 2024 Shillelagh (Lv 11 Druid -> Quarterstaff becomes WIS + 1d12 Force!)
+        val druid = Character(
+            id = 502, name = "Halsin", raceId = "human", level = 11, str = 10, wis = 20, con = 14, hpCurrent = 80, hpMax = 80,
+            classes = arrayOf(CharacterClass(characterId = 502, classId = "druid", level = 11, hitDie = 8)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 502, itemId = "quarterstaff", quantity = 1, equipped = true, item = quarterstaff)),
+            spells = arrayOf(CharacterSpell(characterId = 502, spellId = "shillelagh", prepared = true, spell = shillelagh))
+        )
+        val druidIdle = GameEngine.resolve(druid, catalog)
+        assertFalse(druidIdle.actions.any { it.id == "shillelagh" }) // Buff, not duplicate attack card
+        assertEquals("STR", druidIdle.actions.first { it.id == "quarterstaff" }.attackAbility)
+        val shillCast = GameEngine.dispatch(druid, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "shillelagh")))
+        val staffAct = shillCast.sheet.actions.first { it.id == "quarterstaff" }
+        assertEquals("WIS", staffAct.attackAbility)
+        assertEquals("1d12", staffAct.baseDamageDice)
+        assertEquals("force", staffAct.damageType)
+        assertEquals(5, staffAct.damageBonus) // WIS +5!
+
+        // 3. 2024 True Strike (Lv 5 Wizard with Light Crossbow 1d8 -> 1d8 + 1d6 + INT Radiant!)
+        val wizard = Character(
+            id = 503, name = "Gale", raceId = "human", level = 5, int = 18, dex = 12, con = 14, hpCurrent = 35, hpMax = 35,
+            classes = arrayOf(CharacterClass(characterId = 503, classId = "wizard", level = 5, hitDie = 6)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 503, itemId = "light-crossbow", quantity = 1, equipped = true, item = lightCrossbow)),
+            spells = arrayOf(CharacterSpell(characterId = 503, spellId = "true-strike", prepared = true, spell = trueStrike))
+        )
+        val tsRoll = RollResolver.executeRoll(
+            GameEngine.resolve(wizard, catalog),
+            RollRequest(rollType = "spell", targetId = "true-strike", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(15), physicalDamageRolls = arrayOf(7, 5))
+        )
+        // 7 (1d8 Light Crossbow) + 4 (INT) + 5 (Lv 5 extra 1d6 Radiant) = 16 Radiant!
+        assertEquals(16, tsRoll.totalDamage)
+        assertEquals(2, tsRoll.damageParts.size)
+
+        // 4. Mercy Monk Hand of Harm (consumes ki-points & scales to 1d8 at Lv 5) + Psi Warrior Psionic Strike (consumes psionic-energy-dice-fighter & 1d10 at Lv 11)
+        val monk = Character(
+            id = 504, name = "Mercy", raceId = "human", level = 5, dex = 18, wis = 16, con = 14, hpCurrent = 40, hpMax = 40,
+            classes = arrayOf(CharacterClass(characterId = 504, classId = "monk", subclassId = "monk-mercy", level = 5, hitDie = 8))
+        )
+        val hohRider = GameEngine.resolve(monk, catalog).availableRiders.first { it.id == "rider-hand-of-harm" }
+        assertEquals("ki-points", hohRider.consumesResourceId)
+        assertEquals("martial_arts_die", hohRider.diceFormula)
+
+        val psiFighter = Character(
+            id = 505, name = "Psi", raceId = "human", level = 11, str = 18, int = 16, con = 14, hpCurrent = 95, hpMax = 95,
+            classes = arrayOf(CharacterClass(characterId = 505, classId = "fighter", subclassId = "fighter-psi", level = 11, hitDie = 10)),
+            feats = arrayOf(CharacterFeat(id = "lucky", name = "Lucky", description = ""))
+        )
+        val psiSheet = GameEngine.resolve(psiFighter, catalog)
+        val psiRider = psiSheet.availableRiders.first { it.id == "rider-psionic-strike" }
+        assertEquals("1d10", psiRider.dice)
+        assertEquals("psionic-energy-dice-fighter", psiRider.consumesResourceId)
+
+        // Fighter Indomitable (+11 to save, consumes indomitable) & Lucky (Adv, consumes luck-points)
+        val indomSave = GameEngine.dispatch(
+            psiFighter, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "saving_throw", targetId = "wis", selectedRiderIds = arrayOf("rider-indomitable", "rider-lucky"), diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(4, 14))
+            )
+        )
+        assertEquals("ADVANTAGE", indomSave.lastRollOutcome?.advantageMode)
+        assertEquals(25, indomSave.lastRollOutcome?.totalD20Result) // 14 d20 + 0 WIS + 11 Fighter Lv
+        assertTrue(indomSave.lastRollOutcome?.consumedResourceIds?.contains("indomitable") == true)
+        assertTrue(indomSave.lastRollOutcome?.consumedResourceIds?.contains("luck-points") == true)
+
+        // 5. Rogue Lv 20 Stroke of Luck turns a 3 into a Natural 20 & consumes stroke-of-luck!
+        val rogue20 = Character(
+            id = 506, name = "Astarion", raceId = "human", level = 20, dex = 20, hpCurrent = 120, hpMax = 120,
+            classes = arrayOf(CharacterClass(characterId = 506, classId = "rogue", level = 20, hitDie = 8))
+        )
+        val strokeRoll = GameEngine.dispatch(
+            rogue20, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "skill", targetId = "stealth", selectedRiderIds = arrayOf("rider-stroke-of-luck"), diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(3))
+            )
+        )
+        assertEquals(20, strokeRoll.lastRollOutcome?.chosenD20)
+        assertTrue(strokeRoll.lastRollOutcome?.consumedResourceIds?.contains("stroke-of-luck") == true)
+
+        // 6. Celestial Warlock Healing Light rolls 2d6 and heals HP directly!
+        val celWarlock = Character(
+            id = 507, name = "Celeste", raceId = "human", level = 5, cha = 18, con = 14, hpCurrent = 15, hpMax = 38,
+            classes = arrayOf(CharacterClass(characterId = 507, classId = "warlock", subclassId = "warlock-celestial", level = 5, hitDie = 8))
+        )
+        val hlUse = GameEngine.dispatch(celWarlock, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "healing-light", amount = 2))
+        assertTrue((hlUse.lastRollOutcome?.totalHealing ?: 0) in 2..12)
+        assertEquals(15 + (hlUse.lastRollOutcome?.totalHealing ?: 0), hlUse.character.hpCurrent)
+        assertEquals(2, hlUse.sheet.trackedResources.first { it.resource.id == "healing-light" }.used)
+    }
 }

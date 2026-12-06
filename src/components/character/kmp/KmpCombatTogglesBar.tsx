@@ -33,8 +33,7 @@ const AUTO_APPLIED_EXCLUDED_IDS = new Set([
     "rider-agonizing-blast",
     "rider-empowered-evocation",
     "rider-elemental-affinity",
-    "rider-martial-arts",
-    "rider-bardic-inspiration"
+    "rider-martial-arts"
 ]);
 
 export const CONCENTRATION_AUTO_ON_RIDER_IDS = new Set([
@@ -46,7 +45,10 @@ export const CONCENTRATION_AUTO_ON_RIDER_IDS = new Set([
     "spell-fount-of-moonlight",
     "spell-crusaders-mantle",
     "spell-elemental-weapon",
-    "conc-bestow-curse"
+    "conc-bestow-curse",
+    "spell-divine-favor",
+    "rider-sacred-weapon",
+    "rider-vow-of-enmity"
 ]);
 
 export function formatRiderShortBonus(rider: any, character: any, pb: number): string {
@@ -57,7 +59,17 @@ export function formatRiderShortBonus(rider: any, character: any, pb: number): s
         const d6Count = Math.max(1, Math.ceil(rogueLvl / 2));
         return `+${d6Count}d6`;
     }
+    if (rider.diceFormula === "martial_arts_die") {
+        const monkLvl =
+            (character?.classes || []).find((c: any) => String(c.classId).toLowerCase() === "monk")?.level || 1;
+        const sides = monkLvl >= 17 ? 12 : monkLvl >= 11 ? 10 : monkLvl >= 5 ? 8 : 6;
+        return `+1d${sides}`;
+    }
     if (rider.formula === "proficiency") return `+${pb}`;
+    if (rider.formula === "cha_mod_min_1") {
+        const chaMod = Math.floor(((character?.cha ?? 10) - 10) / 2);
+        return `+${Math.max(1, chaMod)} Hit`;
+    }
     if (rider.formula === "half_class_level") {
         const barbLvl =
             (character?.classes || []).find((c: any) => String(c.classId).toLowerCase() === "barbarian")?.level ||
@@ -104,6 +116,15 @@ export function getRemainingUsesForRider(rider: any, state: any): number {
         if (pactRem > 0 && pactLvl >= reqLvl) {
             totalAvail += pactRem;
         }
+        if (rider.id === "rider-divine-smite" || rider.id === "spell-divine-smite") {
+            const freeSmiteAvail = (state?.spellGrantSlots || []).some(
+                (g: any) =>
+                    g.slotId === "class:paladin:smite:divine-smite" &&
+                    g.grantsFreeCastPerLongRest &&
+                    !g.freeCastUsed
+            );
+            if (freeSmiteAvail) totalAvail += 1;
+        }
         return totalAvail;
     }
 
@@ -127,12 +148,16 @@ export function KmpCombatTogglesBar({
     const concentrationSpell = (state.resolvedSpells || []).find((s: any) => s.isConcentrating);
     const availableRiders: any[] = state.availableRiders || [];
 
-    // 1. Resource-Backed States (Read-Only when OFF; Click X to End when ON)
+    // 1. Resource-Backed & Spell-Backed States (Read-Only when OFF; Click X to End when ON)
+    const paladinSub = String(
+        (character?.classes || []).find((c: any) => String(c.classId).toLowerCase() === "paladin")?.subclassId || ""
+    ).toLowerCase();
     const resourceStateDefs = [
         {
             resourceId: "rage",
             sourceId: "rage",
             label: "Rage",
+            onlyWhenActive: false,
             activeClass:
                 "bg-red-500/15 border-red-500/50 text-red-700 dark:text-red-200 shadow-sm",
             dotClass: "bg-red-500",
@@ -144,6 +169,7 @@ export function KmpCombatTogglesBar({
             resourceId: "innate-sorcery",
             sourceId: "innate-sorcery",
             label: "Innate Sorcery",
+            onlyWhenActive: false,
             activeClass:
                 "bg-violet-500/15 border-violet-500/50 text-violet-700 dark:text-violet-200 shadow-sm",
             dotClass: "bg-violet-500",
@@ -155,20 +181,80 @@ export function KmpCombatTogglesBar({
             resourceId: "celestial-revelation",
             sourceId: "celestial-revelation",
             label: "Celestial Revelation",
+            onlyWhenActive: false,
             activeClass:
                 "bg-amber-500/15 border-amber-500/50 text-amber-800 dark:text-amber-200 shadow-sm",
             dotClass: "bg-amber-500",
             isActive: activeModifiers.some(
                 (m: any) => String(m.sourceId).toLowerCase() === "celestial-revelation"
             )
+        },
+        ...(paladinSub.includes("devotion")
+            ? [
+                  {
+                      resourceId: "channel-divinity-paladin",
+                      sourceId: "sacred-weapon",
+                      label: "Sacred Weapon",
+                      onlyWhenActive: false,
+                      activeClass:
+                          "bg-yellow-500/15 border-yellow-500/50 text-yellow-800 dark:text-yellow-200 shadow-sm",
+                      dotClass: "bg-yellow-500",
+                      isActive: activeModifiers.some(
+                          (m: any) => String(m.sourceId).toLowerCase() === "sacred-weapon"
+                      )
+                  }
+              ]
+            : []),
+        ...(paladinSub.includes("vengeance")
+            ? [
+                  {
+                      resourceId: "channel-divinity-paladin",
+                      sourceId: "vow-of-enmity",
+                      label: "Vow of Enmity",
+                      onlyWhenActive: false,
+                      activeClass:
+                          "bg-rose-500/15 border-rose-500/50 text-rose-800 dark:text-rose-200 shadow-sm",
+                      dotClass: "bg-rose-500",
+                      isActive: activeModifiers.some(
+                          (m: any) => String(m.sourceId).toLowerCase() === "vow-of-enmity"
+                      )
+                  }
+              ]
+            : []),
+        {
+            resourceId: "",
+            sourceId: "divine-favor",
+            label: "Divine Favor",
+            onlyWhenActive: true,
+            activeClass:
+                "bg-amber-500/15 border-amber-500/50 text-amber-800 dark:text-amber-200 shadow-sm",
+            dotClass: "bg-amber-500",
+            isActive: activeModifiers.some(
+                (m: any) => String(m.sourceId).toLowerCase() === "divine-favor"
+            )
+        },
+        {
+            resourceId: "",
+            sourceId: "shillelagh",
+            label: "Shillelagh",
+            onlyWhenActive: true,
+            activeClass:
+                "bg-emerald-500/15 border-emerald-500/50 text-emerald-800 dark:text-emerald-200 shadow-sm",
+            dotClass: "bg-emerald-500",
+            isActive: activeModifiers.some(
+                (m: any) => String(m.sourceId).toLowerCase() === "shillelagh"
+            )
         }
     ];
 
     const visibleResourceStates = resourceStateDefs
         .map((def) => {
-            const tracked = trackedResources.find(
-                (r: any) => String(r.resource?.id).toLowerCase() === def.resourceId
-            );
+            if (def.onlyWhenActive && !def.isActive) return null;
+            const tracked = def.resourceId
+                ? trackedResources.find(
+                      (r: any) => String(r.resource?.id).toLowerCase() === def.resourceId
+                  )
+                : null;
             if (!tracked && !def.isActive) return null;
             const maxUses = tracked?.max ?? 0;
             const remUses = Math.max(0, maxUses - (tracked?.used ?? 0));
