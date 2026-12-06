@@ -278,32 +278,32 @@ export function ActionRollComposer({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-lg bg-slate-950 border-slate-800 text-slate-100 max-h-[90dvh] overflow-y-auto">
-                <DialogHeader className="border-b border-slate-800 pb-3">
+            <DialogContent className="sm:max-w-lg bg-card border-border text-foreground max-h-[90dvh] overflow-y-auto">
+                <DialogHeader className="border-b border-border pb-3">
                     <div className="flex items-center justify-between pr-6">
-                        <DialogTitle className="flex items-center gap-2 text-base font-bold text-white">
+                        <DialogTitle className="font-display flex items-center gap-2 text-base font-bold text-foreground">
                             {effectiveRollType === "weapon_attack" ? (
-                                <Swords className="w-4 h-4 text-amber-400" />
+                                <Swords className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                             ) : effectiveRollType === "spell" || effectiveRollType === "concentration" ? (
-                                <Flame className="w-4 h-4 text-purple-400" />
+                                <Flame className="w-4 h-4 text-violet-600 dark:text-violet-400" />
                             ) : (
-                                <Dices className="w-4 h-4 text-indigo-400" />
+                                <Dices className="w-4 h-4 text-primary" />
                             )}
                             <span>{title}</span>
                         </DialogTitle>
-                        <Badge variant="outline" className="text-[10px] border-indigo-500/40 text-indigo-300 uppercase">
+                        <Badge variant="secondary" className="text-[10px] uppercase">
                             {effectiveRollType === "concentration" ? "Active Conc. • 0 Slots" : effectiveRollType.replace("_", " ")}
                         </Badge>
                     </div>
                     {matchedAction?.breakdown && (
-                        <p className="text-xs text-slate-400 font-mono mt-1">{matchedAction.breakdown}</p>
+                        <p className="text-xs text-muted-foreground font-mono mt-1">{matchedAction.breakdown}</p>
                     )}
                     {matchedAction?.activeTriggers && matchedAction.activeTriggers.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-2">
                             {matchedAction.activeTriggers.map((trig: string, idx: number) => (
                                 <span
                                     key={idx}
-                                    className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-500/30 text-indigo-200 font-medium"
+                                    className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/25 text-indigo-700 dark:text-indigo-200 font-medium"
                                 >
                                     ⚡ {trig}
                                 </span>
@@ -363,10 +363,10 @@ export function ActionRollComposer({
                     {needsD20 && (
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                             <div className="sm:col-span-2 space-y-1.5">
-                                <Label className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">
+                                <Label className="text-muted-foreground text-[10px] uppercase font-bold tracking-wider">
                                     d20 Roll State
                                 </Label>
-                                <div className="grid grid-cols-3 gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800">
+                                <div className="grid grid-cols-3 gap-1 bg-muted/60 p-1 rounded-lg border border-border">
                                     {(["DISADVANTAGE", "NORMAL", "ADVANTAGE"] as const).map((mode) => (
                                         <button
                                             key={mode}
@@ -376,11 +376,11 @@ export function ActionRollComposer({
                                                 "py-1.5 px-2 rounded-md text-[10px] font-bold uppercase transition-all",
                                                 advantageMode === mode
                                                     ? mode === "ADVANTAGE"
-                                                        ? "bg-emerald-600 text-white shadow-sm"
+                                                        ? "bg-emerald-600 text-white shadow-xs"
                                                         : mode === "DISADVANTAGE"
-                                                        ? "bg-red-600 text-white shadow-sm"
-                                                        : "bg-indigo-600 text-white shadow-sm"
-                                                    : "text-slate-400 hover:text-slate-200"
+                                                        ? "bg-destructive text-white shadow-xs"
+                                                        : "bg-primary text-primary-foreground shadow-xs"
+                                                    : "text-muted-foreground hover:text-foreground"
                                             )}
                                         >
                                             {mode === "DISADVANTAGE" ? "Disadv" : mode === "ADVANTAGE" ? "Advantage" : "Normal"}
@@ -390,8 +390,8 @@ export function ActionRollComposer({
                             </div>
 
                             <div className="space-y-1.5">
-                                <Label className="text-slate-400 text-[10px] uppercase font-bold tracking-wider flex items-center gap-1">
-                                    <Target className="w-3 h-3 text-indigo-400" />
+                                <Label className="text-muted-foreground text-[10px] uppercase font-bold tracking-wider flex items-center gap-1">
+                                    <Target className="w-3 h-3 text-primary" />
                                     Target AC / DC
                                 </Label>
                                 <Input
@@ -400,7 +400,7 @@ export function ActionRollComposer({
                                     value={targetAcOrDc}
                                     onChange={(e) => setTargetAcOrDc(e.target.value)}
                                     placeholder={matchedAction?.saveDC ? `DC ${matchedAction.saveDC}` : "Optional"}
-                                    className="h-9 sm:h-8 bg-slate-900 border-slate-700 text-slate-100 font-mono text-base sm:text-xs"
+                                    className="h-9 bg-background border-border text-foreground font-mono text-base sm:text-xs"
                                 />
                             </div>
                         </div>
@@ -413,9 +413,9 @@ export function ActionRollComposer({
                             : [];
                         if (!needsD20 || portentDice.length === 0) return null;
                         return (
-                            <div className="p-2.5 rounded-lg bg-violet-950/40 border border-violet-500/40 flex items-center justify-between gap-2 flex-wrap">
-                                <div className="text-[11px] text-violet-200">
-                                    <strong className="text-violet-300">Diviner Portent:</strong> Replace this d20 roll with a stored die
+                            <div className="p-2.5 rounded-lg bg-violet-500/10 border border-violet-500/35 flex items-center justify-between gap-2 flex-wrap">
+                                <div className="text-[11px] text-violet-900 dark:text-violet-200">
+                                    <strong className="text-violet-700 dark:text-violet-300">Diviner Portent:</strong> Replace this d20 roll
                                 </div>
                                 <div className="flex items-center gap-1.5">
                                     {portentDice.map((val, idx) => (
@@ -424,10 +424,10 @@ export function ActionRollComposer({
                                             type="button"
                                             onClick={() => setPortentDieIndex(portentDieIndex === idx ? null : idx)}
                                             className={cn(
-                                                "px-2.5 py-1 rounded text-xs font-mono font-bold border transition-all",
+                                                "px-2.5 py-1 rounded-md text-xs font-mono font-bold border transition-all",
                                                 portentDieIndex === idx
-                                                    ? "bg-violet-500 border-violet-300 text-white shadow-sm"
-                                                    : "bg-slate-950 border-violet-600/50 text-violet-200 hover:border-violet-400"
+                                                    ? "bg-violet-600 border-violet-500 text-white shadow-xs"
+                                                    : "bg-background border-violet-500/40 text-violet-800 dark:text-violet-200 hover:border-violet-500"
                                             )}
                                         >
                                             d20 = {val}
@@ -471,9 +471,9 @@ export function ActionRollComposer({
                         })()}
 
                     {effectiveRollType === "concentration" && (
-                        <div className="p-2.5 rounded-lg bg-purple-950/60 border border-purple-500/40 text-purple-200 flex items-center justify-between gap-2 text-xs">
+                        <div className="p-2.5 rounded-lg bg-violet-500/10 border border-violet-500/35 text-violet-900 dark:text-violet-200 flex items-center justify-between gap-2 text-xs">
                             <div className="flex items-center gap-2">
-                                <Sparkles className="w-4 h-4 text-purple-400 shrink-0" />
+                                <Sparkles className="w-4 h-4 text-violet-500 shrink-0" />
                                 <span>
                                     <strong>Active Concentration Follow-Up</strong> — 0 Spell Slots expended; Concentration remains active.
                                 </span>
@@ -486,20 +486,20 @@ export function ActionRollComposer({
                         matchingGrantSlot ||
                         availableSlotLevels.length > 0 ||
                         (effectiveRollType === "spell" && matchedAction?.baseDamageDice)) && (
-                        <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800 space-y-3">
+                        <div className="p-3 rounded-xl bg-muted/45 border border-border space-y-3">
                             {effectiveRollType === "spell" && matchedAction?.baseDamageDice && (
-                                <label className="flex items-center justify-between p-2 rounded bg-indigo-950/40 border border-indigo-500/30 cursor-pointer select-none hover:border-indigo-400/60 transition-colors">
+                                <label className="flex items-center justify-between p-2 rounded-lg bg-primary/8 border border-primary/25 cursor-pointer select-none hover:border-primary/50 transition-colors">
                                     <div className="flex items-center gap-2">
-                                        <Flame className="w-4 h-4 text-indigo-400 shrink-0" />
+                                        <Flame className="w-4 h-4 text-primary shrink-0" />
                                         <div>
-                                            <div className="font-semibold text-indigo-200">
+                                            <div className="font-semibold text-foreground">
                                                 Add Spellcasting Modifier (
                                                 {sheet?.spellcastingStats?.[0]?.modifier >= 0
                                                     ? `+${sheet?.spellcastingStats?.[0]?.modifier}`
                                                     : sheet?.spellcastingStats?.[0]?.modifier ?? "+3"}{" "}
                                                 {sheet?.spellcastingStats?.[0]?.ability || "INT"}) to Damage
                                             </div>
-                                            <div className="text-[10px] text-indigo-300/80">
+                                            <div className="text-[10px] text-muted-foreground">
                                                 {matchedAction?.damageBonus > 0
                                                     ? `Base damage already includes +${matchedAction.damageBonus} modifier bonus.`
                                                     : `Your +${sheet?.spellcastingStats?.[0]?.modifier ?? 0} ${
@@ -511,18 +511,18 @@ export function ActionRollComposer({
                                     <Checkbox
                                         checked={addSpellModToDmg}
                                         onCheckedChange={(v) => setAddSpellModToDmg(!!v)}
-                                        className="border-indigo-500 data-[state=checked]:bg-indigo-600 shrink-0"
+                                        className="border-primary/50 data-[state=checked]:bg-primary shrink-0"
                                     />
                                 </label>
                             )}
 
                             {matchedAction?.versatileDamageDice && (
-                                <label className="flex items-center justify-between p-1.5 rounded cursor-pointer select-none hover:bg-slate-800/50 transition-colors">
+                                <label className="flex items-center justify-between p-1.5 rounded cursor-pointer select-none hover:bg-muted transition-colors">
                                     <div className="flex items-center gap-2">
-                                        <Hand className="w-4 h-4 text-amber-400" />
+                                        <Hand className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                                         <div>
-                                            <div className="font-semibold text-slate-200">Versatile Two-Handed Grip</div>
-                                            <div className="text-[10px] text-slate-400">
+                                            <div className="font-semibold text-foreground">Versatile Two-Handed Grip</div>
+                                            <div className="text-[10px] text-muted-foreground">
                                                 Upgrades base weapon dice from {matchedAction.baseDamageDice} to {matchedAction.versatileDamageDice}
                                             </div>
                                         </div>
@@ -530,20 +530,20 @@ export function ActionRollComposer({
                                     <Checkbox
                                         checked={useVersatile}
                                         onCheckedChange={(v) => setUseVersatile(!!v)}
-                                        className="border-slate-600 data-[state=checked]:bg-amber-600 shrink-0"
+                                        className="border-border data-[state=checked]:bg-amber-600 shrink-0"
                                     />
                                 </label>
                             )}
 
                             {matchingGrantSlot && (
-                                <label className="flex items-center justify-between p-2 rounded bg-emerald-950/40 border border-emerald-500/40 cursor-pointer select-none hover:border-emerald-400/70 transition-colors">
+                                <label className="flex items-center justify-between p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/35 cursor-pointer select-none hover:border-emerald-500/60 transition-colors">
                                     <div className="flex items-center gap-2">
-                                        <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+                                        <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                                         <div>
-                                            <div className="font-semibold text-emerald-200">
+                                            <div className="font-semibold text-emerald-900 dark:text-emerald-200">
                                                 Use 1/Long Rest Free Cast ({matchingGrantSlot.sourceName})
                                             </div>
-                                            <div className="text-[10px] text-emerald-300/80">
+                                            <div className="text-[10px] text-emerald-800/80 dark:text-emerald-300/80">
                                                 {useFreeCast
                                                     ? `Casts at Level ${baseSpellLvl} without expending any spell slot.`
                                                     : `Unchecked — will expend a Level ${slotLevel ?? baseSpellLvl} spell slot and save your 1/LR Free Cast.`}
@@ -566,7 +566,7 @@ export function ActionRollComposer({
 
                             {availableSlotLevels.length > 0 && !useFreeCast && (
                                 <div className="space-y-1.5">
-                                    <Label className="text-[10px] font-bold uppercase text-purple-300">
+                                    <Label className="text-[10px] font-bold uppercase text-violet-700 dark:text-violet-300">
                                         Cast at Spell Slot Level (Upcasting Scales Automatically)
                                     </Label>
                                     <div className="flex flex-wrap gap-1.5">
@@ -582,8 +582,8 @@ export function ActionRollComposer({
                                                     className={cn(
                                                         "px-2.5 py-1 rounded-md text-xs font-mono border transition-all",
                                                         slotLevel === lvl
-                                                            ? "bg-purple-600 border-purple-400 text-white font-bold"
-                                                            : "bg-slate-950 border-slate-800 text-slate-300 hover:border-purple-500/50"
+                                                            ? "bg-violet-600 border-violet-500 text-white font-bold"
+                                                            : "bg-background border-border text-foreground hover:border-violet-500/50"
                                                     )}
                                                 >
                                                     Lvl {lvl} ({rem}/{maxSlots})
@@ -599,7 +599,7 @@ export function ActionRollComposer({
                     {/* Multi-Skill & Combat Rider Stacking */}
                     {eligibleRiders.length > 0 && (
                         <div className="space-y-2">
-                            <Label className="text-[10px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                            <Label className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
                                 <Zap className="w-3.5 h-3.5" />
                                 Stack Combat Riders & Class Skills ({selectedRiderIds.length} active)
                             </Label>
@@ -627,10 +627,10 @@ export function ActionRollComposer({
                                             className={cn(
                                                 "p-2.5 rounded-lg border select-none transition-all flex items-center justify-between gap-2",
                                                 isResourceBlocked
-                                                    ? "opacity-45 cursor-not-allowed bg-slate-950 border-slate-800 text-slate-500"
+                                                    ? "opacity-45 cursor-not-allowed bg-muted/40 border-border text-muted-foreground"
                                                     : isChecked
-                                                      ? "cursor-pointer bg-amber-950/40 border-amber-500/60 text-amber-100"
-                                                      : "cursor-pointer bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700"
+                                                      ? "cursor-pointer bg-amber-500/15 border-amber-500/50 text-foreground"
+                                                      : "cursor-pointer bg-muted/40 border-border text-foreground hover:border-amber-500/40"
                                             )}
                                         >
                                             <div className="flex items-center gap-2.5 min-w-0">
@@ -640,18 +640,18 @@ export function ActionRollComposer({
                                                     onCheckedChange={() => {
                                                         if (!isResourceBlocked) toggleRider(rider.id);
                                                     }}
-                                                    className="border-slate-600 data-[state=checked]:bg-amber-500 shrink-0"
+                                                    className="border-border data-[state=checked]:bg-amber-600 shrink-0"
                                                 />
                                                 <div className="min-w-0">
                                                     <div className="font-semibold text-xs flex items-center gap-1.5 flex-wrap">
                                                         <span>{rider.name}</span>
                                                         {rider.source && (
-                                                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400">
+                                                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-muted text-muted-foreground">
                                                                 {rider.source}
                                                             </span>
                                                         )}
                                                         {(rider.consumesSlotLevel || rider.consumesResourceId) && (
-                                                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-950 text-purple-300 border border-purple-700/40">
+                                                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30">
                                                                 Uses {rider.consumesResourceId || `Slot Lv ${rider.consumesSlotLevel}`}
                                                             </span>
                                                         )}
@@ -659,7 +659,7 @@ export function ActionRollComposer({
                                                 </div>
                                             </div>
 
-                                            <div className="font-mono font-bold text-xs text-amber-400 shrink-0">
+                                            <div className="font-mono font-bold text-xs text-amber-700 dark:text-amber-400 shrink-0">
                                                 {rider.dice ? `+${rider.dice}` : ""}
                                                 {rider.diceFormula ? ` +${rider.diceFormula.replace("_", " ")}` : ""}
                                                 {rider.formula ? ` +${rider.formula.replace("_", " ")}` : ""}
@@ -883,12 +883,12 @@ export function ActionRollComposer({
                     )}
 
                     {/* Execution Mode Tabs: Physical Tabletop Dice (Default) vs Simulated Auto-Roll */}
-                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+                    <div className="p-3 rounded-xl bg-muted/50 border border-border space-y-3">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                                 Dice Input Mode
                             </span>
-                            <div className="flex gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
+                            <div className="flex gap-1 bg-background p-1 rounded-lg border border-border">
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -899,7 +899,7 @@ export function ActionRollComposer({
                                         "px-2.5 py-1 rounded text-[10px] font-bold uppercase transition-colors",
                                         diceMode === "PHYSICAL"
                                             ? "bg-amber-600 text-white"
-                                            : "text-slate-400 hover:text-slate-200"
+                                            : "text-muted-foreground hover:text-foreground"
                                     )}
                                 >
                                     Physical Tabletop Dice
@@ -913,8 +913,8 @@ export function ActionRollComposer({
                                     className={cn(
                                         "px-2.5 py-1 rounded text-[10px] font-bold uppercase transition-colors",
                                         diceMode === "SIMULATED"
-                                            ? "bg-indigo-600 text-white"
-                                            : "text-slate-400 hover:text-slate-200"
+                                            ? "bg-primary text-primary-foreground"
+                                            : "text-muted-foreground hover:text-foreground"
                                     )}
                                 >
                                     Simulated Auto-Roll
@@ -925,26 +925,26 @@ export function ActionRollComposer({
                         {diceMode === "PHYSICAL" && (needsD20 || hasDamageOrHealing) && (
                             <div
                                 className={cn(
-                                    "grid grid-cols-1 gap-3 items-end pt-2 border-t border-slate-800 animate-in fade-in duration-150",
+                                    "grid grid-cols-1 gap-3 items-end pt-2 border-t border-border animate-in fade-in duration-150",
                                     needsD20 && hasDamageOrHealing && "sm:grid-cols-2"
                                 )}
                             >
                                 {needsD20 && (
                                     <div className="space-y-1.5">
-                                        <Label className="block text-[10px] leading-none text-amber-300 font-semibold">
+                                        <Label className="block text-[10px] leading-none text-amber-700 dark:text-amber-400 font-semibold">
                                             Physical d20 (1–20)
                                         </Label>
                                         {portentDieIndex !== null &&
                                         Array.isArray(sheet?.character?.proficiencies?.portentDice) &&
                                         sheet.character.proficiencies.portentDice[portentDieIndex] != null ? (
-                                            <div className="h-9 px-3 rounded-md bg-violet-950/60 border border-violet-500/50 text-violet-200 font-mono text-xs flex items-center justify-between">
+                                            <div className="h-9 px-3 rounded-md bg-violet-500/15 border border-violet-500/40 text-violet-900 dark:text-violet-200 font-mono text-xs flex items-center justify-between">
                                                 <span>
                                                     Portent Die ={" "}
-                                                    <strong className="text-white">
+                                                    <strong className="font-bold">
                                                         {sheet.character.proficiencies.portentDice[portentDieIndex]}
                                                     </strong>
                                                 </span>
-                                                <span className="text-[10px] text-violet-300">d20 replaced</span>
+                                                <span className="text-[10px] opacity-80">d20 replaced</span>
                                             </div>
                                         ) : (
                                             <div className="flex gap-2">
@@ -959,7 +959,7 @@ export function ActionRollComposer({
                                                     onKeyDown={(e) => {
                                                         if (e.key === "Enter") handleRoll("PHYSICAL");
                                                     }}
-                                                    className="h-9 bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
+                                                    className="h-9 bg-background border-amber-500/45 text-foreground font-mono text-base sm:text-sm"
                                                     placeholder="d20 #1"
                                                 />
                                                 {advantageMode !== "NORMAL" && (
@@ -974,7 +974,7 @@ export function ActionRollComposer({
                                                         onKeyDown={(e) => {
                                                             if (e.key === "Enter") handleRoll("PHYSICAL");
                                                         }}
-                                                        className="h-9 bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
+                                                        className="h-9 bg-background border-amber-500/45 text-foreground font-mono text-base sm:text-sm"
                                                         placeholder="d20 #2"
                                                     />
                                                 )}
@@ -986,7 +986,7 @@ export function ActionRollComposer({
                                 {hasDamageOrHealing && (
                                     <div className="space-y-1.5">
                                         <Label
-                                            className="block text-[10px] leading-none text-amber-300 font-semibold"
+                                            className="block text-[10px] leading-none text-amber-700 dark:text-amber-400 font-semibold"
                                             title="Enter comma-separated physical damage or healing dice values (e.g. 6, 4, 5)"
                                         >
                                             {effectiveRollType === "hit_die"
@@ -1000,7 +1000,7 @@ export function ActionRollComposer({
                                             onKeyDown={(e) => {
                                                 if (e.key === "Enter") handleRoll("PHYSICAL");
                                             }}
-                                            className="h-9 bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
+                                            className="h-9 bg-background border-amber-500/45 text-foreground font-mono text-base sm:text-sm"
                                             placeholder={effectiveRollType === "hit_die" ? "e.g. 4" : "e.g. 6, 4, 5"}
                                         />
                                     </div>
@@ -1014,30 +1014,32 @@ export function ActionRollComposer({
                                 onClick={() => handleRoll()}
                                 disabled={submitting}
                                 className={cn(
-                                    "flex-1 font-bold text-xs py-2.5 shadow-md",
+                                    "flex-1 font-bold text-xs py-2.5 shadow-sm",
                                     diceMode === "PHYSICAL"
                                         ? "bg-amber-600 hover:bg-amber-500 text-white"
-                                        : "bg-indigo-600 hover:bg-indigo-500 text-white"
+                                        : "bg-primary hover:bg-primary/90 text-primary-foreground"
                                 )}
                             >
                                 <Dices className="w-4 h-4 mr-2" />
                                 {submitting
-                                    ? "Resolving in KMP Engine..."
-                                    : diceMode === "PHYSICAL"
-                                      ? "Resolve Physical Tabletop Roll"
-                                      : "Execute Simulated Auto-Roll"}
+                                    ? "Resolving..."
+                                    : !needsD20 && !hasDamageOrHealing && effectiveRollType === "spell"
+                                      ? `Cast ${title}`
+                                      : diceMode === "PHYSICAL"
+                                        ? "Resolve Physical Roll"
+                                        : "Execute Digital Roll"}
                             </Button>
 
-                            {diceMode === "PHYSICAL" && (
+                            {diceMode === "PHYSICAL" && (needsD20 || hasDamageOrHealing) && (
                                 <Button
                                     type="button"
                                     variant="outline"
                                     disabled={submitting}
                                     onClick={() => handleRoll("SIMULATED")}
                                     title="Roll digital dice once without changing your Physical default"
-                                    className="px-3 text-xs font-semibold border-indigo-500/40 bg-indigo-950/50 hover:bg-indigo-600 text-indigo-200 hover:text-white shrink-0"
+                                    className="px-3 text-xs font-semibold shrink-0"
                                 >
-                                    <Zap className="w-3.5 h-3.5 mr-1 text-amber-400" />
+                                    <Zap className="w-3.5 h-3.5 mr-1 text-amber-500" />
                                     Auto-Roll
                                 </Button>
                             )}
@@ -1050,23 +1052,23 @@ export function ActionRollComposer({
                             className={cn(
                                 "p-3.5 rounded-xl border space-y-2.5 animate-in fade-in slide-in-from-bottom-2 duration-200",
                                 lastRollOutcome.isCriticalHit
-                                    ? "bg-amber-950/50 border-amber-400 text-amber-100"
+                                    ? "bg-amber-500/15 border-amber-500/50 text-foreground"
                                     : lastRollOutcome.isCriticalFail
-                                    ? "bg-red-950/50 border-red-500 text-red-100"
-                                    : "bg-slate-900/95 border-indigo-500/40 text-slate-100"
+                                      ? "bg-destructive/15 border-destructive/50 text-foreground"
+                                      : "bg-muted/60 border-border text-foreground"
                             )}
                         >
                             <div className="flex items-start justify-between gap-2">
                                 <div>
                                     <div className="flex items-center gap-2 flex-wrap">
-                                        <span className="font-bold text-sm">{lastRollOutcome.title}</span>
+                                        <span className="font-display font-bold text-sm">{lastRollOutcome.title}</span>
                                         {lastRollOutcome.isCriticalHit && (
                                             <Badge className="bg-amber-500 text-slate-950 font-black text-[10px]">
                                                 CRITICAL HIT!
                                             </Badge>
                                         )}
                                         {lastRollOutcome.isCriticalFail && (
-                                            <Badge className="bg-red-600 text-white font-black text-[10px]">
+                                            <Badge className="bg-destructive text-white font-black text-[10px]">
                                                 CRITICAL FAIL!
                                             </Badge>
                                         )}
@@ -1081,7 +1083,7 @@ export function ActionRollComposer({
                                             </Badge>
                                         )}
                                     </div>
-                                    <div className="text-[11px] text-slate-300 font-mono mt-1">
+                                    <div className="text-[11px] text-muted-foreground font-mono mt-1">
                                         {lastRollOutcome.detailedFormula || lastRollOutcome.summary}
                                     </div>
                                 </div>
@@ -1089,8 +1091,8 @@ export function ActionRollComposer({
                                 <div className="text-right shrink-0">
                                     {lastRollOutcome.totalD20Result != null && (
                                         <div>
-                                            <div className="text-[9px] uppercase text-slate-400">d20 Total</div>
-                                            <div className="text-2xl font-black font-mono text-white leading-none">
+                                            <div className="text-[9px] uppercase text-muted-foreground">d20 Total</div>
+                                            <div className="font-display text-2xl font-bold tabular-nums text-foreground leading-none">
                                                 {lastRollOutcome.totalD20Result}
                                             </div>
                                         </div>
@@ -1098,18 +1100,17 @@ export function ActionRollComposer({
                                 </div>
                             </div>
 
-                            {/* Triggered Feats, Class Features, Racial Traits & Weapon Masteries */}
                             {lastRollOutcome.triggeredEffects && lastRollOutcome.triggeredEffects.length > 0 && (
-                                <div className="pt-2 border-t border-slate-800 space-y-1">
-                                    <div className="text-[10px] font-bold uppercase text-indigo-300 flex items-center gap-1">
-                                        <Sparkles className="w-3 h-3 text-indigo-400" />
-                                        Triggered Feats, Traits & Weapon Masteries
+                                <div className="pt-2 border-t border-border space-y-1">
+                                    <div className="text-[10px] font-bold uppercase text-primary flex items-center gap-1">
+                                        <Sparkles className="w-3 h-3" />
+                                        Triggered Effects
                                     </div>
                                     <div className="space-y-1">
                                         {lastRollOutcome.triggeredEffects.map((eff: string, idx: number) => (
                                             <div
                                                 key={idx}
-                                                className="text-[11px] px-2 py-1 rounded bg-indigo-950/60 border border-indigo-500/30 text-indigo-100"
+                                                className="text-[11px] px-2 py-1 rounded bg-primary/10 border border-primary/20 text-foreground"
                                             >
                                                 ⚡ {eff}
                                             </div>
@@ -1118,23 +1119,22 @@ export function ActionRollComposer({
                                 </div>
                             )}
 
-                            {/* Damage Breakdown Parts */}
                             {lastRollOutcome.damageParts && lastRollOutcome.damageParts.length > 0 && (
-                                <div className="pt-2 border-t border-slate-800 space-y-1">
+                                <div className="pt-2 border-t border-border space-y-1">
                                     <div className="flex items-center justify-between text-xs font-bold">
-                                        <span className="text-slate-400 uppercase text-[10px]">Damage Breakdown</span>
-                                        <span className="text-base font-black text-amber-400 font-mono">
+                                        <span className="text-muted-foreground uppercase text-[10px]">Damage Breakdown</span>
+                                        <span className="font-display text-base font-bold text-amber-700 dark:text-amber-400">
                                             {lastRollOutcome.totalDamage} Total Damage
                                         </span>
                                     </div>
                                     {lastRollOutcome.damageParts.map((part: any, i: number) => (
-                                        <div key={i} className="flex items-center justify-between text-[11px] font-mono text-slate-300">
+                                        <div key={i} className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
                                             <span>
                                                 {part.source} ({part.diceFormula})
                                                 {part.rolledValues?.length > 0 && ` [${part.rolledValues.join(", ")}]`}
                                             </span>
-                                            <span className="font-bold text-white">
-                                                {part.subtotal} <span className="text-slate-400 text-[10px]">{part.damageType}</span>
+                                            <span className="font-bold text-foreground">
+                                                {part.subtotal} <span className="text-muted-foreground text-[10px]">{part.damageType}</span>
                                             </span>
                                         </div>
                                     ))}
@@ -1142,15 +1142,15 @@ export function ActionRollComposer({
                             )}
 
                             {lastRollOutcome.totalHealing > 0 && (
-                                <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-xs font-bold text-emerald-400">
+                                <div className="pt-2 border-t border-border flex items-center justify-between text-xs font-bold text-emerald-700 dark:text-emerald-400">
                                     <span>Healing Applied</span>
-                                    <span className="text-base font-black font-mono">+{lastRollOutcome.totalHealing} HP</span>
+                                    <span className="font-display text-base font-bold">+{lastRollOutcome.totalHealing} HP</span>
                                 </div>
                             )}
                             {lastRollOutcome.totalTempHp > 0 && (
-                                <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-xs font-bold text-cyan-400">
+                                <div className="pt-2 border-t border-border flex items-center justify-between text-xs font-bold text-sky-700 dark:text-sky-400">
                                     <span>Temporary HP Granted</span>
-                                    <span className="text-base font-black font-mono">+{lastRollOutcome.totalTempHp} Temp HP</span>
+                                    <span className="font-display text-base font-bold">+{lastRollOutcome.totalTempHp} Temp HP</span>
                                 </div>
                             )}
                         </div>

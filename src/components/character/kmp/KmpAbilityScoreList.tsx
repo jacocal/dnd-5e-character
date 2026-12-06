@@ -87,20 +87,20 @@ export function KmpAbilityScoreList() {
                                     <Zap className="w-3 h-3" />
                                 </button>
 
-                                <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                                <span className="text-[10px] font-display font-bold uppercase tracking-widest text-muted-foreground">
                                     {ability.label}
                                 </span>
 
-                                <span className="text-xl font-bold font-mono tabular-nums text-foreground leading-tight my-0.5 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                                <span className="text-2xl font-display font-bold tabular-nums text-foreground leading-tight my-0.5 group-hover:text-amber-700 dark:group-hover:text-amber-400 transition-colors">
                                     {modStr}
                                 </span>
 
                                 <span
                                     className={cn(
-                                        "text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-full border",
+                                        "text-[10px] font-mono tabular-nums px-2 py-0.5 rounded-full border",
                                         isModified
-                                            ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 font-semibold"
-                                            : "border-border/80 bg-muted/60 text-muted-foreground font-medium"
+                                            ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 font-semibold"
+                                            : "border-border bg-muted/70 text-muted-foreground font-semibold"
                                     )}
                                     title={
                                         isModified
