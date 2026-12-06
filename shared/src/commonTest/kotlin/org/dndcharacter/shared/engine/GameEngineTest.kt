@@ -4425,4 +4425,279 @@ class GameEngineTest {
         )
         assertEquals(19, shotNoAmmo.character.inventory?.first { it.itemId == "arrows" }?.quantity)
     }
+
+    @Test
+    fun testBatchAFundamentalsAndSubclassFixes() {
+        val rangerClass = RuleClass(
+            id = "ranger", name = "Ranger", hitDie = 10, savingThrows = arrayOf("STR", "DEX"),
+            spellcastingAbility = "WIS", spellcastingType = "half",
+            combatRiders = arrayOf(
+                CombatRider(id = "rider-hunters-mark", name = "Hunter's Mark", dice = "1d6", damageType = "force", appliesTo = "weapon_damage", minLevel = 1)
+            )
+        )
+        val rogueClass = RuleClass(id = "rogue", name = "Rogue", hitDie = 8, savingThrows = arrayOf("DEX", "INT"))
+        val druidClass = RuleClass(id = "druid", name = "Druid", hitDie = 8, savingThrows = arrayOf("INT", "WIS"), spellcastingAbility = "WIS", spellcastingType = "full")
+        val barbarianClass = RuleClass(id = "barbarian", name = "Barbarian", hitDie = 12, savingThrows = arrayOf("STR", "CON"))
+        val paladinClass = RuleClass(id = "paladin", name = "Paladin", hitDie = 10, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "CHA", spellcastingType = "half")
+        val clericClass = RuleClass(id = "cleric", name = "Cleric", hitDie = 8, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "WIS", spellcastingType = "full")
+        val sorcererClass = RuleClass(id = "sorcerer", name = "Sorcerer", hitDie = 6, savingThrows = arrayOf("CON", "CHA"), spellcastingAbility = "CHA", spellcastingType = "full")
+        val warlockClass = RuleClass(id = "warlock", name = "Warlock", hitDie = 8, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "CHA", spellcastingType = "pact")
+        val monkClass = RuleClass(id = "monk", name = "Monk", hitDie = 8, savingThrows = arrayOf("STR", "DEX"))
+        val bardClass = RuleClass(id = "bard", name = "Bard", hitDie = 8, savingThrows = arrayOf("DEX", "CHA"), spellcastingAbility = "CHA", spellcastingType = "full")
+        val fighterClass = RuleClass(id = "fighter", name = "Fighter", hitDie = 10, savingThrows = arrayOf("STR", "CON"))
+
+        val assassinSub = Subclass(
+            id = "rogue-assassin", classId = "rogue", name = "Assassin", description = "Assassin",
+            combatRiders = arrayOf(
+                CombatRider(id = "rider-assassinate", name = "Assassinate", formula = "class_level", damageType = "weapon", appliesTo = "weapon_damage", minLevel = 3)
+            )
+        )
+        val wildShapeRes = RuleResource(id = "wild-shape", classId = "druid", name = "Wild Shape", maxFormula = "4", rechargeOn = "long", unlockLevel = 2)
+        val magicCunningRes = RuleResource(id = "magical-cunning", classId = "warlock", name = "Magical Cunning", maxFormula = "1", rechargeOn = "long", unlockLevel = 2)
+
+        val huntersMark = Spell(id = "hunters-mark", name = "Hunter's Mark", level = 1, school = "Divination", isConcentration = true, classes = arrayOf("ranger"))
+        val cureWounds = Spell(
+            id = "cure-wounds", name = "Cure Wounds", level = 1, school = "Abjuration", classes = arrayOf("druid", "cleric"),
+            mechanics = SpellMechanics(actionType = "heal", healing = SpellHealingPart(dice = "2d8", addSpellMod = true))
+        )
+        val speakAnimals = Spell(id = "speak-with-animals", name = "Speak with Animals", level = 1, school = "Divination", classes = arrayOf("druid"))
+        val beastSense = Spell(id = "beast-sense", name = "Beast Sense", level = 2, school = "Divination", classes = arrayOf("druid"))
+        val communeNature = Spell(id = "commune-with-nature", name = "Commune with Nature", level = 5, school = "Divination", classes = arrayOf("druid"))
+        val minorIllusion = Spell(id = "minor-illusion", name = "Minor Illusion", level = 0, school = "Illusion", classes = arrayOf("wizard"))
+        val elementalism = Spell(id = "elementalism", name = "Elementalism", level = 0, school = "Transmutation", classes = arrayOf("druid"))
+        val contactOtherPlane = Spell(id = "contact-other-plane", name = "Contact Other Plane", level = 5, school = "Divination", classes = arrayOf("warlock"))
+        val pwHeal = Spell(id = "power-word-heal", name = "Power Word Heal", level = 9, school = "Enchantment", classes = arrayOf("bard"))
+        val pwKill = Spell(id = "power-word-kill", name = "Power Word Kill", level = 9, school = "Enchantment", classes = arrayOf("bard"))
+        val telekinesis = Spell(id = "telekinesis", name = "Telekinesis", level = 5, school = "Transmutation", classes = arrayOf("sorcerer", "wizard"))
+
+        val darkvisionRuleTrait = RuleTrait(
+            id = "darkvision-60", name = "Darkvision", description = "60 ft Darkvision", race = "elf",
+            modifiers = arrayOf(Modifier(type = "set", target = "darkvision", value = 60))
+        )
+        val darkvisionCharTrait = CharacterTrait(
+            id = "darkvision-60", name = "Darkvision", description = "60 ft Darkvision",
+            modifiers = arrayOf(Modifier(type = "set", target = "darkvision", value = 60))
+        )
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(rangerClass, rogueClass, druidClass, barbarianClass, paladinClass, clericClass, sorcererClass, warlockClass, monkClass, bardClass, fighterClass),
+            subclasses = arrayOf(assassinSub),
+            resources = arrayOf(wildShapeRes, magicCunningRes),
+            traits = arrayOf(darkvisionRuleTrait),
+            spells = arrayOf(huntersMark, cureWounds, speakAnimals, beastSense, communeNature, minorIllusion, elementalism, contactOtherPlane, pwHeal, pwKill, telekinesis),
+            conditions = arrayOf(
+                RuleCondition(id = "frightened", name = "Frightened", description = "Frightened"),
+                RuleCondition(id = "charmed", name = "Charmed", description = "Charmed"),
+                RuleCondition(id = "poisoned", name = "Poisoned", description = "Poisoned"),
+                RuleCondition(id = "incapacitated", name = "Incapacitated", description = "Incapacitated")
+            )
+        )
+
+        // 1. Speeds & Senses Foundation: Ranger Lv 18 (Climb/Swim + 30 ft Blindsight), Thief Lv 3 (Climb), Sea Druid Lv 6 (Swim), Boon of Truesight (60 ft)
+        val ranger20 = Character(
+            id = 2001, name = "Strider", raceId = "elf", level = 20, dex = 18, wis = 16, con = 14, hpCurrent = 160, hpMax = 160, exhaustion = 2,
+            classes = arrayOf(CharacterClass(characterId = 2001, classId = "ranger", subclassId = "ranger-gloomstalker", level = 20, hitDie = 10)),
+            traits = arrayOf(darkvisionCharTrait),
+            feats = arrayOf(CharacterFeat(id = "boon-truesight", name = "Boon of Truesight", description = "Truesight 60 ft")),
+            spells = arrayOf(CharacterSpell(characterId = 2001, spellId = "hunters-mark", prepared = true, isConcentrating = true, spell = huntersMark))
+        )
+        val rangerSheet = GameEngine.resolve(ranger20, catalog)
+        // With Exhaustion 2, walk speed is 30 - 10 = 20 ft; Roving Climb & Swim match current walk speed (20 ft)
+        assertEquals(20, rangerSheet.combatStats.climbSpeed)
+        assertEquals(20, rangerSheet.combatStats.swimSpeed)
+        assertEquals(30, rangerSheet.combatStats.blindsight)
+        assertEquals(60, rangerSheet.combatStats.truesight)
+        // Gloom Stalker Umbral Sight: 60 ft Elf Darkvision + 60 ft = 120 ft!
+        assertEquals(120, rangerSheet.combatStats.darkvision)
+        // Ranger Lv 17 Precise Hunter (Advantage) + Lv 20 Foe Slayer (1d10 die)
+        val hmRider = rangerSheet.availableRiders.first { it.id == "rider-hunters-mark" }
+        assertEquals("1d10", hmRider.dice)
+        assertTrue(hmRider.grantsAdvantage)
+        // Ranger Lv 13 Relentless Hunter: Damage does NOT require Concentration check on Hunter's Mark!
+        val dmgRanger = GameEngine.dispatch(ranger20, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 24, damageType = "slashing"))
+        assertEquals(null, dmgRanger.concentrationCheckRequiredDc)
+        // Ranger Lv 10 Tireless: Short Rest reduces Exhaustion from 2 -> 1 (speed & climb/swim rise 20 -> 25 ft)!
+        val srRanger = GameEngine.dispatch(ranger20, catalog, GameCommandPayload(type = "SHORT_REST"))
+        assertEquals(1, srRanger.character.exhaustion)
+        assertEquals(25, srRanger.sheet.combatStats.climbSpeed)
+        assertEquals(25, srRanger.sheet.combatStats.swimSpeed)
+
+        // Thief Lv 3 Climb Speed & Sea Druid Lv 6 Swim Speed + Lv 10 Stormborn Thunder Resistance
+        val thief3 = Character(
+            id = 2002, name = "Garrett", raceId = "human", level = 3, dex = 16, hpCurrent = 24, hpMax = 24,
+            classes = arrayOf(CharacterClass(characterId = 2002, classId = "rogue", subclassId = "rogue-thief", level = 3, hitDie = 8))
+        )
+        assertEquals(30, GameEngine.resolve(thief3, catalog).combatStats.climbSpeed)
+
+        val seaDruid10 = Character(
+            id = 2003, name = "Marina", raceId = "human", level = 10, wis = 18, hpCurrent = 75, hpMax = 75,
+            classes = arrayOf(CharacterClass(characterId = 2003, classId = "druid", subclassId = "druid-sea", level = 10, hitDie = 8))
+        )
+        val seaSheet = GameEngine.resolve(seaDruid10, catalog)
+        assertEquals(30, seaSheet.combatStats.swimSpeed)
+        assertTrue(seaSheet.knownSpells.any { it.spell.id == "speak-with-animals" })
+        val thunderDmg = GameEngine.dispatch(seaDruid10, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "thunder"))
+        assertEquals(65, thunderDmg.character.hpCurrent) // 75 - 10 (halved by Stormborn Thunder Resistance!)
+
+        // War Cleric Lv 17 Avatar of Battle: Resistance to Bludgeoning/Piercing/Slashing!
+        val warCleric17 = Character(
+            id = 2004, name = "Ares", raceId = "human", level = 17, wis = 20, hpCurrent = 120, hpMax = 120,
+            classes = arrayOf(CharacterClass(characterId = 2004, classId = "cleric", subclassId = "cleric-war", level = 17, hitDie = 8))
+        )
+        val warBps = GameEngine.dispatch(warCleric17, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "piercing"))
+        assertEquals(110, warBps.character.hpCurrent)
+
+        // 2. Condition Immunity Enforcement & Display (Paladin Aura of Courage + Devotion + Land Druid + Berserker + Archfey)
+        val devPaladin10 = Character(
+            id = 2005, name = "Uther", raceId = "human", level = 10, cha = 18, hpCurrent = 90, hpMax = 90,
+            classes = arrayOf(CharacterClass(characterId = 2005, classId = "paladin", subclassId = "paladin-devotion", level = 10, hitDie = 10))
+        )
+        val palSheet = GameEngine.resolve(devPaladin10, catalog)
+        assertTrue(palSheet.combatStats.conditionImmunities.contains("frightened"))
+        assertTrue(palSheet.combatStats.conditionImmunities.contains("charmed"))
+        val blockedFear = GameEngine.dispatch(devPaladin10, catalog, GameCommandPayload(type = "TOGGLE_CONDITION", targetId = "frightened"))
+        assertTrue(blockedFear.character.conditions.isNullOrEmpty())
+        val blockedCharm = GameEngine.dispatch(devPaladin10, catalog, GameCommandPayload(type = "TOGGLE_CONDITION", targetId = "charmed"))
+        assertTrue(blockedCharm.character.conditions.isNullOrEmpty())
+        // While Incapacitated, Paladin Auras deactivate so Frightened CAN be applied
+        val incapPal = devPaladin10.copy(conditions = arrayOf(CharacterCondition(id = 1, characterId = 2005, conditionId = "incapacitated")))
+        assertFalse(GameEngine.resolve(incapPal, catalog).combatStats.conditionImmunities.contains("frightened"))
+
+        val landDruid10 = Character(
+            id = 2006, name = "Bramble", raceId = "human", level = 10, wis = 18, hpCurrent = 75, hpMax = 75,
+            classes = arrayOf(CharacterClass(characterId = 2006, classId = "druid", subclassId = "druid-land", level = 10, hitDie = 8))
+        )
+        val blockedPoison = GameEngine.dispatch(landDruid10, catalog, GameCommandPayload(type = "TOGGLE_CONDITION", targetId = "poisoned"))
+        assertTrue(blockedPoison.character.conditions.isNullOrEmpty())
+
+        // 3. Draconic Sorcerer Lv 3+ Resilience (+1 Max HP / Sorcerer Level)
+        val baseSorc5 = Character(
+            id = 2007, name = "Pyra", raceId = "human", level = 5, con = 14, cha = 18, hpCurrent = 32, hpMax = 32,
+            classes = arrayOf(CharacterClass(characterId = 2007, classId = "sorcerer", subclassId = "sorcerer-wild", level = 5, hitDie = 6))
+        )
+        val dracSorc5 = baseSorc5.copy(classes = arrayOf(CharacterClass(characterId = 2007, classId = "sorcerer", subclassId = "sorcerer-draconic", level = 5, hitDie = 6)))
+        val baseMaxHp = GameEngine.resolve(baseSorc5, catalog).character.hpMax
+        val dracMaxHp = GameEngine.resolve(dracSorc5, catalog).character.hpMax
+        assertEquals(baseMaxHp + 5, dracMaxHp) // +5 HP at Sorcerer Lv 5!
+
+        // 4. Barbarian Lv 2 Danger Sense (DEX Save Adv) & Lv 18 Indomitable Might (STR Floor = STR Score)
+        val barb18 = Character(
+            id = 2008, name = "Grog", raceId = "human", level = 18, str = 20, dex = 14, con = 18, hpCurrent = 200, hpMax = 200,
+            classes = arrayOf(CharacterClass(characterId = 2008, classId = "barbarian", subclassId = "barbarian-berserker", level = 18, hitDie = 12))
+        )
+        val barbSheet = GameEngine.resolve(barb18, catalog)
+        assertEquals("ADVANTAGE", barbSheet.savingThrows.first { it.ability == "dex" }.advantageState)
+        // Roll a 1 on Athletics (1 + 5 = 6 < 20 STR score) -> floored to 20!
+        val athRoll = GameEngine.dispatch(
+            barb18, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "skill", targetId = "athletics", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(1)))
+        )
+        assertEquals(20, athRoll.lastRollOutcome?.totalD20Result)
+        // Roll a 1 on STR saving throw (1 + 5 + 6 = 12 < 20 STR score) -> floored to 20!
+        val strSaveRoll = GameEngine.dispatch(
+            barb18, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "saving_throw", targetId = "str", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(1)))
+        )
+        assertEquals(20, strSaveRoll.lastRollOutcome?.totalD20Result)
+
+        // 5. Assassin Rogue Lv 3+: Initiative Advantage + rider-assassinate grantsAdvantage
+        val assassin3 = Character(
+            id = 2009, name = "Ezio", raceId = "human", level = 3, dex = 18, hpCurrent = 24, hpMax = 24,
+            classes = arrayOf(CharacterClass(characterId = 2009, classId = "rogue", subclassId = "rogue-assassin", level = 3, hitDie = 8))
+        )
+        val assassinSheet = GameEngine.resolve(assassin3, catalog)
+        assertTrue(assassinSheet.availableRiders.first { it.id == "rider-assassinate" }.grantsAdvantage)
+        val assassinInit = GameEngine.dispatch(
+            assassin3, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "initiative", targetId = "initiative", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(4, 17)))
+        )
+        assertEquals("ADVANTAGE", assassinInit.lastRollOutcome?.advantageMode)
+        assertEquals(17, assassinInit.lastRollOutcome?.chosenD20)
+
+        // 6. Stars Druid Lv 10: Twinkling Constellations free switch, Dragon 20 ft Fly + min-10 floor, Chalice 2d8+WIS extra healing!
+        val stars10 = Character(
+            id = 2010, name = "Orion", raceId = "human", level = 10, wis = 18, con = 14, hpCurrent = 40, hpMax = 75,
+            classes = arrayOf(CharacterClass(characterId = 2010, classId = "druid", subclassId = "druid-stars", level = 10, hitDie = 8)),
+            spells = arrayOf(CharacterSpell(characterId = 2010, spellId = "cure-wounds", prepared = true, spell = cureWounds))
+        )
+        // Enter Archer -> spends 1 Wild Shape (0 -> 1)
+        val enterArcher = GameEngine.dispatch(stars10, catalog, GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "starry-archer"))
+        assertEquals(1, enterArcher.sheet.trackedResources.first { it.resource.id == "wild-shape" }.used)
+        // Switch Archer -> Dragon at Lv 10 -> FREE (still 1 used!), grants 20 ft Fly Speed!
+        val switchDragon = GameEngine.dispatch(enterArcher.character, catalog, GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "starry-dragon"))
+        assertEquals(1, switchDragon.sheet.trackedResources.first { it.resource.id == "wild-shape" }.used)
+        assertEquals(20, switchDragon.sheet.combatStats.flySpeed)
+        // Dragon min-10 floor on Concentration CON save and WIS Perception check!
+        val dragonConc = GameEngine.dispatch(
+            switchDragon.character, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "concentration_save", targetId = "con", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(3)))
+        )
+        assertEquals(10, dragonConc.lastRollOutcome?.chosenD20)
+        val dragonPerc = GameEngine.dispatch(
+            switchDragon.character, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "skill", targetId = "perception", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(2)))
+        )
+        assertEquals(10, dragonPerc.lastRollOutcome?.chosenD20)
+        // Switch Dragon -> Chalice (still free!) and cast Cure Wounds (2d8+4 + Chalice 2d8+4)
+        val switchChalice = GameEngine.dispatch(switchDragon.character, catalog, GameCommandPayload(type = "SET_COMPANION_FORM", targetId = "starry-chalice"))
+        assertEquals(1, switchChalice.sheet.trackedResources.first { it.resource.id == "wild-shape" }.used)
+        val chaliceHeal = GameEngine.dispatch(
+            switchChalice.character, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "spell", targetId = "cure-wounds", slotLevel = 1, diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(5, 5, 6, 6))
+            )
+        )
+        // Base Cure Wounds: (5+5)+4 = 14; Chalice Lv 10 (2d8+WIS): (6+6)+4 = 16; Total = 30!
+        assertEquals(30, chaliceHeal.lastRollOutcome?.totalHealing)
+        assertTrue(chaliceHeal.lastRollOutcome?.triggeredEffects?.any { it.contains("Starry Form — Chalice") } == true)
+
+        // 7. Warlock Lv 20 Celestial: Eldritch Master (full Pact recovery) + Celestial Resilience (SR/LR/Magical Cunning Temp HP = Lv + CHA) + Contact Patron Free Cast
+        val celWarlock20 = Character(
+            id = 2011, name = "Seraph", raceId = "human", level = 20, cha = 20, hpCurrent = 130, hpMax = 130,
+            classes = arrayOf(CharacterClass(characterId = 2011, classId = "warlock", subclassId = "warlock-celestial", level = 20, hitDie = 8)),
+            usedPactSlots = 4
+        )
+        val mcRes = GameEngine.dispatch(celWarlock20, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "magical-cunning"))
+        assertEquals(0, mcRes.character.usedPactSlots) // Eldritch Master restores ALL 4 Pact slots!
+        assertEquals(25, mcRes.character.tempHp) // Celestial Resilience: 20 + 5 CHA = 25 Temp HP!
+        val srWarlock = GameEngine.dispatch(celWarlock20.copy(tempHp = 0), catalog, GameCommandPayload(type = "SHORT_REST"))
+        assertEquals(25, srWarlock.character.tempHp)
+        val lrWarlock = GameEngine.dispatch(celWarlock20.copy(tempHp = 0), catalog, GameCommandPayload(type = "LONG_REST"))
+        assertEquals(25, lrWarlock.character.tempHp)
+        // Contact Patron auto-grants Contact Other Plane with 1/LR Free Cast slot!
+        assertTrue(lrWarlock.sheet.spellGrantSlots.any { it.selectedSpellId == "contact-other-plane" && it.grantsFreeCastPerLongRest })
+
+        // 8. Auto-Granted Spells: Wild Heart (Lv 10), Shadow Monk (Lv 3), Elements Monk (Lv 3), Bard (Lv 20), Psi Warrior (Lv 18)
+        val whBarb10 = Character(
+            id = 2012, name = "Tusk", raceId = "human", level = 10, hpCurrent = 100, hpMax = 100,
+            classes = arrayOf(CharacterClass(characterId = 2012, classId = "barbarian", subclassId = "barbarian-wildheart", level = 10, hitDie = 12))
+        )
+        val whSpellIds = GameEngine.resolve(whBarb10, catalog).knownSpells.map { it.spell.id }.toSet()
+        assertTrue(setOf("speak-with-animals", "beast-sense", "commune-with-nature").all { it in whSpellIds })
+
+        val shadowMonk3 = Character(
+            id = 2013, name = "Kage", raceId = "human", level = 3, hpCurrent = 24, hpMax = 24,
+            classes = arrayOf(CharacterClass(characterId = 2013, classId = "monk", subclassId = "monk-shadow", level = 3, hitDie = 8))
+        )
+        assertTrue(GameEngine.resolve(shadowMonk3, catalog).knownSpells.any { it.spell.id == "minor-illusion" })
+
+        val elementsMonk3 = shadowMonk3.copy(id = 2014, classes = arrayOf(CharacterClass(characterId = 2014, classId = "monk", subclassId = "monk-elements", level = 3, hitDie = 8)))
+        assertTrue(GameEngine.resolve(elementsMonk3, catalog).knownSpells.any { it.spell.id == "elementalism" })
+
+        val bard20 = Character(
+            id = 2015, name = "Orpheus", raceId = "human", level = 20, cha = 20, hpCurrent = 130, hpMax = 130,
+            classes = arrayOf(CharacterClass(characterId = 2015, classId = "bard", subclassId = "bard-lore", level = 20, hitDie = 8))
+        )
+        val bard20Spells = GameEngine.resolve(bard20, catalog).knownSpells.map { it.spell.id }.toSet()
+        assertTrue("power-word-heal" in bard20Spells && "power-word-kill" in bard20Spells)
+
+        val psiFighter18 = Character(
+            id = 2016, name = "Vader", raceId = "human", level = 18, int = 18, hpCurrent = 160, hpMax = 160,
+            classes = arrayOf(CharacterClass(characterId = 2016, classId = "fighter", subclassId = "fighter-psi-warrior", level = 18, hitDie = 10))
+        )
+        val psiSheet = GameEngine.resolve(psiFighter18, catalog)
+        assertTrue(psiSheet.knownSpells.any { it.spell.id == "telekinesis" })
+        assertTrue(psiSheet.spellGrantSlots.any { it.selectedSpellId == "telekinesis" && it.grantsFreeCastPerLongRest })
+    }
 }

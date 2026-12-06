@@ -702,8 +702,10 @@ internal object CommandDispatcher {
                             "Thought Shield (Great Old One Warlock Lv 10+)"
                         dmgType == "psychic" && classes.any { it.classId == "fighter" && it.level >= 10 && it.subclassId?.contains("psi", ignoreCase = true) == true } ->
                             "Guarded Mind (Psi Warrior Lv 10+)"
-                        (dmgType == "cold" || dmgType == "lightning") && classes.any { it.classId == "druid" && it.level >= 10 && it.subclassId?.contains("sea", ignoreCase = true) == true } ->
+                        (dmgType == "cold" || dmgType == "lightning" || dmgType == "thunder") && classes.any { it.classId == "druid" && it.level >= 10 && it.subclassId?.contains("sea", ignoreCase = true) == true } ->
                             "Stormborn (Circle of the Sea Druid Lv 10+)"
+                        isPhysicalDmg && classes.any { it.classId == "cleric" && it.level >= 17 && it.subclassId?.contains("war", ignoreCase = true) == true } ->
+                            "Avatar of Battle (War Domain Cleric Lv 17+)"
                         isPhysicalDmg && char.proficiencies?.activeCompanionId?.startsWith("starry-", ignoreCase = true) == true &&
                             classes.any { it.classId == "druid" && it.level >= 14 && it.subclassId?.contains("stars", ignoreCase = true) == true } ->
                             "Full of Stars (Circle of the Stars Lv 14+)"
@@ -925,8 +927,11 @@ internal object CommandDispatcher {
                 }.joinToString(" • ")
 
                 // Check if concentrating on a spell -> trigger Concentration Save DC = min(30, max(10, damage / 2)) ONLY when still > 0 HP
+                // 2024 PHB Ranger Lv 13+ Relentless Hunter: Taking damage can't break Concentration on Hunter's Mark
                 val concSpell = preSheet.knownSpells.find { it.isConcentrating }
-                if (concSpell != null && rawDmg > 0 && newHp > 0 && !massiveDamageDeath) {
+                val isRelentlessHunterProtected = concSpell?.spell?.id.equals("hunters-mark", ignoreCase = true) &&
+                    (char.classes?.find { it.classId.equals("ranger", ignoreCase = true) }?.level ?: 0) >= 13
+                if (concSpell != null && rawDmg > 0 && newHp > 0 && !massiveDamageDeath && !isRelentlessHunterProtected) {
                     concDcRequired = min(30, max(10, rawDmg / 2))
                     logEvent(
                         "damage",
@@ -934,10 +939,13 @@ internal object CommandDispatcher {
                         "HP: ${char.hpCurrent}/${char.hpMax}. ${if (extraNotes.isNotEmpty()) "$extraNotes. " else ""}Concentrating on ${concSpell.spell.name}: DC $concDcRequired CON Save required!"
                     )
                 } else {
+                    val relentlessNote = if (isRelentlessHunterProtected && rawDmg > 0 && newHp > 0 && !massiveDamageDeath) {
+                        " • Relentless Hunter (Ranger Lv 13+): Concentration on Hunter's Mark unbroken!"
+                    } else ""
                     logEvent(
                         "damage",
                         if (massiveDamageDeath) "Took $rawDmg Damage (Instant Death!)" else "Took $rawDmg Damage",
-                        "HP: ${char.hpCurrent}/${char.hpMax} (Temp HP: $newTemp)${if (extraNotes.isNotEmpty()) " • $extraNotes" else ""}"
+                        "HP: ${char.hpCurrent}/${char.hpMax} (Temp HP: $newTemp)${if (extraNotes.isNotEmpty()) " • $extraNotes" else ""}$relentlessNote"
                     )
                 }
             }
@@ -1113,18 +1121,38 @@ internal object CommandDispatcher {
                         inv.copy(currentUses = maxU)
                     } else inv
                 }.toTypedArray()
+                // 2024 PHB Ranger Lv 10+ Tireless: Decrease Exhaustion level by 1 on a Short Rest
+                val rangerLvlSr = char.classes?.find { it.classId.equals("ranger", ignoreCase = true) }?.level ?: 0
+                val nextExhSr = if (rangerLvlSr >= 10 && char.exhaustion > 0) (char.exhaustion - 1).coerceAtLeast(0) else char.exhaustion
+                // 2024 PHB Celestial Warlock Lv 10+ Celestial Resilience: Gain Warlock Level + CHA mod Temp HP on Short Rest
+                val celestialWarlockSrLvl = char.classes?.find {
+                    it.classId.equals("warlock", ignoreCase = true) && it.level >= 10 &&
+                        (it.subclassId?.contains("celestial", ignoreCase = true) == true)
+                }?.level ?: 0
+                val celestialResilienceSrTemp = if (celestialWarlockSrLvl >= 10) {
+                    val chaModSr = preSheet.abilityScores.find { it.ability == "cha" }?.modifier ?: 0
+                    (celestialWarlockSrLvl + chaModSr).coerceAtLeast(1)
+                } else 0
+                val nextTempHpSr = if (celestialResilienceSrTemp > 0) max(char.tempHp, celestialResilienceSrTemp) else char.tempHp
                 char = char.copy(
                     usedSpellSlots = SpellSlotMap(updatedUsedSlots),
                     usedPactSlots = 0,
                     resources = newResources,
                     activeModifiers = remainingActive,
                     conditions = remainingConds,
-                    inventory = rechargedInv
+                    inventory = rechargedInv,
+                    exhaustion = nextExhSr,
+                    tempHp = nextTempHpSr
                 )
+                val srExtras = buildList {
+                    if (rangerLvlSr >= 10 && nextExhSr < preSheet.character.exhaustion) add("Tireless: Exhaustion reduced to $nextExhSr")
+                    if (celestialResilienceSrTemp > 0) add("Celestial Resilience: +$celestialResilienceSrTemp Temp HP (now $nextTempHpSr)")
+                }.joinToString(" • ")
                 logEvent(
                     "rest",
                     "Completed Short Rest (2024 Rules)",
-                    "Recovered Pact Magic slots, Short Rest resources & charged gear, and +1 use of Rage / Second Wind / Wild Shape / Channel Divinity / Psionic Dice."
+                    "Recovered Pact Magic slots, Short Rest resources & charged gear, and +1 use of Rage / Second Wind / Wild Shape / Channel Divinity / Psionic Dice." +
+                        if (srExtras.isNotEmpty()) " • $srExtras" else ""
                 )
             }
 
@@ -1206,11 +1234,20 @@ internal object CommandDispatcher {
                     portentDice = rolledPortentDice,
                     portentUsedDice = if (divinerRestCls != null) emptyArray() else (char.proficiencies?.portentUsedDice ?: emptyArray())
                 )
+                // 2024 PHB Celestial Warlock Lv 10+ Celestial Resilience: Gain Warlock Level + CHA mod Temp HP on Long Rest
+                val celestialWarlockLrLvl = char.classes?.find {
+                    it.classId.equals("warlock", ignoreCase = true) && it.level >= 10 &&
+                        (it.subclassId?.contains("celestial", ignoreCase = true) == true)
+                }?.level ?: 0
+                val postRestTempHp = if (celestialWarlockLrLvl >= 10) {
+                    val chaModLr = preSheet.abilityScores.find { it.ability == "cha" }?.modifier ?: 0
+                    (celestialWarlockLrLvl + chaModLr).coerceAtLeast(1)
+                } else 0
                 val restedDraft = char.copy(
                     classes = resetClasses,
                     spells = clearedSpells,
                     proficiencies = clearedRestProfs,
-                    tempHp = 0,
+                    tempHp = postRestTempHp,
                     hitDiceMax = totalLvlForHd,
                     hitDiceCurrent = totalLvlForHd,
                     deathSaveSuccess = 0,
@@ -1392,10 +1429,26 @@ internal object CommandDispatcher {
                             extraEffectSummary = "Restored +$spendAmount HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
                         }
                         "magical-cunning" -> {
+                            val warlockMcCls = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }
+                            val warlockMcLvl = warlockMcCls?.level ?: 0
                             val maxPact = preSheet.spellSlots.pactSlots.coerceAtLeast(1)
-                            val rec = ceil(maxPact / 2.0).toInt().coerceAtLeast(1)
-                            newUsedPact = (char.usedPactSlots - rec).coerceAtLeast(0)
-                            extraEffectSummary = "Recovered $rec Pact Magic Slot(s)!"
+                            // 2024 PHB Warlock Lv 20 Eldritch Master: Magical Cunning restores ALL expended Pact Magic slots!
+                            val rec = if (warlockMcLvl >= 20) maxPact else ceil(maxPact / 2.0).toInt().coerceAtLeast(1)
+                            newUsedPact = if (warlockMcLvl >= 20) 0 else (char.usedPactSlots - rec).coerceAtLeast(0)
+                            val baseNote = if (warlockMcLvl >= 20) {
+                                "Eldritch Master (Lv 20): Recovered all Pact Magic Slots!"
+                            } else {
+                                "Recovered $rec Pact Magic Slot(s)!"
+                            }
+                            // 2024 PHB Celestial Warlock Lv 10+ Celestial Resilience also triggers on Magical Cunning!
+                            if (warlockMcLvl >= 10 && warlockMcCls?.subclassId?.contains("celestial", ignoreCase = true) == true) {
+                                val chaModMc = preSheet.abilityScores.find { it.ability == "cha" }?.modifier ?: 0
+                                val celTemp = (warlockMcLvl + chaModMc).coerceAtLeast(1)
+                                newTempHp = max(newTempHp, celTemp)
+                                extraEffectSummary = "$baseNote • Celestial Resilience: +$celTemp Temp HP (now $newTempHp)!"
+                            } else {
+                                extraEffectSummary = baseNote
+                            }
                         }
                         "sorcerous-restoration" -> {
                             // 2024 PHB Sorcerer Lv 5+: Regain expended Sorcery Points up to floor(Sorcerer level / 2)
@@ -2112,6 +2165,16 @@ internal object CommandDispatcher {
                 if (!exists && condId.equals("raging", ignoreCase = true) && hasHeavyArmorEquipped(char.inventory)) {
                     logEvent("condition", "Cannot Rage in Heavy Armor", "2024 PHB: You cannot enter Rage while wearing Heavy Armor.")
                     return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                }
+
+                // 2024 PHB Condition Immunity Enforcement (Aura of Courage, Aura of Devotion, Mindless Rage, Nature's Ward, Beguiling Defenses, Heroism)
+                if (!exists) {
+                    val immunitySource = CombatRules.resolveConditionImmunities(char)[condId.lowercase()]
+                    if (immunitySource != null) {
+                        val condDisplayName = ruleCond?.name ?: condId.replaceFirstChar { it.uppercase() }
+                        logEvent("condition", "Immune to $condDisplayName", "$immunitySource grants Immunity to the $condDisplayName condition.")
+                        return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                    }
                 }
 
                 val updated = if (exists) {
@@ -2839,10 +2902,19 @@ internal object CommandDispatcher {
                 }
 
                 // Optionally spend 1 Wild Shape charge when entering a new Wild Shape OR Starry Form (default true)
+                // 2024 PHB Circle of Stars Lv 10+ Twinkling Constellations: Switching between Starry Form constellations is FREE!
                 var updatedResources = char.resources
                 var spentChargeNote = ""
-                val shouldSpendCharge = (isWildShape || isStarryForm) && !wasAlreadyThisForm && (command.boolValue != false)
-                if (shouldSpendCharge) {
+                val wasStarryForm = preSheet.activeCompanion?.id?.startsWith("starry-", ignoreCase = true) == true
+                val isStarsDruid10Plus = char.classes?.any {
+                    it.classId.equals("druid", ignoreCase = true) && it.level >= 10 &&
+                        (it.subclassId?.contains("stars", ignoreCase = true) == true)
+                } == true
+                val isFreeConstellationSwitch = isStarryForm && wasStarryForm && !wasAlreadyThisForm && isStarsDruid10Plus
+                val shouldSpendCharge = (isWildShape || isStarryForm) && !wasAlreadyThisForm && !isFreeConstellationSwitch && (command.boolValue != false)
+                if (isFreeConstellationSwitch) {
+                    spentChargeNote = " • Twinkling Constellations (Lv 10+): Free constellation switch!"
+                } else if (shouldSpendCharge) {
                     val wsTracked = preSheet.trackedResources.find {
                         it.resource.id.equals("wild-shape", ignoreCase = true) ||
                             it.resource.name.contains("wild shape", ignoreCase = true)
@@ -2876,7 +2948,7 @@ internal object CommandDispatcher {
                         logEvent(
                             "resource",
                             "Summoned ${matchedForm.category}: ${matchedForm.customName ?: matchedForm.name}",
-                            "HP ${matchedForm.maxHp} • AC ${matchedForm.armorClass} • ${matchedForm.attackName} (+${matchedForm.attackBonus}, ${matchedForm.damageDice}+${matchedForm.damageBonus})"
+                            "HP ${matchedForm.maxHp} • AC ${matchedForm.armorClass} • ${matchedForm.attackName} (+${matchedForm.attackBonus}, ${matchedForm.damageDice}+${matchedForm.damageBonus})$spentChargeNote"
                         )
                     }
                 } else {

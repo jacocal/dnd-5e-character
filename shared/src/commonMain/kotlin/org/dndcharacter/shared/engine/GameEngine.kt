@@ -397,6 +397,7 @@ object GameEngine {
         val isMoonDruid6Plus = char.classes?.any {
             it.classId.equals("druid", ignoreCase = true) && it.level >= 6 && (it.subclassId?.contains("moon", ignoreCase = true) == true)
         } == true
+        val barbarianLvlForSaves = char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0
 
         val savingThrows = listOf("str", "dex", "con", "int", "wis", "cha").map { ab ->
             val abilityMod = effModMap[ab] ?: 0
@@ -430,7 +431,9 @@ object GameEngine {
                 it.modifier.target.equals("reduce_str_disadv", ignoreCase = true)
             } == true
             val hasSaveDisadv = (isRestrained && ab == "dex") || (hasArmorPenalty && (ab == "str" || ab == "dex")) || hasReduceSaveDisadv
-            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha")) || hasBuffSaveAdv || hasEnlargeSaveAdv || hasPatientDefenseAdv
+            // 2024 PHB Barbarian Lv 2+ Danger Sense: Advantage on DEX saving throws unless Incapacitated
+            val hasDangerSenseAdv = ab == "dex" && barbarianLvlForSaves >= 2 && !isIncapacitated
+            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha")) || hasDangerSenseAdv || hasBuffSaveAdv || hasEnlargeSaveAdv || hasPatientDefenseAdv
             val advState = when {
                 hasSaveAdv && hasSaveDisadv -> "NORMAL"
                 hasSaveDisadv -> "DISADVANTAGE"
@@ -1161,6 +1164,79 @@ object GameEngine {
         val effectiveAcSource = wsAcResult?.source ?: acResult.source
         val effectiveAcBreakdown = wsAcResult?.breakdown ?: acResult.breakdown
 
+        // 2024 PHB Special Movement Speeds (Climb, Swim, Fly), Senses (Blindsight, Truesight), & Condition Immunities
+        val rangerLvlForMobility = char.classes?.find { it.classId.equals("ranger", ignoreCase = true) }?.level ?: 0
+        val isThief3Plus = char.classes?.any {
+            it.classId.equals("rogue", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("thief", ignoreCase = true) == true)
+        } == true
+        val isSeaDruid6Plus = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 6 && (it.subclassId?.contains("sea", ignoreCase = true) == true)
+        } == true
+        val isSeaDruid10Plus = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("sea", ignoreCase = true) == true)
+        } == true
+        val isStarsDruid10Plus = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("stars", ignoreCase = true) == true)
+        } == true
+        val activeCompIdLower = char.proficiencies?.activeCompanionId?.lowercase() ?: ""
+        val activeModsList = char.activeModifiers ?: emptyArray()
+        val isDraconicFlightActive = activeModsList.any { it.sourceId.equals("draconic-flight", ignoreCase = true) }
+        val isWrathOfSeaActive = activeModsList.any { it.sourceId.equals("wrath-of-the-sea", ignoreCase = true) }
+        val isFlySpellActive = activeModsList.any { it.sourceId.equals("fly", ignoreCase = true) } ||
+            knownSpells.any { it.isConcentrating && it.spell.id.equals("fly", ignoreCase = true) }
+        val activeClimbModMax = activeModsList
+            .filter { it.modifier.type.equals("climb_speed", ignoreCase = true) }
+            .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: speed } ?: 0
+        val activeSwimModMax = activeModsList
+            .filter { it.modifier.type.equals("swim_speed", ignoreCase = true) }
+            .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: speed } ?: 0
+        val activeFlyModMax = activeModsList
+            .filter { it.modifier.type.equals("fly_speed", ignoreCase = true) }
+            .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: speed } ?: 0
+
+        val climbSpeed = if (speed == 0) 0 else maxOf(
+            0,
+            if (rangerLvlForMobility >= 6 && effectiveNoHeavyArmor) speed else 0,
+            if (isThief3Plus) speed else 0,
+            activeClimbModMax
+        )
+        val swimSpeed = if (speed == 0) 0 else maxOf(
+            0,
+            if (rangerLvlForMobility >= 6 && effectiveNoHeavyArmor) speed else 0,
+            if (isSeaDruid6Plus) speed else 0,
+            activeSwimModMax
+        )
+        val flySpeed = if (speed == 0) 0 else maxOf(
+            0,
+            if (isDraconicFlightActive) speed else 0,
+            if (isSeaDruid10Plus && isWrathOfSeaActive) speed else 0,
+            if (isStarsDruid10Plus && activeCompIdLower == "starry-dragon") 20 else 0,
+            if (isFlySpellActive) 60 else 0,
+            activeFlyModMax
+        )
+        val hasBlindFighting = charFeatIds.contains("skulker") ||
+            charFeatIds.contains("fighting-style-blind-fighting") ||
+            activeChosenFeatureIds.contains("fs-blind-fighting")
+        val activeBlindsightMod = activeModsList
+            .filter { it.modifier.type.equals("blindsight", ignoreCase = true) }
+            .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: 0 } ?: 0
+        val blindsight = maxOf(
+            0,
+            if (rangerLvlForMobility >= 18) 30 else 0, // 2024 PHB Ranger Lv 18 Feral Senses
+            if (hasBlindFighting) 10 else 0,
+            activeBlindsightMod
+        )
+        val activeTruesightMod = activeModsList
+            .filter { it.modifier.type.equals("truesight", ignoreCase = true) }
+            .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: 0 } ?: 0
+        val truesight = maxOf(
+            0,
+            if (charFeatIds.contains("boon-truesight")) 60 else 0,
+            if (activeChosenFeatureIds.contains("inv-witch-sight")) 30 else 0,
+            activeTruesightMod
+        )
+        val conditionImmunities = CombatRules.resolveConditionImmunities(char).keys.toTypedArray()
+
         val combatStats = ResolvedCombatStats(
             armorClass = effectiveAcValue,
             armorClassBreakdown = effectiveAcBreakdown,
@@ -1171,6 +1247,12 @@ object GameEngine {
             passivePerception = passivePerception,
             extraAttacks = maxExtraAttacks,
             darkvision = darkvision,
+            climbSpeed = climbSpeed,
+            swimSpeed = swimSpeed,
+            flySpeed = flySpeed,
+            blindsight = blindsight,
+            truesight = truesight,
+            conditionImmunities = conditionImmunities,
             currentWeight = currentWeight,
             maxCarryWeight = maxCarryWeight
         )

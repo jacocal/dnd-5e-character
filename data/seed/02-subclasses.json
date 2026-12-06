@@ -70,8 +70,7 @@
             "granted_spells": {
                 "3": [
                     "charm-person",
-                    "mirror-image",
-                    "command"
+                    "mirror-image"
                 ]
             },
             "combat_riders": []
@@ -239,12 +238,10 @@
                     "starry-wisp"
                 ],
                 "5": [
-                    "conjure-animals",
-                    "daylight"
+                    "conjure-animals"
                 ],
                 "7": [
-                    "fount-of-moonlight",
-                    "freedom-of-movement"
+                    "fount-of-moonlight"
                 ],
                 "9": [
                     "mass-cure-wounds"
@@ -286,7 +283,7 @@
             "name": "Circle of the Stars",
             "description": "Features: Star Map, Starry Form, Cosmic Omen, Twinkling Constellations, Full of Stars",
             "granted_spells": {
-                "1": [
+                "3": [
                     "guidance",
                     "guiding-bolt"
                 ]
@@ -636,7 +633,8 @@
                     "formula": "class_level",
                     "damageType": "weapon",
                     "appliesTo": "weapon_damage",
-                    "description": "First round hit deals extra damage equal to Rogue level"
+                    "grantsAdvantage": true,
+                    "description": "Advantage on Initiative & Round-1 attacks vs targets that haven't acted; first hit deals extra damage equal to Rogue level"
                 }
             ]
         },
@@ -720,7 +718,8 @@
                 "3": [
                     "alter-self",
                     "chromatic-orb",
-                    "command"
+                    "command",
+                    "dragons-breath"
                 ],
                 "5": [
                     "fear",

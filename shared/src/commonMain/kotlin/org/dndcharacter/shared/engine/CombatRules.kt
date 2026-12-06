@@ -307,11 +307,16 @@ internal object CombatRules {
             src.id.equals("boon-fortitude", ignoreCase = true) && src.modifiers.any { it.target.equals("hp_max", ignoreCase = true) }
         }
         val boonFortitudeFallback = if (hasBoonFortitude && !boonFortitudeInMods) 40 else 0
+        // 2024 PHB Draconic Resilience (Draconic Sorcerer Lv 3+): +1 Max HP per Sorcerer level
+        val draconicSorcLevel = char.classes?.find {
+            it.classId.equals("sorcerer", ignoreCase = true) && it.level >= 3 &&
+                (it.subclassId?.contains("draconic", ignoreCase = true) == true)
+        }?.level ?: 0
         val totalLevel = (char.classes?.sumOf { it.level } ?: char.level).coerceAtLeast(1)
-        // Compute deterministically from class hit dice + CON + static bonuses (Tough, Dwarven Toughness, Boon of Fortitude)
+        // Compute deterministically from class hit dice + CON + static bonuses (Tough, Dwarven Toughness, Boon of Fortitude, Draconic Resilience)
         // so active buffs like Aid never compound/ratchet hpMax across repeated resolve() calls.
         val baseline = if (baseHp > 0) {
-            (baseHp + (hpPerLevel * totalLevel) + flatBonus + boonFortitudeFallback).coerceAtLeast(1)
+            (baseHp + (hpPerLevel * totalLevel) + flatBonus + boonFortitudeFallback + draconicSorcLevel).coerceAtLeast(1)
         } else {
             (char.hpMax + boonFortitudeFallback).coerceAtLeast(1)
         }
@@ -354,7 +359,76 @@ internal object CombatRules {
         val isShadowMonk3Plus = char.classes?.any {
             it.classId.equals("monk", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("shadow", ignoreCase = true) == true)
         } == true
-        return if (isShadowMonk3Plus) baseDv + 60 else baseDv
+        // 2024 PHB Gloom Stalker Ranger Lv 3+: Umbral Sight grants 60 ft. Darkvision (or +60 ft. if you already have Darkvision)
+        val isGloomStalker3Plus = char.classes?.any {
+            it.classId.equals("ranger", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("gloom", ignoreCase = true) == true)
+        } == true
+        var totalDv = baseDv
+        if (isShadowMonk3Plus) totalDv += 60
+        if (isGloomStalker3Plus) totalDv += 60
+        return totalDv
+    }
+
+    /**
+     * Resolves active Condition Immunities and their human-readable source labels (2024 PHB).
+     * Shared by GameEngine.resolve (for UI display on ResolvedCombatStats) and CommandDispatcher (TOGGLE_CONDITION enforcement).
+     */
+    fun resolveConditionImmunities(char: Character): Map<String, String> {
+        val immunities = linkedMapOf<String, String>()
+        val condIdsLower = (char.conditions ?: emptyArray()).map { it.conditionId.lowercase() }.toSet()
+        val isIncapacitated = condIdsLower.any {
+            it in setOf("incapacitated", "paralyzed", "stunned", "unconscious", "petrified")
+        }
+        val isRaging = condIdsLower.contains("raging") ||
+            (char.activeModifiers?.any { it.sourceId.equals("rage", ignoreCase = true) } == true)
+
+        val paladinLvl = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.level ?: 0
+        val isDevotionPaladin7Plus = char.classes?.any {
+            it.classId.equals("paladin", ignoreCase = true) && it.level >= 7 &&
+                (it.subclassId?.contains("devotion", ignoreCase = true) == true)
+        } == true
+        val isBerserker6Plus = char.classes?.any {
+            it.classId.equals("barbarian", ignoreCase = true) && it.level >= 6 &&
+                (it.subclassId?.contains("berserker", ignoreCase = true) == true)
+        } == true
+        val isLandDruid10Plus = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 10 &&
+                (it.subclassId?.contains("land", ignoreCase = true) == true)
+        } == true
+        val isArchfey10Plus = char.classes?.any {
+            it.classId.equals("warlock", ignoreCase = true) && it.level >= 10 &&
+                (it.subclassId?.contains("archfey", ignoreCase = true) == true)
+        } == true
+        val isHeroismConc = char.spells?.any {
+            it.isConcentrating && it.spellId.equals("heroism", ignoreCase = true)
+        } == true
+
+        if (paladinLvl >= 10 && !isIncapacitated) {
+            immunities["frightened"] = "Aura of Courage (Paladin Lv 10+)"
+        }
+        if (isDevotionPaladin7Plus && !isIncapacitated) {
+            immunities["charmed"] = "Aura of Devotion (Devotion Paladin Lv 7+)"
+        }
+        if (isBerserker6Plus && isRaging) {
+            if (!immunities.containsKey("charmed")) immunities["charmed"] = "Mindless Rage (Berserker Lv 6+)"
+            if (!immunities.containsKey("frightened")) immunities["frightened"] = "Mindless Rage (Berserker Lv 6+)"
+        }
+        if (isLandDruid10Plus) {
+            immunities["poisoned"] = "Nature's Ward (Land Druid Lv 10+)"
+        }
+        if (isArchfey10Plus) {
+            if (!immunities.containsKey("charmed")) immunities["charmed"] = "Beguiling Defenses (Archfey Warlock Lv 10+)"
+        }
+        if (isHeroismConc) {
+            if (!immunities.containsKey("frightened")) immunities["frightened"] = "Heroism (Concentration)"
+        }
+        char.activeModifiers?.forEach { am ->
+            if (am.modifier.type.equals("condition_immunity", ignoreCase = true) && am.modifier.target.isNotBlank()) {
+                val key = am.modifier.target.lowercase()
+                if (!immunities.containsKey(key)) immunities[key] = am.sourceName.ifBlank { am.sourceId }
+            }
+        }
+        return immunities
     }
 
     fun resolveProficiencies(
@@ -545,6 +619,7 @@ internal object CombatRules {
         val barbarianLvl = char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0
         val warlockLvl = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }?.level ?: 0
         val rogueLvl = char.classes?.find { it.classId.equals("rogue", ignoreCase = true) }?.level ?: 0
+        val rangerLvl = char.classes?.find { it.classId.equals("ranger", ignoreCase = true) }?.level ?: 0
         val supDie = if (fighterLvl >= 18) "1d12" else if (fighterLvl >= 10) "1d10" else "1d8"
         val hasClericDivineStrike = activeChosenFeatureIds.contains("cleric-divine-strike")
         val hasSpecificManeuvers = activeChosenFeatureIds.any { it.startsWith("man-") }
@@ -559,6 +634,20 @@ internal object CombatRules {
                 if (rider.id.equals("rider-hunters-mark", ignoreCase = true) && activeConcSpellId != "hunters-mark") return@forEach
 
                 when {
+                    rider.id.equals("rider-hunters-mark", ignoreCase = true) -> {
+                        // 2024 PHB Ranger Lv 17 Precise Hunter (Advantage) & Lv 20 Foe Slayer (1d6 -> 1d10)
+                        val hmDice = if (rangerLvl >= 20) "1d10" else (rider.dice ?: "1d6")
+                        val hmAdv = rangerLvl >= 17
+                        val hmLabel = if (hmAdv) "Hunter's Mark (+$hmDice Force & Adv)" else "Hunter's Mark (+$hmDice Force)"
+                        riders.add(
+                            rider.copy(
+                                name = hmLabel,
+                                dice = hmDice,
+                                grantsAdvantage = hmAdv,
+                                source = "Class: ${ruleClass.name}"
+                            )
+                        )
+                    }
                     rider.id.equals("rider-divine-strike", ignoreCase = true) -> {
                         // 2024 PHB Blessed Strikes: Mutually exclusive with Potent Spellcasting; scales to 2d8 at Cleric Lv 14
                         if (!hasClericDivineStrike) return@forEach
@@ -609,6 +698,11 @@ internal object CombatRules {
                     if (rider.id.equals("rider-vow-of-enmity", ignoreCase = true) && !isVowOfEnmityActive) return@forEach
 
                     val resolvedSubRider = when (rider.id.lowercase()) {
+                        "rider-assassinate" -> rider.copy(
+                            name = "Assassinate (+Rogue Lv & Round-1 Adv)",
+                            grantsAdvantage = true,
+                            source = "Subclass: ${sub.name}"
+                        )
                         "rider-sacred-weapon" -> rider.copy(
                             formula = "cha_mod_min_1",
                             source = "Subclass: ${sub.name}"
@@ -1001,6 +1095,17 @@ internal object CombatRules {
                 }
                 // Dynamic upcast scaling for active Concentration damage riders
                 val resolvedRider = when (ks.spell.id.lowercase()) {
+                    "hunters-mark" -> {
+                        val hmDice = if (rangerLvl >= 20) "1d10" else (spRider.dice ?: "1d6")
+                        val hmAdv = rangerLvl >= 17
+                        val hmLabel = if (hmAdv) "Hunter's Mark (+$hmDice Force & Adv)" else "Hunter's Mark (+$hmDice Force)"
+                        spRider.copy(
+                            name = hmLabel,
+                            dice = hmDice,
+                            grantsAdvantage = hmAdv,
+                            source = "Spell: ${ks.spell.name}"
+                        )
+                    }
                     "conjure-minor-elementals" -> {
                         val upLevels = (concSlotLevel - 4).coerceAtLeast(0)
                         val scaledDice = "${2 + upLevels}d8"
