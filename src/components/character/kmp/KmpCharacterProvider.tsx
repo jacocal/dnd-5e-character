@@ -199,6 +199,8 @@ interface KmpContextType {
     dismissConcentrationCheck: () => void;
     liveUpdateNotice: { title: string; summary?: string } | null;
     dismissLiveUpdateNotice: () => void;
+    editMode: boolean;
+    setEditMode: (editing: boolean) => void;
 }
 
 const KmpContext = createContext<KmpContextType | undefined>(undefined);
@@ -298,6 +300,7 @@ export function KmpCharacterProvider({
     const [lastInstantRequest, setLastInstantRequest] = useState<RollRequestPayload | null>(null);
     const [concentrationCheckDc, setConcentrationCheckDc] = useState<number | null>(null);
     const [liveUpdateNotice, setLiveUpdateNotice] = useState<{ title: string; summary?: string } | null>(null);
+    const [editMode, setEditMode] = useState(false);
     const inFlightCountRef = useRef<number>(0);
     const latestSeqRef = useRef<number>(0);
     const lastSelfCommandAtRef = useRef<number>(0);
@@ -826,7 +829,9 @@ export function KmpCharacterProvider({
                 concentrationCheckDc,
                 dismissConcentrationCheck: () => setConcentrationCheckDc(null),
                 liveUpdateNotice,
-                dismissLiveUpdateNotice: () => setLiveUpdateNotice(null)
+                dismissLiveUpdateNotice: () => setLiveUpdateNotice(null),
+                editMode,
+                setEditMode
             }}
         >
             {children}

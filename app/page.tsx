@@ -79,12 +79,6 @@ export default async function Home() {
                             </Button>
                         </Link>
                         <ImportCharacterButton />
-                        <Link href="/map">
-                            <Button variant="outline" className="gap-2 font-semibold border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
-                                <Compass size={15} className="text-emerald-500" />
-                                Live Battle Map
-                            </Button>
-                        </Link>
                         <Link href="/dm">
                             <Button variant="outline" className="gap-2 font-semibold">
                                 <Shield size={15} className="text-amber-500" />
