@@ -41,6 +41,8 @@ export interface RollRequestPayload {
     useFreeCast?: boolean;
     addSpellcastingModToDamage?: boolean;
     targetAcOrDc?: number | null;
+    smiteSlotLevel?: number | null;
+    smiteVsUndeadOrFiend?: boolean;
     label?: string;
 }
 
@@ -74,6 +76,8 @@ export function ActionRollComposer({
     const [isRitualCast, setIsRitualCast] = useState(false);
     const [useFreeCast, setUseFreeCast] = useState(false);
     const [addSpellModToDmg, setAddSpellModToDmg] = useState(false);
+    const [smiteSlotLevel, setSmiteSlotLevel] = useState<number | null>(null);
+    const [smiteVsUndeadOrFiend, setSmiteVsUndeadOrFiend] = useState(false);
     const [targetAcOrDc, setTargetAcOrDc] = useState<string>("");
     const [physD20First, setPhysD20First] = useState<string>("15");
     const [physD20Second, setPhysD20Second] = useState<string>("12");
@@ -122,6 +126,8 @@ export function ActionRollComposer({
         setIsRitualCast(initialRequest.isRitualCast || false);
         setUseFreeCast(!!matchingGrantSlot && (initialRequest.useFreeCast ?? true));
         setAddSpellModToDmg(initialRequest.addSpellcastingModToDamage || false);
+        setSmiteSlotLevel(initialRequest.smiteSlotLevel ?? null);
+        setSmiteVsUndeadOrFiend(initialRequest.smiteVsUndeadOrFiend || false);
         if (initialRequest.rollType === "custom_dice" && initialRequest.targetId) {
             setCustomDiceFormula(initialRequest.targetId);
         }
@@ -206,6 +212,8 @@ export function ActionRollComposer({
                 isRitualCast,
                 useFreeCast,
                 addSpellcastingModToDamage: addSpellModToDmg,
+                smiteSlotLevel,
+                smiteVsUndeadOrFiend,
                 targetAcOrDc: parsedTarget
             });
             if (concentrationRequiredDc && onDismissConcentrationPrompt) {
@@ -541,6 +549,110 @@ export function ActionRollComposer({
                                     );
                                 })}
                             </div>
+
+                            {/* Dynamic Smite / Strike Slot Level Picker + Fiend/Undead Bonus (+1d8) */}
+                            {effectiveRollType === "weapon_attack" && (() => {
+                                const SMITE_RIDER_IDS = new Set([
+                                    "rider-divine-smite",
+                                    "spell-divine-smite",
+                                    "spell-searing-smite",
+                                    "spell-thunderous-smite",
+                                    "spell-wrathful-smite",
+                                    "spell-shining-smite",
+                                    "spell-blinding-smite",
+                                    "spell-staggering-smite",
+                                    "spell-banishing-smite",
+                                    "spell-ensnaring-strike",
+                                    "spell-hail-of-thorns",
+                                    "spell-lightning-arrow"
+                                ]);
+                                const selectedSmiteRider = eligibleRiders.find(
+                                    (r: any) => selectedRiderIds.includes(r.id) && SMITE_RIDER_IDS.has(r.id)
+                                );
+                                if (!selectedSmiteRider) return null;
+                                const isDivine =
+                                    selectedSmiteRider.id === "rider-divine-smite" ||
+                                    selectedSmiteRider.id === "spell-divine-smite";
+                                const minSmiteLvl = selectedSmiteRider.consumesSlotLevel || 1;
+                                const freePaladinSmiteAvail =
+                                    isDivine &&
+                                    (sheet?.spellGrantSlots || []).some(
+                                        (g: any) =>
+                                            g.slotId === "class:paladin:smite:divine-smite" &&
+                                            g.grantsFreeCastPerLongRest &&
+                                            !g.freeCastUsed
+                                    );
+                                const slotLvls: number[] = [];
+                                const maxMap = sheet?.spellSlots?.slots || {};
+                                for (let lvl = minSmiteLvl; lvl <= 9; lvl++) {
+                                    if ((maxMap[lvl] || maxMap[String(lvl)] || 0) > 0) slotLvls.push(lvl);
+                                }
+                                const baseMatch = String(selectedSmiteRider.dice || "2d8").match(/^(\d+)d(\d+)$/);
+                                const baseCount = baseMatch ? parseInt(baseMatch[1], 10) : 2;
+                                const baseSides = baseMatch ? parseInt(baseMatch[2], 10) : 8;
+                                const activeLvl = smiteSlotLevel ?? minSmiteLvl;
+
+                                return (
+                                    <div className="p-2.5 rounded-lg bg-amber-950/35 border border-amber-500/40 space-y-2 mt-2">
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                                                Smite Slot Level ({selectedSmiteRider.name.split("(")[0].trim()})
+                                            </span>
+                                            {freePaladinSmiteAvail && (
+                                                <label className="inline-flex items-center gap-1.5 text-[10px] font-bold text-emerald-300 cursor-pointer">
+                                                    <Checkbox
+                                                        checked={useFreeCast && activeLvl === 1}
+                                                        onCheckedChange={(v) => {
+                                                            setUseFreeCast(!!v);
+                                                            if (v) setSmiteSlotLevel(1);
+                                                        }}
+                                                        className="border-emerald-500 data-[state=checked]:bg-emerald-600 h-3.5 w-3.5"
+                                                    />
+                                                    Use 1/LR Free Cast (0 Slots)
+                                                </label>
+                                            )}
+                                        </div>
+                                        {slotLvls.length > 0 && !(freePaladinSmiteAvail && useFreeCast) && (
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {slotLvls.map((lvl) => {
+                                                    const maxS = maxMap[lvl] || maxMap[String(lvl)] || 0;
+                                                    const usedS = sheet?.character?.usedSpellSlots?.slots?.[String(lvl)] || 0;
+                                                    const rem = Math.max(0, maxS - usedS);
+                                                    const scaledCount = baseCount + (lvl - minSmiteLvl) + (isDivine && smiteVsUndeadOrFiend ? 1 : 0);
+                                                    return (
+                                                        <button
+                                                            key={lvl}
+                                                            type="button"
+                                                            disabled={rem <= 0}
+                                                            onClick={() => setSmiteSlotLevel(lvl)}
+                                                            className={cn(
+                                                                "px-2 py-1 rounded text-[10px] font-mono border transition-all",
+                                                                rem <= 0
+                                                                    ? "opacity-40 cursor-not-allowed bg-slate-950 border-slate-800 text-slate-500"
+                                                                    : activeLvl === lvl
+                                                                      ? "bg-amber-500 border-amber-300 text-slate-950 font-bold"
+                                                                      : "bg-slate-950 border-slate-700 text-slate-300 hover:border-amber-500/60"
+                                                            )}
+                                                        >
+                                                            Lvl {lvl} ({scaledCount}d{baseSides}) • {rem}/{maxS}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                        {isDivine && (
+                                            <label className="flex items-center justify-between pt-1 border-t border-amber-500/20 text-[11px] text-amber-200 cursor-pointer">
+                                                <span>Target is a Fiend or Undead (+1d8 Radiant)</span>
+                                                <Checkbox
+                                                    checked={smiteVsUndeadOrFiend}
+                                                    onCheckedChange={(v) => setSmiteVsUndeadOrFiend(!!v)}
+                                                    className="border-amber-500 data-[state=checked]:bg-amber-500"
+                                                />
+                                            </label>
+                                        )}
+                                    </div>
+                                );
+                            })()}
                         </div>
                     )}
 

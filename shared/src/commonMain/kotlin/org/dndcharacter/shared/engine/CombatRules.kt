@@ -119,7 +119,10 @@ internal object CombatRules {
             "haste", "barkskin", "fire-shield", "longstrider", "darkvision",
             "false-life", "armor-of-agathys", "power-word-fortify", "heroism",
             "heroes-feast", "mind-blank", "foresight", "warding-bond",
-            "protection-from-poison", "feign-death", "mirror-image", "sanctuary" ->
+            "protection-from-poison", "feign-death", "mirror-image", "sanctuary",
+            "searing-smite", "shining-smite", "blinding-smite", "staggering-smite",
+            "thunderous-smite", "wrathful-smite", "banishing-smite",
+            "ensnaring-strike", "hail-of-thorns", "lightning-arrow", "shillelagh" ->
                 NormalizedSpellMechanics("buff", null, false)
             else -> null
         }
@@ -503,6 +506,15 @@ internal object CombatRules {
         val isCelestialRevelationActive = char.activeModifiers?.any {
             it.sourceId.equals("celestial-revelation", ignoreCase = true)
         } == true
+        val isDivineFavorActive = char.activeModifiers?.any {
+            it.sourceId.equals("divine-favor", ignoreCase = true)
+        } == true
+        val isSacredWeaponActive = char.activeModifiers?.any {
+            it.sourceId.equals("sacred-weapon", ignoreCase = true)
+        } == true
+        val isVowOfEnmityActive = char.activeModifiers?.any {
+            it.sourceId.equals("vow-of-enmity", ignoreCase = true)
+        } == true
         val activeConcSpell = knownSpells.find { it.isConcentrating }
         val activeConcSpellId = activeConcSpell?.spell?.id?.lowercase()
         val concSlotLevel = (char.proficiencies?.concentrationSlotLevel ?: activeConcSpell?.spell?.level ?: 1)
@@ -510,6 +522,11 @@ internal object CombatRules {
 
         // 1. Class Riders (filtering mutually exclusive Cleric Blessed Strikes, Battle Master generic duplicate & active-state-gated riders)
         val clericLvlForRiders = char.classes?.find { it.classId.equals("cleric", ignoreCase = true) }?.level ?: 0
+        val fighterLvl = char.classes?.find { it.classId.equals("fighter", ignoreCase = true) }?.level ?: 0
+        val barbarianLvl = char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0
+        val warlockLvl = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }?.level ?: 0
+        val rogueLvl = char.classes?.find { it.classId.equals("rogue", ignoreCase = true) }?.level ?: 0
+        val supDie = if (fighterLvl >= 18) "1d12" else if (fighterLvl >= 10) "1d10" else "1d8"
         val hasClericDivineStrike = activeChosenFeatureIds.contains("cleric-divine-strike")
         val hasSpecificManeuvers = activeChosenFeatureIds.any { it.startsWith("man-") }
         char.classes?.forEach { cls ->
@@ -517,22 +534,47 @@ internal object CombatRules {
             ruleClass?.combatRiders?.filter { cls.level >= it.minLevel }?.forEach { rider ->
                 // Rage damage is auto-applied to STR weapon & unarmed attacks while Raging; never expose as a free toggleable rider
                 if (rider.id.equals("rider-rage", ignoreCase = true)) return@forEach
+                // Consolidate fixed Lv 2 Divine Smite into single dynamic upcastable Divine Smite rider
+                if (rider.id.equals("rider-divine-smite-2", ignoreCase = true)) return@forEach
                 // Hunter's Mark class rider ONLY appears while actively concentrating on Hunter's Mark
                 if (rider.id.equals("rider-hunters-mark", ignoreCase = true) && activeConcSpellId != "hunters-mark") return@forEach
 
-                if (rider.id.equals("rider-divine-strike", ignoreCase = true)) {
-                    // 2024 PHB Blessed Strikes: Mutually exclusive with Potent Spellcasting; scales to 2d8 at Cleric Lv 14
-                    if (!hasClericDivineStrike) return@forEach
-                    val upgradedDie = if (clericLvlForRiders >= 14) "2d8" else "1d8"
-                    riders.add(
-                        rider.copy(
-                            name = "Blessed Strikes: Divine Strike (+$upgradedDie Radiant/Necrotic)",
-                            dice = upgradedDie,
-                            source = "Class: ${ruleClass.name}"
+                when {
+                    rider.id.equals("rider-divine-strike", ignoreCase = true) -> {
+                        // 2024 PHB Blessed Strikes: Mutually exclusive with Potent Spellcasting; scales to 2d8 at Cleric Lv 14
+                        if (!hasClericDivineStrike) return@forEach
+                        val upgradedDie = if (clericLvlForRiders >= 14) "2d8" else "1d8"
+                        riders.add(
+                            rider.copy(
+                                name = "Blessed Strikes: Divine Strike (+$upgradedDie Radiant/Necrotic)",
+                                dice = upgradedDie,
+                                source = "Class: ${ruleClass.name}"
+                            )
                         )
-                    )
-                } else {
-                    riders.add(rider.copy(source = "Class: ${ruleClass.name}"))
+                    }
+                    rider.id.equals("rider-divine-smite", ignoreCase = true) -> {
+                        riders.add(
+                            rider.copy(
+                                name = "Divine Smite (+2d8+ Radiant)",
+                                dice = "2d8",
+                                damageType = "radiant",
+                                appliesTo = "melee_damage",
+                                consumesSlotLevel = 1,
+                                source = "Class: ${ruleClass.name}"
+                            )
+                        )
+                    }
+                    rider.id.equals("rider-bardic-inspiration", ignoreCase = true) -> {
+                        riders.add(
+                            rider.copy(
+                                consumesResourceId = "bardic-inspiration",
+                                source = "Class: ${ruleClass.name}"
+                            )
+                        )
+                    }
+                    else -> {
+                        riders.add(rider.copy(source = "Class: ${ruleClass.name}"))
+                    }
                 }
             }
             if (!cls.subclassId.isNullOrBlank()) {
@@ -543,16 +585,107 @@ internal object CombatRules {
                     if ((rider.id.equals("rider-divine-fury", ignoreCase = true) || rider.id.equals("rider-frenzy", ignoreCase = true)) && !isRaging) {
                         return@forEach
                     }
-                    riders.add(rider.copy(source = "Subclass: ${sub.name}"))
+                    // Channel Divinity-gated Paladin subclass riders require USE_RESOURCE("channel-divinity-paladin")
+                    if (rider.id.equals("rider-sacred-weapon", ignoreCase = true) && !isSacredWeaponActive) return@forEach
+                    if (rider.id.equals("rider-vow-of-enmity", ignoreCase = true) && !isVowOfEnmityActive) return@forEach
+
+                    val resolvedSubRider = when (rider.id.lowercase()) {
+                        "rider-sacred-weapon" -> rider.copy(
+                            formula = "cha_mod_min_1",
+                            source = "Subclass: ${sub.name}"
+                        )
+                        "rider-frenzy" -> {
+                            val frenzyDice = if (cls.level >= 16) "4d6" else if (cls.level >= 9) "3d6" else "2d6"
+                            rider.copy(
+                                name = "Frenzy (+$frenzyDice while Raging & Reckless)",
+                                dice = frenzyDice,
+                                source = "Subclass: ${sub.name}"
+                            )
+                        }
+                        "rider-hand-of-harm" -> rider.copy(
+                            name = "Hand of Harm (+Martial Arts Die + WIS Necrotic)",
+                            dice = null,
+                            diceFormula = "martial_arts_die",
+                            formula = "wis_mod",
+                            consumesResourceId = "ki-points",
+                            source = "Subclass: ${sub.name}"
+                        )
+                        "rider-psionic-strike" -> {
+                            val psiDie = if (cls.level >= 17) "1d12" else if (cls.level >= 11) "1d10" else if (cls.level >= 5) "1d8" else "1d6"
+                            rider.copy(
+                                name = "Psionic Strike (+$psiDie + INT Force)",
+                                dice = psiDie,
+                                formula = "int_mod",
+                                consumesResourceId = "psionic-energy-dice-fighter",
+                                source = "Subclass: ${sub.name}"
+                            )
+                        }
+                        "rider-dreadful-strikes" -> {
+                            val dsDie = if (cls.level >= 11) "1d6" else "1d4"
+                            rider.copy(
+                                name = "Dreadful Strikes (+$dsDie Psychic)",
+                                dice = dsDie,
+                                source = "Subclass: ${sub.name}"
+                            )
+                        }
+                        "rider-dread-ambusher" -> {
+                            val daDice = if (cls.level >= 11) "2d8" else "2d6"
+                            rider.copy(
+                                name = "Dreadful Strike (+$daDice Psychic)",
+                                dice = daDice,
+                                consumesResourceId = "dread-ambusher",
+                                source = "Subclass: ${sub.name}"
+                            )
+                        }
+                        "rider-maneuver" -> rider.copy(
+                            name = "Combat Superiority Maneuver (+$supDie)",
+                            dice = supDie,
+                            consumesResourceId = "superiority-dice",
+                            source = "Subclass: ${sub.name}"
+                        )
+                        else -> rider.copy(source = "Subclass: ${sub.name}")
+                    }
+                    riders.add(resolvedSubRider)
                 }
             }
         }
 
-        // 1b. Selected Feature Choice & 2024 Core Class Riders
-        val fighterLvl = char.classes?.find { it.classId.equals("fighter", ignoreCase = true) }?.level ?: 0
-        val barbarianLvl = char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0
-        val warlockLvl = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }?.level ?: 0
-        val supDie = if (fighterLvl >= 18) "1d12" else if (fighterLvl >= 10) "1d10" else "1d8"
+        // 1b. Selected Feature Choice & 2024 Core Class / Feat Utility Riders
+        if (fighterLvl >= 9) {
+            riders.add(
+                CombatRider(
+                    id = "rider-indomitable",
+                    name = "Indomitable (+$fighterLvl to Saving Throw)",
+                    source = "Class: Fighter",
+                    formula = "class_level",
+                    appliesTo = "save",
+                    consumesResourceId = "indomitable"
+                )
+            )
+        }
+        if (rogueLvl >= 20) {
+            riders.add(
+                CombatRider(
+                    id = "rider-stroke-of-luck",
+                    name = "Stroke of Luck (Turn d20 into 20)",
+                    source = "Class: Rogue",
+                    appliesTo = "d20_test",
+                    consumesResourceId = "stroke-of-luck"
+                )
+            )
+        }
+        if (char.feats?.any { it.id.equals("lucky", ignoreCase = true) } == true) {
+            riders.add(
+                CombatRider(
+                    id = "rider-lucky",
+                    name = "Lucky (Spend Luck Point for Advantage)",
+                    source = "Feat: Lucky",
+                    grantsAdvantage = true,
+                    appliesTo = "d20_test",
+                    consumesResourceId = "luck-points"
+                )
+            )
+        }
         if (activeChosenFeatureIds.contains("man-precision")) {
             riders.add(CombatRider("man-precision", "Maneuver: Precision Attack (+$supDie To-Hit)", "Fighter (Battle Master)", dice = supDie, appliesTo = "attack_roll", consumesResourceId = "superiority-dice"))
         }
@@ -637,6 +770,10 @@ internal object CombatRules {
                             consumesSlotLevel = spRider.consumesSlotLevel ?: 1
                         )
                     )
+                    return@let
+                }
+                // Connected Non-Concentration Buff Rule: Divine Favor (1 min) ONLY appears after casting Divine Favor!
+                if (spRider.id.equals("spell-divine-favor", ignoreCase = true) && !isDivineFavorActive) {
                     return@let
                 }
                 // Connected Concentration Rule: Leveled Concentration buffs without a per-attack slot cost (Hex, Hunter's Mark,
@@ -1326,6 +1463,14 @@ internal object CombatRules {
         val emittedOffhandIds = mutableSetOf<String>()
         val emittedThrownIds = mutableSetOf<String>()
         val emittedPamIds = mutableSetOf<String>()
+        val isShillelaghActive = char.activeModifiers?.any { it.sourceId.equals("shillelagh", ignoreCase = true) } == true
+        val primarySpellStatForWeapons = spellcastingStats.firstOrNull()
+        val shillelaghDie = when {
+            char.level >= 17 -> "2d6"
+            char.level >= 11 -> "1d12"
+            char.level >= 5 -> "1d10"
+            else -> "1d8"
+        }
 
         equippedWeapons.forEach { inv ->
             val item = inv.item
@@ -1338,14 +1483,30 @@ internal object CombatRules {
             val isLight = props.contains("light")
             val isSimple = item.type.lowercase().contains("simple") || item.tags.any { it.equals("weapon:simple", ignoreCase = true) }
 
+            // 2024 PHB Shillelagh: Applies to Club or Quarterstaff (not Greatclub) while active!
+            val itemIdAndNameLower = "${item.id} ${item.name}".lowercase()
+            val isShillelaghWeapon = isShillelaghActive && !isRanged && !itemIdAndNameLower.contains("greatclub") &&
+                (itemIdAndNameLower.contains("club") || itemIdAndNameLower.contains("quarterstaff"))
+
             // 2024 Monk Weapon rule (PHB p. 101): No armor, no shield; any Simple Melee weapon (including Greatclub) OR Martial Melee weapon with Light property
             val isMonkWeapon = isMonkMartialArtsActive && !isRanged && !isHeavy && (isSimple || isLight)
 
-            val useCha = hasPactOfTheBlade && !isRanged && chaMod > max(strMod, if (isFinesse || isMonkWeapon) dexMod else -10)
+            val useShillelaghSpellAbil = isShillelaghWeapon && primarySpellStatForWeapons != null
+            val useCha = !useShillelaghSpellAbil && hasPactOfTheBlade && !isRanged && chaMod > max(strMod, if (isFinesse || isMonkWeapon) dexMod else -10)
             // Finesse allows STR or DEX on both Melee AND Ranged weapons (e.g., Dart!)
-            val useDex = !useCha && (if (isFinesse) dexMod >= strMod else (isRanged || (isMonkWeapon && dexMod > strMod)))
-            val abil = if (useCha) "CHA" else if (useDex) "DEX" else "STR"
-            val abilMod = if (useCha) chaMod else if (useDex) dexMod else strMod
+            val useDex = !useShillelaghSpellAbil && !useCha && (if (isFinesse) dexMod >= strMod else (isRanged || (isMonkWeapon && dexMod > strMod)))
+            val abil = when {
+                useShillelaghSpellAbil -> primarySpellStatForWeapons!!.ability
+                useCha -> "CHA"
+                useDex -> "DEX"
+                else -> "STR"
+            }
+            val abilMod = when {
+                useShillelaghSpellAbil -> primarySpellStatForWeapons!!.modifier
+                useCha -> chaMod
+                useDex -> dexMod
+                else -> strMod
+            }
             val activeMastery = item.weaponMastery?.takeIf { it.isNotBlank() && inv.isProficient && masteredWeaponIds.contains(item.id) }
 
             val itemHitBonus = item.modifiers.filter { it.type.trim() == "bonus" && (it.target.trim() == "attack" || it.target.trim() == "weapon_attack") }
@@ -1384,20 +1545,25 @@ internal object CombatRules {
             val toHit = abilMod + (if (inv.isProficient) pb else 0) + itemHitBonus + globalHitBonus - exhPenalty
             val dmgBonus = abilMod + itemDmgBonus + globalDmgBonus + gwmBonus + duelingBonus
 
-            // Upgrade Monk weapon base die AND Versatile die if Martial Arts die is larger (Lv 11+: 1d10/1d12 > 1d8!)
+            // Upgrade Monk weapon base die AND Versatile die if Martial Arts die is larger (Lv 11+: 1d10/1d12 > 1d8!), or Shillelagh scaling die
             val rawWeaponDice = item.damageDice ?: "1d6"
             val rawSpec = RollResolver.parseDice(rawWeaponDice)
-            val effectiveDamageDice = if (isMonkWeapon && rawSpec != null && rawSpec.count == 1 && monkMartialArtsDieSides > rawSpec.sides) {
-                "1d$monkMartialArtsDieSides"
+            val effectiveDamageDice = when {
+                isShillelaghWeapon -> shillelaghDie
+                isMonkWeapon && rawSpec != null && rawSpec.count == 1 && monkMartialArtsDieSides > rawSpec.sides -> "1d$monkMartialArtsDieSides"
+                else -> rawWeaponDice
+            }
+            val effectiveVersatileDice = if (isShillelaghWeapon) {
+                null
             } else {
-                rawWeaponDice
+                item.versatileDice?.let { vd ->
+                    val vSpec = RollResolver.parseDice(vd)
+                    if (isMonkWeapon && vSpec != null && vSpec.count == 1 && monkMartialArtsDieSides > vSpec.sides) {
+                        "1d$monkMartialArtsDieSides"
+                    } else vd
+                }
             }
-            val effectiveVersatileDice = item.versatileDice?.let { vd ->
-                val vSpec = RollResolver.parseDice(vd)
-                if (isMonkWeapon && vSpec != null && vSpec.count == 1 && monkMartialArtsDieSides > vSpec.sides) {
-                    "1d$monkMartialArtsDieSides"
-                } else vd
-            }
+            val effectiveDamageType = if (isShillelaghWeapon) "force" else (item.damageType ?: "physical")
 
             // Attach any structured extraDamage from item.mechanics (e.g. Flame Tongue +2d6 fire) as weapon riders!
             val itemExtraRiders = if (!inv.item.requiresAttunement || inv.isAttuned) {
@@ -1433,6 +1599,7 @@ internal object CombatRules {
             val weaponTriggers = buildList {
                 activeMastery?.let { add("Mastery: $it") }
                 itemExtraRiders.forEach { r -> add("Item Bonus: ${r.dice} ${r.damageType}") }
+                if (isShillelaghWeapon) add("Shillelagh Active ($abil + $shillelaghDie Force)")
                 if (useCha) add("Pact of the Blade (Using CHA)")
                 if (hasGwfStyle && !isRanged && (isTwoHanded || !item.versatileDice.isNullOrBlank())) add("Style: Great Weapon Fighting (Min 3 on Dice)")
                 if (rageApplied) add("Rage Active (+$rageBonusValue STR Dmg)")
@@ -1473,7 +1640,7 @@ internal object CombatRules {
                     baseDamageDice = effectiveDamageDice,
                     versatileDamageDice = effectiveVersatileDice,
                     damageBonus = dmgBonus,
-                    damageType = item.damageType ?: "physical",
+                    damageType = effectiveDamageType,
                     weaponMastery = activeMastery,
                     properties = item.properties,
                     eligibleRiders = eligibleRiders,
@@ -1652,6 +1819,25 @@ internal object CombatRules {
             }
         }
 
+        // 1e. War Domain Cleric (Lv 3+) War Priest Bonus Action Strike (consumes 1 war-priest charge)
+        val isWarCleric3Plus = char.classes?.any {
+            it.classId.equals("cleric", ignoreCase = true) && it.level >= 3 && it.subclassId?.contains("war", ignoreCase = true) == true
+        } == true
+        if (isWarCleric3Plus) {
+            val primaryWpnAct = actions.firstOrNull { it.actionCategory == "weapon" && !it.id.contains(":") }
+            if (primaryWpnAct != null) {
+                actions.add(
+                    primaryWpnAct.copy(
+                        id = "war-priest-strike",
+                        name = "${primaryWpnAct.name} (War Priest)",
+                        castingTime = "1 Bonus Action",
+                        activeTriggers = (primaryWpnAct.activeTriggers.toList() + "War Priest (Spends 1 War Priest charge)").distinct().toTypedArray(),
+                        breakdown = "War Priest Bonus Strike • ${primaryWpnAct.breakdown}"
+                    )
+                )
+            }
+        }
+
         // 2. Always include Unarmed Strike (Monk Martial Arts gated on no armor & no shield; take highest of Monk vs Unarmed Fighting!)
         val hasTavernBrawler = char.feats?.any { it.id == "tavern-brawler" } == true
         val unarmedAbil = if (isMonkMartialArtsActive && dexMod > strMod) "DEX" else "STR"
@@ -1745,8 +1931,15 @@ internal object CombatRules {
         val hasClericPotentChoice = activeChosenFeatureIds.contains("cleric-potent-spellcasting")
         val hasDruidPotentChoice = activeChosenFeatureIds.contains("druid-potent-spellcasting")
 
+        val isStarsDruid3Plus = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 3 && it.subclassId?.contains("star", ignoreCase = true) == true
+        } == true
+        val starMapUsed = char.resources?.find { it.resourceId.equals("starry-form", ignoreCase = true) }?.usedUses ?: 0
+        val starMapMax = max(1, wisMod)
+
         knownSpells.filter { it.spell.level == 0 || it.prepared }.forEach { ks ->
             val sp = ks.spell
+            if (sp.id.equals("shillelagh", ignoreCase = true)) return@forEach
             val mech = sp.mechanics
             val normMech = normalizeSpellActionMechanics(sp.id, mech)
             val actType = normMech.actionType
@@ -1763,15 +1956,31 @@ internal object CombatRules {
                 val spellDc = matchedCastStat?.saveDC ?: (8 + pb + 3)
                 val spellMod = matchedCastStat?.modifier ?: 3
 
-                val firstDmg = mech?.damage?.firstOrNull()
-                val scaledDice = if (sp.level == 0 && firstDmg != null && !mech.cantripScaling.isNullOrEmpty()) {
+                // 2024 PHB True Strike: uses equipped weapon base dice + Spellcasting Mod as Radiant + extra 1d6/2d6/3d6 at Lv 5/11/17!
+                val isTrueStrike = sp.id.equals("true-strike", ignoreCase = true)
+                val trueStrikeWeapon = if (isTrueStrike) equippedWeapons.firstOrNull()?.item else null
+                val trueStrikeExtraDice = if (isTrueStrike) {
                     when {
-                        char.level >= 17 -> mech.cantripScaling["17"] ?: firstDmg.dice
-                        char.level >= 11 -> mech.cantripScaling["11"] ?: firstDmg.dice
-                        char.level >= 5 -> mech.cantripScaling["5"] ?: firstDmg.dice
-                        else -> firstDmg.dice
+                        char.level >= 17 -> "3d6"
+                        char.level >= 11 -> "2d6"
+                        char.level >= 5 -> "1d6"
+                        else -> null
                     }
-                } else firstDmg?.dice
+                } else null
+
+                val firstDmg = mech?.damage?.firstOrNull()
+                val scaledDice = when {
+                    isTrueStrike -> trueStrikeWeapon?.damageDice ?: firstDmg?.dice ?: "1d6"
+                    sp.level == 0 && firstDmg != null && !mech.cantripScaling.isNullOrEmpty() -> {
+                        when {
+                            char.level >= 17 -> mech.cantripScaling["17"] ?: firstDmg.dice
+                            char.level >= 11 -> mech.cantripScaling["11"] ?: firstDmg.dice
+                            char.level >= 5 -> mech.cantripScaling["5"] ?: firstDmg.dice
+                            else -> firstDmg.dice
+                        }
+                    }
+                    else -> firstDmg?.dice
+                }
 
                 // Global Spell Damage & Healing Modifiers from modSources (Items, Active Buffs, Feats, Class Features)
                 val globalSpellDmg = if (firstDmg != null) {
@@ -1849,7 +2058,8 @@ internal object CombatRules {
                 }.toTypedArray()
 
                 val grantSlot = spellGrantSlots.find { it.selectedSpellId == sp.id }
-                val freeCastAvail = grantSlot != null && grantSlot.grantsFreeCastPerLongRest && !grantSlot.freeCastUsed
+                val starMapFreeAvail = isStarsDruid3Plus && sp.id.equals("guiding-bolt", ignoreCase = true) && starMapUsed < starMapMax
+                val freeCastAvail = (grantSlot != null && grantSlot.grantsFreeCastPerLongRest && !grantSlot.freeCastUsed) || starMapFreeAvail
 
                 // 2024 PHB Spell Sniper: +60 ft. range on attack spells with range >= 10 ft.
                 val effectiveSpellRange = if (actType == "attack" && hasSpellSniper) {
@@ -1859,7 +2069,15 @@ internal object CombatRules {
                 } else sp.range
 
                 val spellTriggers = buildList {
-                    if (freeCastAvail) add("${grantSlot!!.sourceName}: 1/LR Free Cast Ready")
+                    if (grantSlot != null && grantSlot.grantsFreeCastPerLongRest && !grantSlot.freeCastUsed) {
+                        add("${grantSlot.sourceName}: 1/LR Free Cast Ready")
+                    } else if (starMapFreeAvail) {
+                        add("Star Map: Free Guiding Bolt (${starMapMax - starMapUsed}/$starMapMax charges left)")
+                    }
+                    if (isTrueStrike) {
+                        val wpnLabel = trueStrikeWeapon?.name ?: "Weapon"
+                        add("2024 True Strike: $wpnLabel ($scaledDice)${if (trueStrikeExtraDice != null) " + $trueStrikeExtraDice Radiant" else ""} using $spellAbilName")
+                    }
                     if (inherentSpellModOnDmg) add("+$spellMod $spellAbilName Mod included in Damage")
                     classFeatureDmgLabels.forEach { add(it) }
                     if (globalSpellDmg != 0) add("Active/Item Spell Dmg Mod (+$globalSpellDmg)")

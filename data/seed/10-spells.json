@@ -867,7 +867,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "buff",
         "attackType": "melee_spell",
         "damage": [
           {
@@ -1363,7 +1363,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "save",
+        "actionType": "buff",
         "saveAbility": "CON",
         "saveHalfDamage": true,
         "damage": [
@@ -3771,7 +3771,15 @@
           "dice": "1d4",
           "damageType": "radiant",
           "appliesTo": "damage"
-        }
+        },
+        "appliesModifiers": [
+          {
+            "type": "state",
+            "target": "divine_favor",
+            "value": 1,
+            "duration": "manual_disable"
+          }
+        ]
       }
     },
     {
@@ -4316,7 +4324,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "save",
+        "actionType": "buff",
         "saveAbility": "STR",
         "saveHalfDamage": true,
         "damage": [
@@ -6228,7 +6236,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "buff",
         "attackType": "melee_spell",
         "damage": [
           {
@@ -7541,7 +7549,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "buff",
         "attackType": "melee_spell",
         "damage": [
           {
@@ -10563,7 +10571,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "buff",
         "attackType": "melee_spell",
         "damage": [
           {
@@ -10878,27 +10886,21 @@
       },
       "is_ritual": false,
       "is_concentration": false,
-      "description": "A club or staff uses your spellcasting ability for attacks and deals 1d8 damage",
+      "description": "2024 PHB: Imbue a Club or Quarterstaff for 1 minute to use your Spellcasting Ability for attack/damage (Force), scaling 1d8 -> 1d10 (Lv 5) -> 1d12 (Lv 11) -> 2d6 (Lv 17).",
       "classes": [
         "druid"
       ],
       "tags": [],
       "mechanics": {
-        "actionType": "attack",
-        "attackType": "melee_spell",
-        "damage": [
+        "actionType": "buff",
+        "appliesModifiers": [
           {
-            "dice": "1d8",
-            "type": "force",
-            "flatBonus": 0,
-            "addSpellMod": true
+            "type": "state",
+            "target": "shillelagh",
+            "value": 1,
+            "duration": "manual_disable"
           }
-        ],
-        "cantripScaling": {
-          "5": "1d10",
-          "11": "1d12",
-          "17": "2d6"
-        }
+        ]
       }
     },
     {
@@ -10928,7 +10930,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "attack",
+        "actionType": "buff",
         "attackType": "melee_spell",
         "damage": [
           {
@@ -11528,7 +11530,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "save",
+        "actionType": "buff",
         "saveAbility": "WIS",
         "saveHalfDamage": true,
         "damage": [
@@ -12765,7 +12767,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "save",
+        "actionType": "buff",
         "saveAbility": "STR",
         "saveHalfDamage": true,
         "damage": [
@@ -13958,7 +13960,7 @@
         "attack"
       ],
       "mechanics": {
-        "actionType": "save",
+        "actionType": "buff",
         "saveAbility": "WIS",
         "saveHalfDamage": true,
         "damage": [

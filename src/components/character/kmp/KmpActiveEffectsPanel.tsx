@@ -269,6 +269,10 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                                                 if (m.target === "sanctuary") return "WIS Save to Target";
                                                 if (m.target === "protection_evil_good") return "Disadv vs Fiends/Undead";
                                                 if (m.target === "aura_of_purity") return "Adv vs Conditions";
+                                                if (m.target === "divine_favor") return "+1d4 Radiant on hits";
+                                                if (m.target === "shillelagh") return "Spell Mod Force Club/Staff";
+                                                if (m.target === "sacred_weapon") return `+${m.value ?? 1} CHA to Hit`;
+                                                if (m.target === "vow_of_enmity") return "Adv vs Marked Target";
                                                 return `${m.target}${
                                                     m.value !== undefined && m.value !== 0
                                                         ? ` ${m.value > 0 ? `+${m.value}` : m.value}`

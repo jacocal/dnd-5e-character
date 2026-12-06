@@ -242,6 +242,12 @@ internal object CommandDispatcher {
                             "armor-of-agathys" -> arrayOf(
                                 Modifier(type = "state", target = "armor_of_agathys_retaliation", value = 5 * max(1, castLvl), duration = "manual_disable")
                             )
+                            "divine-favor" -> arrayOf(
+                                Modifier(type = "state", target = "divine_favor", value = 1, duration = "manual_disable")
+                            )
+                            "shillelagh" -> arrayOf(
+                                Modifier(type = "state", target = "shillelagh", value = 1, duration = "manual_disable")
+                            )
                             "haste" -> arrayOf(
                                 Modifier(type = "bonus", target = "ac", value = 2, duration = "concentration"),
                                 Modifier(type = "speed_multiplier", target = "speed", value = 2, duration = "concentration"),
@@ -764,12 +770,14 @@ internal object CommandDispatcher {
                         else -> res
                     }
                 }.toTypedArray()
-                // Expire short-rest buffs AND short-duration combat buffs (Rage, Innate Sorcery, Celestial Revelation)
+                // Expire short-rest buffs AND short-duration combat buffs (Rage, Innate Sorcery, Celestial Revelation, Divine Favor, Shillelagh, Channel Divinity weapon states)
+                val shortDurationIds = setOf(
+                    "rage", "innate-sorcery", "celestial-revelation",
+                    "divine-favor", "shillelagh", "sacred-weapon", "vow-of-enmity"
+                )
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     it.getExpiration() == ExpirationTrigger.SHORT_REST ||
-                        it.sourceId.equals("rage", ignoreCase = true) ||
-                        it.sourceId.equals("innate-sorcery", ignoreCase = true) ||
-                        it.sourceId.equals("celestial-revelation", ignoreCase = true)
+                        it.sourceId.lowercase() in shortDurationIds
                 }.toTypedArray()
                 val remainingConds = (char.conditions ?: emptyArray()).filterNot {
                     it.conditionId.equals("raging", ignoreCase = true)
@@ -813,14 +821,16 @@ internal object CommandDispatcher {
                 val newResources = (char.resources ?: emptyArray()).map { it.copy(usedUses = 0) }.toTypedArray()
                 val resetClasses = (char.classes ?: emptyArray()).map { it.copy(hitDiceUsed = 0) }.toTypedArray()
                 val clearedSpells = (char.spells ?: emptyArray()).map { it.copy(isConcentrating = false) }.toTypedArray()
+                val longRestClearedIds = setOf(
+                    "rage", "innate-sorcery", "celestial-revelation",
+                    "divine-favor", "shillelagh", "sacred-weapon", "vow-of-enmity"
+                )
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     val exp = it.getExpiration()
                     exp == ExpirationTrigger.LONG_REST ||
                         exp == ExpirationTrigger.SHORT_REST ||
                         exp == ExpirationTrigger.CONCENTRATION ||
-                        it.sourceId.equals("rage", ignoreCase = true) ||
-                        it.sourceId.equals("innate-sorcery", ignoreCase = true) ||
-                        it.sourceId.equals("celestial-revelation", ignoreCase = true)
+                        it.sourceId.lowercase() in longRestClearedIds
                 }.toTypedArray()
                 val remainingConds = (char.conditions ?: emptyArray()).filterNot {
                     it.conditionId.equals("raging", ignoreCase = true)
@@ -894,10 +904,13 @@ internal object CommandDispatcher {
                 if (tracked.used < tracked.max) {
                     val currentList = (char.resources?.toList() ?: emptyList()).toMutableList()
                     val idx = currentList.indexOfFirst { it.resourceId == resId }
-                    val spendAmount = if (resId == "lay-on-hands") {
-                        min(command.amount ?: 5, tracked.max - tracked.used).coerceAtLeast(1)
-                    } else {
-                        min(command.amount ?: 1, tracked.max - tracked.used).coerceAtLeast(1)
+                    val spendAmount = when (resId) {
+                        "lay-on-hands" -> min(command.amount ?: 5, tracked.max - tracked.used).coerceAtLeast(1)
+                        "healing-light" -> {
+                            val chaModMax = max(1, preSheet.abilityScores.find { it.ability == "cha" }?.modifier ?: 1)
+                            min(min(command.amount ?: 1, chaModMax), tracked.max - tracked.used).coerceAtLeast(1)
+                        }
+                        else -> min(command.amount ?: 1, tracked.max - tracked.used).coerceAtLeast(1)
                     }
 
                     if (idx >= 0) {
@@ -1098,6 +1111,53 @@ internal object CommandDispatcher {
                             updatedSpellsForResource = baseSpells.toTypedArray()
                             updatedProfsForResource = (updatedProfsForResource ?: CharacterProficiencies()).copy(concentrationSlotLevel = 1)
                             extraEffectSummary = "Cast Hunter's Mark (0 Spell Slots, Concentrating • +1d6 Force on hits) • $extraEffectSummary"
+                        }
+                        "channel-divinity-paladin" -> {
+                            val palSub = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.subclassId?.lowercase() ?: ""
+                            when {
+                                palSub.contains("devotion") -> {
+                                    if (activeMods.none { it.sourceId.equals("sacred-weapon", ignoreCase = true) }) {
+                                        val chaMin1 = max(1, preSheet.abilityScores.find { it.ability == "cha" }?.modifier ?: 1)
+                                        activeMods.add(
+                                            ActiveModifier(
+                                                sourceId = "sacred-weapon",
+                                                sourceName = "Sacred Weapon",
+                                                modifier = Modifier(type = "state", target = "sacred_weapon", value = chaMin1, duration = "manual_disable"),
+                                                expiresOn = "manual_disable"
+                                            )
+                                        )
+                                    }
+                                    extraEffectSummary = "Activated Sacred Weapon (+CHA min +1 to weapon attack rolls, 10 min) • $extraEffectSummary"
+                                }
+                                palSub.contains("vengeance") -> {
+                                    if (activeMods.none { it.sourceId.equals("vow-of-enmity", ignoreCase = true) }) {
+                                        activeMods.add(
+                                            ActiveModifier(
+                                                sourceId = "vow-of-enmity",
+                                                sourceName = "Vow of Enmity",
+                                                modifier = Modifier(type = "state", target = "vow_of_enmity", value = 1, duration = "manual_disable"),
+                                                expiresOn = "manual_disable"
+                                            )
+                                        )
+                                    }
+                                    extraEffectSummary = "Activated Vow of Enmity (Advantage on attacks against marked target) • $extraEffectSummary"
+                                }
+                            }
+                        }
+                        "healing-light" -> {
+                            val hlOutcome = RollResolver.executeRoll(
+                                preSheet,
+                                RollRequest(rollType = "custom_dice", targetId = "${spendAmount}d6", diceMode = "SIMULATED")
+                            )
+                            val healed = max(1, hlOutcome.totalDamage)
+                            newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
+                            rollOutcome = hlOutcome.copy(
+                                title = "Healing Light (${spendAmount}d6)",
+                                totalDamage = 0,
+                                totalHealing = healed,
+                                summary = "Healing Light (${spendAmount}d6): Rolled ${hlOutcome.detailedFormula} → Restored +$healed HP ($newHp/${char.hpMax} HP)"
+                            )
+                            extraEffectSummary = "Rolled ${spendAmount}d6 → Restored +$healed HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
                         }
                     }
 

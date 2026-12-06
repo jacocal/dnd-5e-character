@@ -306,7 +306,8 @@
                     "dice": "1d8",
                     "damageType": "weapon",
                     "appliesTo": "damage",
-                    "description": "Expend a Superiority Die (+1d8/+1d10/+1d12) on hit or attack roll"
+                    "description": "Expend a Superiority Die (+1d8/+1d10/+1d12) on hit or attack roll",
+                    "consumesResourceId": "superiority-dice"
                 }
             ]
         },
@@ -341,7 +342,8 @@
                     "formula": "int_mod",
                     "damageType": "force",
                     "appliesTo": "damage",
-                    "description": "Expend Psionic Energy die for +1d8 + INT mod Force damage"
+                    "description": "Expend Psionic Energy die for +1d8 + INT mod Force damage",
+                    "consumesResourceId": "psionic-energy-dice-fighter"
                 }
             ]
         },
@@ -359,7 +361,9 @@
                     "formula": "wis_mod",
                     "damageType": "necrotic",
                     "appliesTo": "damage",
-                    "description": "Spend 1 Focus Point on Unarmed Strike for extra Martial Arts die + WIS mod Necrotic damage"
+                    "description": "Spend 1 Focus Point on Unarmed Strike for extra Martial Arts die + WIS mod Necrotic damage",
+                    "consumesResourceId": "ki-points",
+                    "diceFormula": "martial_arts_die"
                 }
             ]
         },
@@ -588,7 +592,8 @@
                     "dice": "2d6",
                     "damageType": "psychic",
                     "appliesTo": "weapon_damage",
-                    "description": "+2d6 Psychic damage on Dread Ambusher strike"
+                    "description": "+2d6 Psychic damage on Dread Ambusher strike",
+                    "consumesResourceId": "dread-ambusher"
                 }
             ]
         },

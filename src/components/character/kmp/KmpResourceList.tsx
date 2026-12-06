@@ -130,7 +130,7 @@ function ResourceRow({ res, viewModel }: { res: any; viewModel: any }) {
             </div>
 
             {/* Actions */}
-            <div className="flex items-center justify-end gap-1.5">
+            <div className="flex items-center justify-end gap-1.5 flex-wrap">
                 <Button
                     variant="outline"
                     size="sm"
@@ -151,6 +151,17 @@ function ResourceRow({ res, viewModel }: { res: any; viewModel: any }) {
                 >
                     <Plus size={12} className="mr-0.5" /> 1
                 </Button>
+                {resourceId === "healing-light" && remaining >= 2 && (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs px-2.5 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                        onClick={() => viewModel?.useResource(resourceId, 2)}
+                        title="Spend 2 Healing Light dice to roll 2d6 HP heal"
+                    >
+                        Heal (2d6)
+                    </Button>
+                )}
                 <Button
                     size="sm"
                     className="h-7 text-xs px-3.5 bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm"
@@ -158,7 +169,12 @@ function ResourceRow({ res, viewModel }: { res: any; viewModel: any }) {
                     disabled={remaining <= 0}
                     title="Use Resource & Trigger Automated Class Mechanics"
                 >
-                    Use{resourceId === "lay-on-hands" ? " (+5 HP)" : ""}
+                    Use
+                    {resourceId === "lay-on-hands"
+                        ? " (+5 HP)"
+                        : resourceId === "healing-light"
+                          ? " (1d6 Heal)"
+                          : ""}
                 </Button>
             </div>
         </div>
