@@ -692,10 +692,21 @@ object RollResolver {
                     it.sourceId.equals("steady-aim", ignoreCase = true) ||
                         it.modifier.target.equals("steady_aim", ignoreCase = true)
                 } == true
-                val steadyAimAdv = if (hasSteadyAim) {
-                    triggeredEffects.add("Steady Aim (Rogue Lv 3+): Automatic Advantage on attack roll!")
-                    "ADVANTAGE"
-                } else "NORMAL"
+                val hasMoonlightStepAdv = char.activeModifiers?.any {
+                    it.sourceId.equals("moonlight-step-adv", ignoreCase = true) ||
+                        it.modifier.target.equals("moonlight_step_adv", ignoreCase = true)
+                } == true
+                val steadyAimAdv = when {
+                    hasSteadyAim -> {
+                        triggeredEffects.add("Steady Aim (Rogue Lv 3+): Automatic Advantage on attack roll!")
+                        "ADVANTAGE"
+                    }
+                    hasMoonlightStepAdv -> {
+                        triggeredEffects.add("Moonlight Step (Moon Druid Lv 10+): Automatic Advantage on attack roll!")
+                        "ADVANTAGE"
+                    }
+                    else -> "NORMAL"
+                }
                 val (condAtkAdv, condAtkDisadv) = resolveAttackConditionAdvDisadv()
                 val weaponAdv = combineAdvantage(request.advantageMode, armorDisadv, riderAdvMode, steadyAimAdv, condAtkAdv, condAtkDisadv)
 
@@ -1717,21 +1728,29 @@ object RollResolver {
                     val upcastFlatOnce = if (upcastSteps > 0) (mech?.upcast?.bonusFlat ?: 0) * upcastSteps else 0
                     var upcastDiceApplied = false
 
-                    // Batch 5b: Evoker Lv 14+ Overchannel (maximize Lv 1–5 Wizard spell damage dice, 1/LR)
+                    // Batch 5b + Batch 4: Evoker Lv 14+ Overchannel (1st use/LR free; 2nd+ reuse deals (1+reuse)*slotLevel d12 unresistable Necrotic backlash!)
                     val wantsOverchannel = selectedRiders.any { it.id.equals("rider-overchannel", ignoreCase = true) }
                     val isEvoker14Plus = char.classes?.any {
                         it.classId.equals("wizard", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("evoker", ignoreCase = true) == true)
                     } == true
                     val overchannelTracked = sheet.trackedResources.find { it.resource.id.equals("overchannel", ignoreCase = true) }
-                    val overchannelAvail = overchannelTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: 0
+                    val priorOverchannelUses = overchannelTracked?.used ?: 0
                     val isWizardSpellOrUnscoped = spell?.classes?.isEmpty() != false || spell.classes.any { it.equals("wizard", ignoreCase = true) }
                     val applyOverchannel = wantsOverchannel && isEvoker14Plus && baseLevel in 1..5 && castSlotLevel in 1..5 &&
-                        isWizardSpellOrUnscoped && overchannelAvail >= 1 && !isMissedAttack && effectiveDamageList.isNotEmpty()
+                        isWizardSpellOrUnscoped && !isMissedAttack && effectiveDamageList.isNotEmpty()
                     if (applyOverchannel) {
                         consumedD20Resources.add("overchannel")
-                        triggeredEffects.add("Overchannel (Evoker Lv 14+): Maximized all spell damage dice!")
+                        if (priorOverchannelUses == 0) {
+                            triggeredEffects.add("Overchannel (Evoker Lv 14+): Maximized all spell damage dice!")
+                        } else {
+                            val backlashCount = (priorOverchannelUses + 1) * castSlotLevel
+                            val backlashRolls = rollDice(DiceSpec(backlashCount, 12), isCritical = false, request.diceMode, physicalQueue)
+                            val backlashDmg = backlashRolls.sum()
+                            triggeredEffects.add("Overchannel (Evoker Lv 14+): Maximized all spell damage dice!")
+                            triggeredEffects.add("Overchannel Backlash: Took $backlashDmg unresistable Necrotic self-damage (${backlashCount}d12 [${backlashRolls.joinToString("+")}])!")
+                        }
                     } else if (wantsOverchannel && !isMissedAttack) {
-                        triggeredEffects.add("Overchannel unavailable (requires Evoker Lv 14+, Level 1–5 Wizard damage spell, and 1 remaining use).")
+                        triggeredEffects.add("Overchannel unavailable (requires Evoker Lv 14+ and Level 1–5 Wizard damage spell).")
                     }
 
                     effectiveDamageList.forEachIndexed { idx, dmgPart ->
@@ -2664,6 +2683,81 @@ object RollResolver {
                         if (palLvlCure >= 14) "Lay on Hands — Restoring Touch (5 pts): Cleared Poisoned/Blinded/Charmed/Deafened/Frightened/Paralyzed/Stunned!"
                         else "Lay on Hands (5 pts): Cleared the Poisoned condition!"
                     )
+                }
+
+                if (request.targetId == "warlock-fiend-hurl-through-hell") {
+                    val hthTracked = sheet.trackedResources.find { it.resource.id.equals("hurl-through-hell", ignoreCase = true) }
+                    if (hthTracked != null && hthTracked.used < hthTracked.max) {
+                        consumedResources.add("hurl-through-hell")
+                        triggeredEffects.add("Hurl Through Hell (Fiend Lv 14+, 1/LR): CHA Save or banished through the Lower Planes taking 8d10 Psychic damage!")
+                    } else {
+                        val pactAvail = (sheet.spellSlots.pactSlots - char.usedPactSlots).coerceAtLeast(0)
+                        if (pactAvail >= 1) {
+                            triggeredEffects.add("Hurl Through Hell (Fiend Lv 14+, 1 Pact Slot): Expended 1 Pact Magic slot → CHA Save vs 8d10 Psychic damage!")
+                        } else {
+                            requireFeatureResource("hurl-through-hell", 1, "Hurl Through Hell (or Pact Slot)")?.let { return it }
+                        }
+                    }
+                }
+                if (request.targetId == "warlock-archfey-beguiling-reaction") {
+                    triggeredEffects.add("Beguiling Defenses (Archfey Lv 10+, Reaction): WIS Save vs 2d10 Psychic damage!")
+                }
+                if (request.targetId == "wizard-abjurer-projected-ward") {
+                    triggeredEffects.add("Projected Ward (Abjurer Lv 6+, Reaction): Projected Arcane Ward to absorb ally damage within 30 ft.!")
+                }
+                if (request.targetId == "wizard-diviner-third-eye") {
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals("the-third-eye", ignoreCase = true) } == true
+                    if (!wasOn) {
+                        requireFeatureResource("the-third-eye", 1, "The Third Eye")?.let { return it }
+                        triggeredEffects.add("The Third Eye (Diviner Lv 10+, 1/SR): Activated 120 ft. Darkvision (or Greater Comprehension / See Invisibility) until next Rest!")
+                    } else {
+                        triggeredEffects.add("The Third Eye: Ended.")
+                    }
+                }
+                if (request.targetId == "wizard-illusionist-illusory-reality") {
+                    triggeredEffects.add("Illusory Reality (Illusionist Lv 14+, Bonus Action): Made one inanimate nonmagical Illusion object real for 1 minute!")
+                }
+
+                if (request.targetId in setOf("paladin-devotion-holy-nimbus", "paladin-glory-living-legend", "paladin-ancients-elder-champion", "paladin-vengeance-avenging-angel")) {
+                    val modSrc = when (request.targetId) {
+                        "paladin-devotion-holy-nimbus" -> "holy-nimbus"
+                        "paladin-glory-living-legend" -> "living-legend"
+                        "paladin-ancients-elder-champion" -> "elder-champion"
+                        else -> "avenging-angel"
+                    }
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals(modSrc, ignoreCase = true) } == true
+                    if (!wasOn) {
+                        requireFeatureResource("paladin-capstone", 1, "Paladin Lv 20 Capstone")?.let { return it }
+                        when (request.targetId) {
+                            "paladin-devotion-holy-nimbus" -> triggeredEffects.add("Holy Nimbus (Devotion Lv 20): Activated 30 ft. bright sunlight aura (PB+CHA Radiant/turn & Adv on saves vs Fiends/Undead)!")
+                            "paladin-glory-living-legend" -> triggeredEffects.add("Living Legend (Glory Lv 20): Activated 10-min Advantage on all CHA checks, 1/turn Miss→Hit, and Reaction Save Reroll!")
+                            "paladin-ancients-elder-champion" -> {
+                                totalHealing = 10
+                                triggeredEffects.add("Elder Champion (Ancients Lv 20): Activated! Regained +10 HP, 1-Action Paladin spells are Bonus Actions, and enemies have Save Disadvantage!")
+                            }
+                            "paladin-vengeance-avenging-angel" -> triggeredEffects.add("Avenging Angel (Vengeance Lv 20): Sprouted wings (60 ft. Fly Speed) & 30 ft. Frighten Aura!")
+                        }
+                    } else {
+                        triggeredEffects.add("$title: Ended.")
+                    }
+                }
+                if (request.targetId == "druid-sea-wrath-of-the-sea") {
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals("wrath-of-the-sea", ignoreCase = true) } == true
+                    if (!wasOn) {
+                        requireFeatureResource("wild-shape", 1, "Wild Shape")?.let { return it }
+                        triggeredEffects.add("Wrath of the Sea (1 Wild Shape): Activated 10-minute oceanic emanation (grants Stormborn Fly Speed at Druid Lv 10+)!")
+                    } else {
+                        triggeredEffects.add("Wrath of the Sea (Bonus Action Lash): Target makes CON Save or takes Cold damage & pushed 15 ft.!")
+                    }
+                }
+                if (request.targetId == "druid-moon-moonlight-step") {
+                    requireFeatureResource("moonlight-step", 1, "Moonlight Step")?.let { return it }
+                    triggeredEffects.add("Moonlight Step (Moon Druid Lv 10+): Teleported 30 ft. and queued Advantage on your next attack roll!")
+                }
+                if (request.targetId == "druid-archdruid-nature-magician") {
+                    requireFeatureResource("nature-magician", 1, "Nature Magician")?.let { return it }
+                    requireFeatureResource("wild-shape", 1, "Wild Shape")?.let { return it }
+                    triggeredEffects.add("Nature Magician (Archdruid Lv 20): Converted 1 Wild Shape use to recover an expended Level 1–2 Spell Slot!")
                 }
 
                 if (request.targetId == "sorcerer-wild-magic-surge") {

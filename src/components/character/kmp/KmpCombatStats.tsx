@@ -221,6 +221,15 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
             out.push({ type: t, source: "Avatar of Battle" });
         }
     }
+    const isAbjurer14Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "wizard" &&
+            (c.level ?? 0) >= 14 &&
+            String(c.subclassId || "").toLowerCase().includes("abjur")
+    );
+    if (isAbjurer14Plus) {
+        out.push({ type: "spell damage", source: "Spell Resistance (Abjurer Lv 14+)" });
+    }
     const featIdsLower = (character?.feats || []).map((f: any) => String(f?.id || "").toLowerCase());
     if (featIdsLower.includes("boon-energy-resistance")) {
         const fc = character?.proficiencies?.featureChoices || {};

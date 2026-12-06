@@ -163,10 +163,115 @@ internal object CommandDispatcher {
                     updatedSlots["free:searing-vengeance"] = 1
                     char = char.copy(usedSpellSlots = SpellSlotMap(updatedSlots))
                 }
-                // Clear Rogue Steady Aim once a weapon attack is rolled
-                if (req.rollType == "weapon_attack" && (char.activeModifiers?.any { it.sourceId.equals("steady-aim", ignoreCase = true) } == true)) {
-                    val clearedSteady = (char.activeModifiers ?: emptyArray()).filterNot { it.sourceId.equals("steady-aim", ignoreCase = true) }.toTypedArray()
-                    char = char.copy(activeModifiers = clearedSteady)
+                // Clear Rogue Steady Aim & Moon Druid Moonlight Step Advantage once a weapon attack is rolled
+                if (req.rollType == "weapon_attack" && (char.activeModifiers?.any {
+                        it.sourceId.equals("steady-aim", ignoreCase = true) ||
+                            it.sourceId.equals("moonlight-step-adv", ignoreCase = true)
+                    } == true)
+                ) {
+                    val clearedAtkAdv = (char.activeModifiers ?: emptyArray()).filterNot {
+                        it.sourceId.equals("steady-aim", ignoreCase = true) ||
+                            it.sourceId.equals("moonlight-step-adv", ignoreCase = true)
+                    }.toTypedArray()
+                    char = char.copy(activeModifiers = clearedAtkAdv)
+                }
+                // 2024 PHB Druid Lv 20 Archdruid (Evergreen Wild Shape): Regain 1 Wild Shape use if rolling Initiative with 0 remaining!
+                if (req.rollType.equals("initiative", ignoreCase = true)) {
+                    val druidLvlInit = char.classes?.find { it.classId.equals("druid", ignoreCase = true) }?.level ?: 0
+                    if (druidLvlInit >= 20) {
+                        val wsTr = preSheet.trackedResources.find { it.resource.id.equals("wild-shape", ignoreCase = true) }
+                        if (wsTr != null && wsTr.used >= wsTr.max && wsTr.max > 0) {
+                            val updatedWs = (char.resources?.toList() ?: emptyList()).map { r ->
+                                if (r.resourceId.equals("wild-shape", ignoreCase = true)) r.copy(usedUses = (r.usedUses - 1).coerceAtLeast(0)) else r
+                            }
+                            char = char.copy(resources = updatedWs.toTypedArray())
+                            logEvent("resource", "Archdruid: Evergreen Wild Shape", "Rolled Initiative with 0 Wild Shape uses left → Regained 1 Wild Shape use!")
+                        }
+                    }
+                }
+                // Apply Evoker Lv 14+ Overchannel Reuse unresistable Necrotic self-damage backlash!
+                if (req.rollType == "spell") {
+                    val backlashLine = outcome.triggeredEffects.find { it.startsWith("Overchannel Backlash: Took ", ignoreCase = true) }
+                    val backlashAmt = backlashLine?.let {
+                        Regex("""Overchannel Backlash: Took (\d+) """).find(it)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    } ?: 0
+                    if (backlashAmt > 0) {
+                        val afterBacklashHp = (char.hpCurrent - backlashAmt).coerceAtLeast(0)
+                        char = char.copy(hpCurrent = afterBacklashHp)
+                        logEvent("damage", "Overchannel Backlash (-$backlashAmt HP)", "Took $backlashAmt unresistable Necrotic self-damage (HP: $afterBacklashHp/${char.hpMax})")
+                    }
+                }
+                if (req.rollType == "feature" && req.targetId.equals("warlock-fiend-hurl-through-hell", ignoreCase = true) &&
+                    outcome.triggeredEffects.any { it.contains("1 Pact Slot", ignoreCase = true) }
+                ) {
+                    char = char.copy(usedPactSlots = char.usedPactSlots + 1)
+                }
+                if (req.rollType == "feature" && req.targetId.equals("wizard-diviner-third-eye", ignoreCase = true) && outcome.isSuccess != false) {
+                    val existing = (char.activeModifiers ?: emptyArray()).any { it.sourceId.equals("the-third-eye", ignoreCase = true) }
+                    val nextMods = if (existing) {
+                        (char.activeModifiers ?: emptyArray()).filterNot { it.sourceId.equals("the-third-eye", ignoreCase = true) }
+                    } else {
+                        (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = "the-third-eye",
+                            sourceName = "The Third Eye",
+                            modifier = Modifier(type = "set", target = "darkvision", value = 120, duration = "short_rest"),
+                            expiresOn = "short_rest"
+                        )
+                    }
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId in setOf("paladin-devotion-holy-nimbus", "paladin-glory-living-legend", "paladin-ancients-elder-champion", "paladin-vengeance-avenging-angel") && outcome.isSuccess != false) {
+                    val (srcId, srcName, mod) = when (req.targetId) {
+                        "paladin-devotion-holy-nimbus" -> Triple("holy-nimbus", "Holy Nimbus", Modifier(type = "state", target = "holy_nimbus", value = 1, duration = "short_rest"))
+                        "paladin-glory-living-legend" -> Triple("living-legend", "Living Legend", Modifier(type = "state", target = "living_legend", value = 1, duration = "short_rest"))
+                        "paladin-ancients-elder-champion" -> Triple("elder-champion", "Elder Champion", Modifier(type = "state", target = "elder_champion", value = 1, duration = "short_rest"))
+                        else -> Triple("avenging-angel", "Avenging Angel", Modifier(type = "fly_speed", target = "fly_speed", value = 60, duration = "short_rest"))
+                    }
+                    val existing = (char.activeModifiers ?: emptyArray()).any { it.sourceId.equals(srcId, ignoreCase = true) }
+                    val nextMods = if (existing) {
+                        (char.activeModifiers ?: emptyArray()).filterNot { it.sourceId.equals(srcId, ignoreCase = true) }
+                    } else {
+                        (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = srcId,
+                            sourceName = srcName,
+                            modifier = mod,
+                            expiresOn = "short_rest"
+                        )
+                    }
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("druid-sea-wrath-of-the-sea", ignoreCase = true) && outcome.isSuccess != false) {
+                    if (char.activeModifiers?.none { it.sourceId.equals("wrath-of-the-sea", ignoreCase = true) } != false) {
+                        val nextMods = (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = "wrath-of-the-sea",
+                            sourceName = "Wrath of the Sea",
+                            modifier = Modifier(type = "state", target = "wrath_of_the_sea", value = 1, duration = "short_rest"),
+                            expiresOn = "short_rest"
+                        )
+                        char = char.copy(activeModifiers = nextMods.toTypedArray())
+                    }
+                }
+                if (req.rollType == "feature" && req.targetId.equals("druid-moon-moonlight-step", ignoreCase = true) && outcome.isSuccess != false) {
+                    val nextMods = (char.activeModifiers ?: emptyArray()).filterNot {
+                        it.sourceId.equals("moonlight-step-adv", ignoreCase = true)
+                    } + ActiveModifier(
+                        sourceId = "moonlight-step-adv",
+                        sourceName = "Moonlight Step (Adv)",
+                        modifier = Modifier(type = "state", target = "moonlight_step_adv", value = 1, duration = "short_rest"),
+                        expiresOn = "short_rest"
+                    )
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("druid-archdruid-nature-magician", ignoreCase = true) && outcome.isSuccess != false) {
+                    val slotsMap = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
+                    for (lvl in listOf(2, 1)) {
+                        val k = lvl.toString()
+                        if ((slotsMap[k] ?: 0) > 0) {
+                            slotsMap[k] = (slotsMap[k] ?: 0) - 1
+                            break
+                        }
+                    }
+                    char = char.copy(usedSpellSlots = SpellSlotMap(slotsMap))
                 }
                 if (req.rollType == "feature" && req.targetId.equals("monk-self-restoration", ignoreCase = true)) {
                     val cleared = (char.conditions ?: emptyArray()).filterNot {

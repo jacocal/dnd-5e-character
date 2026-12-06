@@ -373,8 +373,12 @@ object GameEngine {
                 it.sourceId.equals("peerless-athlete", ignoreCase = true) ||
                     it.modifier.target.equals("peerless_athlete", ignoreCase = true)
             } == true
+            val hasLivingLegendChaAdv = ability == "cha" && char.activeModifiers?.any {
+                it.sourceId.equals("living-legend", ignoreCase = true) ||
+                    it.modifier.target.equals("living_legend", ignoreCase = true)
+            } == true
             val hasAdv = (isRaging && ability == "str") || (isChampionFighter3Plus && key == "athletics") ||
-                hasForesightBuff || (hasEnlargeStrAdv && ability == "str") || hasPeerlessAthleteAdv
+                hasForesightBuff || (hasEnlargeStrAdv && ability == "str") || hasPeerlessAthleteAdv || hasLivingLegendChaAdv
             val advState = when {
                 hasAdv && hasDisadv -> "NORMAL"
                 hasDisadv -> "DISADVANTAGE"
@@ -985,6 +989,122 @@ object GameEngine {
                 )
             )
         }
+        // Batch 4 Synthetic High-Tier Capstone Resources (Paladin Lv 20 Capstone, Moon Druid Moonlight Step, Archdruid Nature Magician, Fiend Hurl Through Hell, Diviner Third Eye)
+        val palClsCap = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }
+        if ((palClsCap?.level ?: 0) >= 20 && !palClsCap?.subclassId.isNullOrBlank() && addedResourceIds.add("paladin-capstone")) {
+            val used = existingResourceUsage["paladin-capstone"]?.usedUses ?: 0
+            val capName = when {
+                palClsCap!!.subclassId!!.contains("devotion", ignoreCase = true) -> "Holy Nimbus (Paladin Lv 20)"
+                palClsCap.subclassId!!.contains("glory", ignoreCase = true) -> "Living Legend (Paladin Lv 20)"
+                palClsCap.subclassId!!.contains("ancients", ignoreCase = true) -> "Elder Champion (Paladin Lv 20)"
+                palClsCap.subclassId!!.contains("vengeance", ignoreCase = true) -> "Avenging Angel (Paladin Lv 20)"
+                else -> "Sacred Oath Capstone (Paladin Lv 20)"
+            }
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "paladin-capstone",
+                        sourceType = "subclass",
+                        sourceId = palClsCap.subclassId!!,
+                        name = capName,
+                        description = "2024 PHB Paladin Lv 20 Capstone (1/Long Rest, or expend a 5th-level Spell Slot to restore).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 20
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isMoonDruid10PlusRes = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("moon", ignoreCase = true) == true)
+        } == true
+        if (isMoonDruid10PlusRes && addedResourceIds.add("moonlight-step")) {
+            val used = existingResourceUsage["moonlight-step"]?.usedUses ?: 0
+            val wisMax = max(1, effModMap["wis"] ?: 1)
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "moonlight-step",
+                        sourceType = "subclass",
+                        sourceId = "druid-moon",
+                        name = "Moonlight Step (30 ft. Teleport + Adv)",
+                        description = "2024 PHB Moon Druid Lv 10+: Bonus Action teleport 30 ft. + Advantage on next attack roll (WIS mod/Long Rest, or spend a Level 2+ slot).",
+                        maxFormula = "wis_mod",
+                        rechargeOn = "long",
+                        unlockLevel = 10
+                    ),
+                    used = used,
+                    max = wisMax
+                )
+            )
+        }
+        val druidLvlCap = char.classes?.find { it.classId.equals("druid", ignoreCase = true) }?.level ?: 0
+        if (druidLvlCap >= 20 && addedResourceIds.add("nature-magician")) {
+            val used = existingResourceUsage["nature-magician"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "nature-magician",
+                        sourceType = "class",
+                        sourceId = "druid",
+                        name = "Nature Magician (Archdruid Lv 20)",
+                        description = "2024 PHB Archdruid: Convert Wild Shape uses into a Spell Slot of level 2 × uses converted (1/Long Rest).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 20
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isFiendWarlock14Plus = char.classes?.any {
+            it.classId.equals("warlock", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("fiend", ignoreCase = true) == true)
+        } == true
+        if (isFiendWarlock14Plus && addedResourceIds.add("hurl-through-hell")) {
+            val used = existingResourceUsage["hurl-through-hell"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "hurl-through-hell",
+                        sourceType = "subclass",
+                        sourceId = "warlock-fiend",
+                        name = "Hurl Through Hell (8d10 Psychic)",
+                        description = "2024 PHB Fiend Warlock Lv 14+: On hit, CHA Save vs 8d10 Psychic damage & banishment until end of next turn (1/Long Rest, or spend 1 Pact Slot).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 14
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isDiviner10Plus = char.classes?.any {
+            it.classId.equals("wizard", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("diviner", ignoreCase = true) == true)
+        } == true
+        if (isDiviner10Plus && addedResourceIds.add("the-third-eye")) {
+            val used = existingResourceUsage["the-third-eye"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "the-third-eye",
+                        sourceType = "subclass",
+                        sourceId = "wizard-diviner",
+                        name = "The Third Eye (Diviner Lv 10+)",
+                        description = "2024 PHB Diviner Lv 10+: Bonus Action — gain 120 ft. Darkvision, Greater Comprehension, or See Invisibility until next Rest (1/Short or Long Rest).",
+                        maxFormula = "1",
+                        rechargeOn = "short",
+                        unlockLevel = 10
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+
         // Batch 3 Synthetic Class/Subclass Tracked Resources (Cleric Lv 10 Divine Intervention, Wild Magic Tides of Chaos, Draconic Lv 14 Dragon Wings, Clockwork Lv 14 Trance of Order)
         val clericLvlForSyn = char.classes?.find { it.classId.equals("cleric", ignoreCase = true) }?.level ?: 0
         if (clericLvlForSyn >= 10 && addedResourceIds.add("divine-intervention")) {

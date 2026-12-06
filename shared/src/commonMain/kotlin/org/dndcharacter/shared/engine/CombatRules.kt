@@ -3335,6 +3335,10 @@ internal object CombatRules {
                     if (isAbjurer10Plus && sp.id.lowercase() in setOf("counterspell", "dispel-magic")) {
                         add("Spell Breaker (Heads-Up): Add +$pb (PB) to ability checks; failed Counterspell doesn't expend slot")
                     }
+                    if (isGooWarlock3Plus && warlockLvl >= 14 && sp.id.equals("summon-aberration", ignoreCase = true)) {
+                        val thrallTemp = warlockLvl + max(0, chaMod)
+                        add("Create Thrall (GOO Lv 14+): 0 Concentration (1 min), +$thrallTemp Temp HP, & +${max(1, chaMod)} Psychic vs Hexed target")
+                    }
                     if (grantSlot != null && grantSlot.grantsFreeCastPerLongRest && !grantSlot.freeCastUsed) {
                         add("${grantSlot.sourceName}: 1/LR Free Cast Ready")
                     } else if (starMapFreeAvail) {
@@ -3756,6 +3760,227 @@ internal object CombatRules {
                 )
             )
         }
+        // Batch 4 Warlock Lv 10–14 Capstones & Wizard Lv 6–14 Feature Actions
+        val warlockClsCap = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }
+        val warlockLvlCapAct = warlockClsCap?.level ?: 0
+        val warlockSubCapLower = warlockClsCap?.subclassId?.lowercase() ?: ""
+        val warlockDcAct = 8 + pb + chaMod
+        if (warlockLvlCapAct >= 14 && warlockSubCapLower.contains("fiend")) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "warlock-fiend-hurl-through-hell",
+                    name = "Hurl Through Hell (8d10 Psychic + Banish)",
+                    actionCategory = "feature",
+                    castingTime = "On Attack Hit",
+                    range = "Target Hit",
+                    isProficient = true,
+                    attackAbility = "CHA",
+                    saveAbility = "CHA",
+                    saveDC = warlockDcAct,
+                    saveHalfDamage = false,
+                    baseDamageDice = "8d10",
+                    damageType = "psychic",
+                    activeTriggers = arrayOf("Fiend Patron Lv 14+ (1/LR or 1 Pact Slot): On hit, target makes CHA Save DC $warlockDcAct or vanishes through the Lower Planes and takes 8d10 Psychic damage (non-Fiends)"),
+                    breakdown = "1/LR (or 1 Pact Slot) • Save DC $warlockDcAct CHA • 8d10 Psychic + 1-Round Banish"
+                )
+            )
+        }
+        if (warlockLvlCapAct >= 10 && warlockSubCapLower.contains("archfey")) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "warlock-archfey-beguiling-reaction",
+                    name = "Beguiling Defenses: Rebound (2d10 Psychic)",
+                    actionCategory = "feature",
+                    castingTime = "1 Reaction",
+                    range = "60 ft.",
+                    isProficient = true,
+                    attackAbility = "CHA",
+                    saveAbility = "WIS",
+                    saveDC = warlockDcAct,
+                    saveHalfDamage = false,
+                    baseDamageDice = "2d10",
+                    damageType = "psychic",
+                    activeTriggers = arrayOf("Archfey Patron Lv 10+ (Reaction): When a creature hits you with an attack, halve damage & force WIS Save DC $warlockDcAct vs 2d10 Psychic damage (or rebound Charm/Fear)"),
+                    breakdown = "Reaction • Save DC $warlockDcAct WIS • 2d10 Psychic"
+                )
+            )
+        }
+        val wizClsCap = char.classes?.find { it.classId.equals("wizard", ignoreCase = true) }
+        val wizLvlCapAct = wizClsCap?.level ?: 0
+        val wizSubCapLower = wizClsCap?.subclassId?.lowercase() ?: ""
+        if (wizLvlCapAct >= 6 && wizSubCapLower.contains("abjur")) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "wizard-abjurer-projected-ward",
+                    name = "Projected Ward (Ally Damage → Arcane Ward)",
+                    actionCategory = "feature",
+                    castingTime = "1 Reaction",
+                    range = "30 ft.",
+                    isProficient = true,
+                    activeTriggers = arrayOf("Abjurer Lv 6+ (Reaction): When a creature within 30 ft. takes damage, project your Arcane Ward to absorb the damage instead"),
+                    breakdown = "Reaction (30 ft.) • Absorb Ally Damage with Arcane Ward"
+                )
+            )
+        }
+        if (wizLvlCapAct >= 10 && wizSubCapLower.contains("divin")) {
+            val eyeOn = char.activeModifiers?.any { it.sourceId.equals("the-third-eye", ignoreCase = true) } == true
+            actions.add(
+                ResolvedAttackAction(
+                    id = "wizard-diviner-third-eye",
+                    name = if (eyeOn) "End The Third Eye" else "The Third Eye (120 ft. Darkvision / See Invisibility)",
+                    actionCategory = "feature",
+                    castingTime = "1 Bonus Action",
+                    range = "Self",
+                    isProficient = true,
+                    activeTriggers = arrayOf("Diviner Lv 10+ (1/SR): Gain 120 ft. Darkvision, Greater Comprehension (read any language), or See Invisibility until your next Rest"),
+                    breakdown = if (eyeOn) "Active (120 ft. Darkvision) • Click to end" else "1/SR • 120 ft. Darkvision / See Invisibility"
+                )
+            )
+        }
+        if (wizLvlCapAct >= 14 && wizSubCapLower.contains("illus")) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "wizard-illusionist-illusory-reality",
+                    name = "Illusory Reality (Make Illusion Object Real)",
+                    actionCategory = "feature",
+                    castingTime = "1 Bonus Action",
+                    range = "Illusion Spell",
+                    isProficient = true,
+                    activeTriggers = arrayOf("Illusionist Lv 14+ (Bonus Action): Choose one inanimate, nonmagical object that is part of an Illusion spell you cast and make it real for 1 minute (cannot directly deal damage)"),
+                    breakdown = "Bonus Action • Nonmagical Illusion Object Becomes Real (1 min)"
+                )
+            )
+        }
+
+        // Batch 4 Paladin Lv 20 Capstones & Druid Lv 3–20 Features (Wrath of the Sea, Moonlight Step, Archdruid Nature Magician)
+        val palClsCap4 = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }
+        if ((palClsCap4?.level ?: 0) >= 20) {
+            val palSubCap = palClsCap4?.subclassId?.lowercase() ?: ""
+            when {
+                palSubCap.contains("devotion") -> {
+                    val on = char.activeModifiers?.any { it.sourceId.equals("holy-nimbus", ignoreCase = true) } == true
+                    val auraRad = pb + max(0, chaMod)
+                    actions.add(
+                        ResolvedAttackAction(
+                            id = "paladin-devotion-holy-nimbus",
+                            name = if (on) "End Holy Nimbus" else "Holy Nimbus (30 ft. Sunlight • $auraRad Radiant Aura)",
+                            actionCategory = "feature",
+                            castingTime = "1 Bonus Action",
+                            range = "30 ft. Emanation",
+                            isProficient = true,
+                            damageBonus = auraRad,
+                            damageType = "radiant",
+                            activeTriggers = arrayOf("Oath of Devotion Lv 20 (1/LR): 10 min bright sunlight 30 ft., enemies starting turn take $auraRad (PB+CHA) Radiant damage, Advantage on saves vs Fiends & Undead"),
+                            breakdown = if (on) "Active ($auraRad Radiant Aura) • Click to end" else "1/LR (or 5th Slot) • 30 ft. Sunlight + $auraRad Radiant/Turn"
+                        )
+                    )
+                }
+                palSubCap.contains("glory") -> {
+                    val on = char.activeModifiers?.any { it.sourceId.equals("living-legend", ignoreCase = true) } == true
+                    actions.add(
+                        ResolvedAttackAction(
+                            id = "paladin-glory-living-legend",
+                            name = if (on) "End Living Legend" else "Living Legend (CHA Adv • Turn Miss→Hit • Save Reroll)",
+                            actionCategory = "feature",
+                            castingTime = "1 Bonus Action",
+                            range = "Self",
+                            isProficient = true,
+                            activeTriggers = arrayOf("Oath of Glory Lv 20 (1/LR): 10 min Advantage on all CHA checks, 1/turn turn a missed weapon attack into a hit, Reaction reroll a failed saving throw"),
+                            breakdown = if (on) "Active (CHA Adv) • Click to end" else "1/LR (or 5th Slot) • CHA Adv + Auto-Hit + Save Reroll"
+                        )
+                    )
+                }
+                palSubCap.contains("ancients") -> {
+                    val on = char.activeModifiers?.any { it.sourceId.equals("elder-champion", ignoreCase = true) } == true
+                    actions.add(
+                        ResolvedAttackAction(
+                            id = "paladin-ancients-elder-champion",
+                            name = if (on) "End Elder Champion" else "Elder Champion (+10 HP/Turn • BA Paladin Spells)",
+                            actionCategory = "feature",
+                            castingTime = "1 Bonus Action",
+                            range = "Self",
+                            isProficient = true,
+                            healingBonus = 10,
+                            activeTriggers = arrayOf("Oath of the Ancients Lv 20 (1/LR): 1 min — regain 10 HP at start of each turn, cast 1-Action Paladin spells as Bonus Action, enemies in 10 ft. have Disadvantage on saves vs your spells"),
+                            breakdown = if (on) "Active (+10 HP/Turn) • Click to end" else "1/LR (or 5th Slot) • +10 HP/Turn + BA Spells + Enemy Save Disadv"
+                        )
+                    )
+                }
+                palSubCap.contains("vengeance") -> {
+                    val on = char.activeModifiers?.any { it.sourceId.equals("avenging-angel", ignoreCase = true) } == true
+                    actions.add(
+                        ResolvedAttackAction(
+                            id = "paladin-vengeance-avenging-angel",
+                            name = if (on) "Dismiss Avenging Angel" else "Avenging Angel (60 ft. Fly • 30 ft. Frighten Aura)",
+                            actionCategory = "feature",
+                            castingTime = "1 Bonus Action",
+                            range = "30 ft. Aura",
+                            isProficient = true,
+                            activeTriggers = arrayOf("Oath of Vengeance Lv 20 (1/LR): 10 min — 60 ft. Fly Speed, enemies entering/starting turn in 30 ft. make WIS Save or become Frightened & you have Advantage on attacks against them"),
+                            breakdown = if (on) "Active (60 ft. Fly) • Click to dismiss" else "1/LR (or 5th Slot) • 60 ft. Fly Speed + Frighten Aura"
+                        )
+                    )
+                }
+            }
+        }
+
+        val druidClsCap = char.classes?.find { it.classId.equals("druid", ignoreCase = true) }
+        val druidLvlCapAct = druidClsCap?.level ?: 0
+        val druidSubCapLower = druidClsCap?.subclassId?.lowercase() ?: ""
+        val druidDcAct = 8 + pb + wisMod
+        if (druidLvlCapAct >= 3 && druidSubCapLower.contains("sea")) {
+            val wrathOn = char.activeModifiers?.any { it.sourceId.equals("wrath-of-the-sea", ignoreCase = true) } == true
+            val wrathDice = "${max(1, wisMod)}d6"
+            val auraFt = if (druidLvlCapAct >= 6) 10 else 5
+            val flyNote = if (druidLvlCapAct >= 10) " + Stormborn Fly Speed" else ""
+            actions.add(
+                ResolvedAttackAction(
+                    id = "druid-sea-wrath-of-the-sea",
+                    name = if (wrathOn) "Wrath of the Sea: Lash ($wrathDice Cold)" else "Wrath of the Sea ($auraFt ft. Aura • $wrathDice Cold)",
+                    actionCategory = "feature",
+                    castingTime = "1 Bonus Action",
+                    range = "$auraFt ft. Emanation",
+                    isProficient = true,
+                    attackAbility = "WIS",
+                    saveAbility = "CON",
+                    saveDC = druidDcAct,
+                    saveHalfDamage = false,
+                    baseDamageDice = wrathDice,
+                    damageType = "cold",
+                    activeTriggers = arrayOf("Circle of the Sea (1 Wild Shape to activate, 10 min$flyNote): Bonus Action — 1 creature in $auraFt ft. makes CON Save DC $druidDcAct or takes $wrathDice Cold damage & pushed 15 ft."),
+                    breakdown = if (wrathOn) "Active (0 WS Lash) • CON DC $druidDcAct • $wrathDice Cold + 15 ft. Push" else "1 Wild Shape • Activate $auraFt ft. Aura$flyNote + $wrathDice Cold"
+                )
+            )
+        }
+        if (druidLvlCapAct >= 10 && druidSubCapLower.contains("moon")) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "druid-moon-moonlight-step",
+                    name = "Moonlight Step (30 ft. Teleport + Adv)",
+                    actionCategory = "feature",
+                    castingTime = "1 Bonus Action",
+                    range = "30 ft.",
+                    isProficient = true,
+                    activeTriggers = arrayOf("Circle of the Moon Lv 10+ (WIS/LR): Teleport up to 30 ft. to an unoccupied space and gain Advantage on your next attack roll before end of turn"),
+                    breakdown = "1 Moonlight Step • 30 ft. Teleport + Next Attack Advantage"
+                )
+            )
+        }
+        if (druidLvlCapAct >= 20) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "druid-archdruid-nature-magician",
+                    name = "Nature Magician (Convert Wild Shape → Spell Slot)",
+                    actionCategory = "feature",
+                    castingTime = "Free (1/Long Rest)",
+                    range = "Self",
+                    isProficient = true,
+                    activeTriggers = arrayOf("Archdruid Lv 20 (1/LR): Convert 1 Wild Shape use into recovering an expended Level 1–2 Spell Slot (or 2× uses for higher slot levels)"),
+                    breakdown = "1/LR + 1 Wild Shape • Recover Expended Spell Slot (≤ Lv 2)"
+                )
+            )
+        }
+
         // Batch 3 Sorcerer Active Actions (Wild Magic Surge, Bend Luck, Draconic Dragon Wings, Clockwork Trance of Order)
         val sorcClsAct = char.classes?.find { it.classId.equals("sorcerer", ignoreCase = true) }
         val sorcLvlAct = sorcClsAct?.level ?: 0
