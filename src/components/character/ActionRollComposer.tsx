@@ -913,15 +913,20 @@ export function ActionRollComposer({
                         </div>
 
                         {diceMode === "PHYSICAL" && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800 animate-in fade-in duration-150">
-                                <div className="space-y-1">
-                                    <Label className="text-[10px] text-amber-300 font-semibold">
-                                        Physical d20 Roll (1–20)
+                            <div
+                                className={cn(
+                                    "grid grid-cols-1 gap-3 items-end pt-2 border-t border-slate-800 animate-in fade-in duration-150",
+                                    hasDamageOrHealing && "sm:grid-cols-2"
+                                )}
+                            >
+                                <div className="space-y-1.5">
+                                    <Label className="block text-[10px] leading-none text-amber-300 font-semibold">
+                                        Physical d20 (1–20)
                                     </Label>
                                     {portentDieIndex !== null &&
                                     Array.isArray(sheet?.character?.proficiencies?.portentDice) &&
                                     sheet.character.proficiencies.portentDice[portentDieIndex] != null ? (
-                                        <div className="h-9 sm:h-8 px-3 rounded-md bg-violet-950/60 border border-violet-500/50 text-violet-200 font-mono text-xs flex items-center justify-between">
+                                        <div className="h-9 px-3 rounded-md bg-violet-950/60 border border-violet-500/50 text-violet-200 font-mono text-xs flex items-center justify-between">
                                             <span>
                                                 Portent Die ={" "}
                                                 <strong className="text-white">
@@ -943,7 +948,7 @@ export function ActionRollComposer({
                                                 onKeyDown={(e) => {
                                                     if (e.key === "Enter") handleRoll("PHYSICAL");
                                                 }}
-                                                className="bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
+                                                className="h-9 bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
                                                 placeholder="d20 #1"
                                             />
                                             {advantageMode !== "NORMAL" && (
@@ -958,7 +963,7 @@ export function ActionRollComposer({
                                                     onKeyDown={(e) => {
                                                         if (e.key === "Enter") handleRoll("PHYSICAL");
                                                     }}
-                                                    className="bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
+                                                    className="h-9 bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
                                                     placeholder="d20 #2"
                                                 />
                                             )}
@@ -967,9 +972,12 @@ export function ActionRollComposer({
                                 </div>
 
                                 {hasDamageOrHealing && (
-                                    <div className="space-y-1">
-                                        <Label className="text-[10px] text-amber-300 font-semibold">
-                                            Physical Damage Dice Values (comma-separated)
+                                    <div className="space-y-1.5">
+                                        <Label
+                                            className="block text-[10px] leading-none text-amber-300 font-semibold"
+                                            title="Enter comma-separated physical damage or healing dice values (e.g. 6, 4, 5)"
+                                        >
+                                            Damage / Heal Dice (comma-sep.)
                                         </Label>
                                         <Input
                                             value={physDamageRaw}
@@ -978,7 +986,7 @@ export function ActionRollComposer({
                                             onKeyDown={(e) => {
                                                 if (e.key === "Enter") handleRoll("PHYSICAL");
                                             }}
-                                            className="bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
+                                            className="h-9 bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
                                             placeholder="e.g. 6, 4, 5"
                                         />
                                     </div>
