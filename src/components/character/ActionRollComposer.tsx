@@ -46,6 +46,7 @@ export interface RollRequestPayload {
     cunningStrikeIds?: string[];
     transmutedElement?: string | null;
     portentDieIndex?: number | null;
+    consumeAmmo?: boolean;
     label?: string;
 }
 
@@ -84,6 +85,7 @@ export function ActionRollComposer({
     const [cunningStrikeIds, setCunningStrikeIds] = useState<string[]>([]);
     const [transmutedElement, setTransmutedElement] = useState<string>("fire");
     const [portentDieIndex, setPortentDieIndex] = useState<number | null>(null);
+    const [consumeAmmo, setConsumeAmmo] = useState(false);
     const [targetAcOrDc, setTargetAcOrDc] = useState<string>("");
     const [physD20First, setPhysD20First] = useState<string>("15");
     const [physD20Second, setPhysD20Second] = useState<string>("12");
@@ -137,6 +139,7 @@ export function ActionRollComposer({
         setCunningStrikeIds(initialRequest.cunningStrikeIds || []);
         setTransmutedElement(initialRequest.transmutedElement || "fire");
         setPortentDieIndex(initialRequest.portentDieIndex ?? null);
+        setConsumeAmmo(initialRequest.consumeAmmo || false);
         if (initialRequest.rollType === "custom_dice" && initialRequest.targetId) {
             setCustomDiceFormula(initialRequest.targetId);
         }
@@ -226,6 +229,7 @@ export function ActionRollComposer({
                 cunningStrikeIds: selectedRiderIds.includes("rider-sneak-attack") ? cunningStrikeIds : [],
                 transmutedElement: selectedRiderIds.includes("mm-transmuted") ? transmutedElement : null,
                 portentDieIndex,
+                consumeAmmo,
                 targetAcOrDc: parsedTarget
             });
             if (concentrationRequiredDc && onDismissConcentrationPrompt) {
@@ -237,8 +241,13 @@ export function ActionRollComposer({
     };
 
     const baseSpellLvl = matchedAction?.spellLevel ?? 0;
+    const isWandMagicMissiles = effectiveRollType === "spell" && effectiveTargetId === "item-spell-wand-magic-missiles-magic-missile";
     const availableSlotLevels: number[] = [];
-    if (effectiveRollType === "spell" && baseSpellLvl > 0 && sheet?.spellSlots?.slots) {
+    if (isWandMagicMissiles) {
+        const wandInv = (sheet?.inventoryItems || []).find((i: any) => i.item?.id === "wand-magic-missiles");
+        const wandCharges = Math.min(7, Number(wandInv?.currentUses ?? wandInv?.item?.uses ?? wandInv?.item?.usesMax ?? 0));
+        for (let chg = 1; chg <= wandCharges; chg++) availableSlotLevels.push(chg);
+    } else if (effectiveRollType === "spell" && baseSpellLvl > 0 && sheet?.spellSlots?.slots) {
         for (let lvl = baseSpellLvl; lvl <= 9; lvl++) {
             const maxForLvl = sheet.spellSlots.slots[lvl] || 0;
             if (maxForLvl > 0) availableSlotLevels.push(lvl);
@@ -414,6 +423,38 @@ export function ActionRollComposer({
                             </div>
                         );
                     })()}
+
+                    {/* Optional Ranged Ammunition Auto-Decrement (opt-in) */}
+                    {effectiveRollType === "weapon_attack" &&
+                        Array.isArray(matchedAction?.properties) &&
+                        matchedAction.properties.some((p: string) => String(p).toLowerCase() === "ammunition") && (() => {
+                            const wpnLower = `${effectiveTargetId} ${matchedAction?.name || ""}`.toLowerCase();
+                            const ammoId = wpnLower.includes("crossbow")
+                                ? "bolts"
+                                : wpnLower.includes("pistol") || wpnLower.includes("musket") || wpnLower.includes("firearm")
+                                  ? "bullets-firearm"
+                                  : wpnLower.includes("sling")
+                                    ? "bullets-sling"
+                                    : "arrows";
+                            const ammoEntry = (sheet?.inventoryItems || []).find(
+                                (i: any) => String(i.item?.id || "").toLowerCase() === ammoId
+                            );
+                            const ammoCount = ammoEntry?.quantity ?? 0;
+                            return (
+                                <label className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer text-xs text-slate-300">
+                                    <span className="flex items-center gap-2">
+                                        <input
+                                            type="checkbox"
+                                            checked={consumeAmmo}
+                                            onChange={(e) => setConsumeAmmo(e.target.checked)}
+                                            className="rounded border-slate-600 bg-slate-950 text-indigo-500 focus:ring-indigo-500"
+                                        />
+                                        <span>Auto-decrement Ammunition (-1 {ammoEntry?.item?.name || ammoId})</span>
+                                    </span>
+                                    <span className="font-mono text-[11px] text-amber-300">{ammoCount} left</span>
+                                </label>
+                            );
+                        })()}
 
                     {effectiveRollType === "concentration" && (
                         <div className="p-2.5 rounded-lg bg-purple-950/60 border border-purple-500/40 text-purple-200 flex items-center justify-between gap-2 text-xs">

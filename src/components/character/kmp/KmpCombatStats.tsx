@@ -127,6 +127,19 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
     if (isShadowyFormActive) {
         out.push({ type: "all (except psychic & radiant)", source: "Shadowy Form (Night Spirit)" });
     }
+    const equippedInv = character?.inventory || [];
+    for (const inv of equippedInv) {
+        const it = inv?.item;
+        if (!inv?.equipped || (it?.requiresAttunement && !inv?.isAttuned)) continue;
+        const explicitRes: string[] = Array.isArray(it?.mechanics?.resistances) ? it.mechanics.resistances : [];
+        if (explicitRes.length > 0) {
+            for (const r of explicitRes) {
+                out.push({ type: String(r).toLowerCase(), source: it.trueName || it.name || it.id });
+            }
+        } else if (String(it?.id || inv?.itemId || "").toLowerCase() === "armor-vulnerability") {
+            out.push({ type: "slashing", source: "Armor of Vulnerability" });
+        }
+    }
 
     for (const tr of character?.traits || []) {
         for (const m of tr?.modifiers || []) {
@@ -401,6 +414,32 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                             </span>
                             <span className="text-xs font-bold font-mono text-sky-700 dark:text-sky-300">
                                 10 ft.
+                            </span>
+                        </div>
+                    )}
+
+                    {(character?.activeModifiers || []).some(
+                        (am: any) => String(am?.sourceId || "").toLowerCase() === "stonecunning"
+                    ) && (
+                        <div className="px-2.5 py-1.5 rounded-lg bg-amber-50/60 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-800/50 flex items-center justify-between">
+                            <span className="text-[9px] font-bold uppercase text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                                <Eye size={10} /> Tremorsense
+                            </span>
+                            <span className="text-xs font-bold font-mono text-amber-700 dark:text-amber-300">
+                                60 ft.
+                            </span>
+                        </div>
+                    )}
+
+                    {(character?.activeModifiers || []).some(
+                        (am: any) => String(am?.sourceId || "").toLowerCase() === "draconic-flight"
+                    ) && (
+                        <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/70 dark:border-emerald-800/50 flex items-center justify-between">
+                            <span className="text-[9px] font-bold uppercase text-emerald-600 dark:text-emerald-400">
+                                Fly Speed
+                            </span>
+                            <span className="text-xs font-bold font-mono text-emerald-700 dark:text-emerald-300">
+                                {speed} ft.
                             </span>
                         </div>
                     )}

@@ -240,20 +240,59 @@ internal object CommandDispatcher {
                 }
 
                 // Deduct charges for item-granted spells ("item-spell-<itemId>-<spellId>")
-                if (req.rollType == "spell" && req.targetId.startsWith("item-spell-")) {
+                if (req.rollType == "spell" && req.targetId.startsWith("item-spell-") && outcome.isSuccess != false) {
+                    val isWandMm = req.targetId.equals("item-spell-wand-magic-missiles-magic-missile", ignoreCase = true)
                     val invList = (char.inventory?.toList() ?: emptyList()).toMutableList()
                     for (i in invList.indices) {
                         val entry = invList[i]
                         val rItem = entry.item ?: catalog.items.find { it.id == entry.itemId }
                         val matchedGs = rItem?.mechanics?.grantedSpells?.find { gs ->
                             "item-spell-${rItem.id}-${gs.spellId}" == req.targetId
-                        }
-                        if (matchedGs != null && (rItem.usesMax ?: 0) > 0) {
-                            val curr = entry.currentUses ?: rItem.uses ?: rItem.usesMax ?: 0
-                            invList[i] = entry.copy(currentUses = (curr - matchedGs.chargeCost).coerceAtLeast(0))
+                        } ?: if (isWandMm && rItem?.id.equals("wand-magic-missiles", ignoreCase = true)) {
+                            ItemGrantedSpell(spellId = "magic-missile", chargeCost = 1, castAtLevel = 1)
+                        } else null
+                        if (matchedGs != null && (rItem?.usesMax ?: 0) > 0) {
+                            val cost = if (isWandMm) (req.slotLevel ?: 1).coerceIn(1, 7) else matchedGs.chargeCost
+                            val curr = entry.currentUses ?: rItem?.uses ?: rItem?.usesMax ?: 0
+                            invList[i] = entry.copy(currentUses = (curr - cost).coerceAtLeast(0))
                             char = char.copy(inventory = invList.toTypedArray())
                             break
                         }
+                    }
+                }
+                // Optional Ranged Ammunition Auto-Decrement (opt-in via req.consumeAmmo)
+                if (req.rollType == "weapon_attack" && req.consumeAmmo) {
+                    val baseTargetId = req.targetId.substringBefore("#").substringBefore(":")
+                    val wpnEntry = preSheet.inventoryItems.find {
+                        it.item.id.equals(baseTargetId, ignoreCase = true) || it.item.name.equals(baseTargetId, ignoreCase = true)
+                    }
+                    val wpnLower = "${wpnEntry?.item?.id ?: baseTargetId} ${wpnEntry?.item?.name ?: ""}".lowercase()
+                    val preferredAmmoId = when {
+                        wpnLower.contains("crossbow") -> "bolts"
+                        wpnLower.contains("pistol") || wpnLower.contains("musket") || wpnLower.contains("firearm") -> "bullets-firearm"
+                        wpnLower.contains("sling") -> "bullets-sling"
+                        else -> "arrows"
+                    }
+                    val invList = (char.inventory?.toList() ?: emptyList()).toMutableList()
+                    val ammoIdx = invList.indexOfFirst {
+                        it.itemId.equals(preferredAmmoId, ignoreCase = true) ||
+                            it.item?.id.equals(preferredAmmoId, ignoreCase = true) ||
+                            (it.item?.category.equals("ammunition", ignoreCase = true) && it.itemId.contains(preferredAmmoId.removeSuffix("s"), ignoreCase = true))
+                    }
+                    if (ammoIdx >= 0) {
+                        val ammoEntry = invList[ammoIdx]
+                        val ammoName = ammoEntry.item?.name ?: ammoEntry.itemName ?: preferredAmmoId
+                        val nextQty = ammoEntry.quantity - 1
+                        if (nextQty <= 0) {
+                            invList.removeAt(ammoIdx)
+                            logEvent("resource", "Expended Last $ammoName", "0 $ammoName remaining in inventory.")
+                        } else {
+                            invList[ammoIdx] = ammoEntry.copy(quantity = nextQty)
+                            logEvent("resource", "Used 1 $ammoName", "$nextQty $ammoName remaining.")
+                        }
+                        char = char.copy(inventory = invList.toTypedArray())
+                    } else {
+                        logEvent("resource", "No Ammunition Found ($preferredAmmoId)", "Attack rolled, but no matching ammunition was found in inventory.")
                     }
                 }
 
@@ -681,7 +720,20 @@ internal object CommandDispatcher {
                     inv.item.mechanics?.immunities?.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) } == true
                 }
                 val itemResistanceSource = activeEquippedGear.firstOrNull { inv ->
-                    inv.item.mechanics?.resistances?.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) } == true
+                    val explicitRes = inv.item.mechanics?.resistances
+                    if (!explicitRes.isNullOrEmpty()) {
+                        explicitRes.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
+                    } else {
+                        inv.item.id.equals("armor-vulnerability", ignoreCase = true) && dmgType == "slashing"
+                    }
+                }
+                val itemVulnerabilitySource = activeEquippedGear.firstOrNull { inv ->
+                    val explicitVuln = inv.item.mechanics?.vulnerabilities
+                    if (!explicitVuln.isNullOrEmpty()) {
+                        explicitVuln.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
+                    } else {
+                        inv.item.id.equals("armor-vulnerability", ignoreCase = true) && dmgType in setOf("bludgeoning", "piercing")
+                    }
                 }
                 val dynamicModifiers = buildList<Modifier> {
                     (char.activeModifiers ?: emptyArray()).forEach { add(it.modifier) }
@@ -709,7 +761,8 @@ internal object CommandDispatcher {
                     char.immunities.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
                 val hasExplicitResistance = itemResistanceSource != null || dynamicResMatch ||
                     char.resistances.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
-                val hasExplicitVulnerability = char.vulnerabilities.any { it.equals(dmgType, ignoreCase = true) }
+                val hasExplicitVulnerability = itemVulnerabilitySource != null ||
+                    char.vulnerabilities.any { it.equals(dmgType, ignoreCase = true) }
 
                 val resistReason = when {
                     itemImmunitySource != null -> "Item Immunity (${itemImmunitySource.item.name})"
@@ -1103,9 +1156,11 @@ internal object CommandDispatcher {
                 val rechargedInv = (char.inventory ?: emptyArray()).map { inv ->
                     val rItem = inv.item ?: catalog.items.find { it.id == inv.itemId }
                     val maxU = rItem?.usesMax
-                    val rule = rItem?.mechanics?.rechargeRule?.lowercase()
+                    val isWandMm = rItem?.id.equals("wand-magic-missiles", ignoreCase = true)
+                    val rule = rItem?.mechanics?.rechargeRule?.lowercase() ?: if (isWandMm) "dawn" else null
                     if (maxU != null && maxU > 0 && (rule == "dawn" || rule == "long_rest" || rule == "short_rest")) {
                         val rechargeExpr = rItem.mechanics?.rechargeDice?.trim()?.lowercase()
+                            ?: if (isWandMm) "1d6+1" else null
                         val nextUses = if (rechargeExpr.isNullOrBlank() || rechargeExpr == "all") {
                             maxU
                         } else {
@@ -1656,6 +1711,42 @@ internal object CommandDispatcher {
                                 summary = "Recover Vitality (${spendAmount}d10): Rolled ${brOutcome.detailedFormula}$bfTag → Restored +$healed HP ($newHp/${char.hpMax} HP)"
                             )
                             extraEffectSummary = "Rolled ${spendAmount}d10$bfTag → Restored +$healed HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
+                        }
+                        "large-form" -> {
+                            activeMods.removeAll { it.sourceId.equals("large-form", ignoreCase = true) }
+                            activeMods.add(
+                                ActiveModifier(
+                                    sourceId = "large-form",
+                                    sourceName = "Large Form (Goliath)",
+                                    modifier = Modifier(type = "state", target = "large_form", value = 1, duration = "short_rest"),
+                                    expiresOn = "short_rest"
+                                )
+                            )
+                            extraEffectSummary = "Activated Large Form (Size Large, 2× carry, +10 ft. Speed, Advantage on STR checks for 10 min)! • $extraEffectSummary"
+                        }
+                        "draconic-flight" -> {
+                            activeMods.removeAll { it.sourceId.equals("draconic-flight", ignoreCase = true) }
+                            activeMods.add(
+                                ActiveModifier(
+                                    sourceId = "draconic-flight",
+                                    sourceName = "Draconic Flight (Dragonborn)",
+                                    modifier = Modifier(type = "state", target = "draconic_flight", value = 1, duration = "short_rest"),
+                                    expiresOn = "short_rest"
+                                )
+                            )
+                            extraEffectSummary = "Activated Draconic Flight (Fly Speed = Walking Speed for 10 min)! • $extraEffectSummary"
+                        }
+                        "stonecunning" -> {
+                            activeMods.removeAll { it.sourceId.equals("stonecunning", ignoreCase = true) }
+                            activeMods.add(
+                                ActiveModifier(
+                                    sourceId = "stonecunning",
+                                    sourceName = "Stonecunning (60 ft. Tremorsense)",
+                                    modifier = Modifier(type = "state", target = "stonecunning", value = 60, duration = "short_rest"),
+                                    expiresOn = "short_rest"
+                                )
+                            )
+                            extraEffectSummary = "Activated Stonecunning (60 ft. Tremorsense on stone surfaces for 10 min)! • $extraEffectSummary"
                         }
                     }
 

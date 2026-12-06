@@ -4220,4 +4220,193 @@ class GameEngineTest {
         )
         assertEquals(17, cwBf.lastRollOutcome?.totalHealing) // 4 + 5 + 5 INT + 3 CON Boon of Fortitude!
     }
+
+    @Test
+    fun testBatch7SpeciesTraitsMagicItemsAndAmmo() {
+        val fighterClass = RuleClass(
+            id = "fighter", name = "Fighter", hitDie = 10,
+            savingThrows = arrayOf("STR", "CON"),
+            weaponProficiencies = arrayOf("Simple", "Martial")
+        )
+        val giantAncestryRes = RuleResource(
+            id = "giant-ancestry", sourceType = "species", sourceId = "goliath",
+            name = "Giant Ancestry", maxFormula = "proficiency", rechargeOn = "long", unlockLevel = 1
+        )
+        val celestialRevRes = RuleResource(
+            id = "celestial-revelation", sourceType = "species", sourceId = "aasimar",
+            name = "Celestial Revelation", maxFormula = "1", rechargeOn = "long", unlockLevel = 3
+        )
+        val magicMissile = Spell(
+            id = "magic-missile", name = "Magic Missile", level = 1, school = "Evocation",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(
+                actionType = "auto_damage",
+                damage = arrayOf(SpellDamagePart(dice = "3d4", flatBonus = 3, type = "force")),
+                upcast = SpellUpcastRule(perSlotLevel = 1, bonusDice = "1d4", bonusFlat = 1)
+            )
+        )
+        val longsword = Item(id = "longsword", name = "Longsword", type = "Martial Melee Weapon", category = "weapon", damageDice = "1d8", damageType = "slashing")
+        val longbow = Item(id = "longbow", name = "Longbow", type = "Martial Ranged Weapon", category = "weapon", damageDice = "1d8", damageType = "piercing", properties = arrayOf("Ammunition", "Heavy", "Two-Handed"))
+        val arrows = Item(id = "arrows", name = "Arrows", type = "Ammunition", category = "ammunition")
+        val wandMm = Item(
+            id = "wand-magic-missiles", name = "Wand of Magic Missiles", type = "Wondrous Item", category = "magic_item",
+            isMagical = true, requiresAttunement = true, uses = 7, usesMax = 7
+        ) // Intentionally null mechanics to test BOTH legacy fallback AND variable charge upcasting!
+        val armorVuln = Item(
+            id = "armor-vulnerability", name = "Ornate Plate Armor", trueName = "Armor of Vulnerability",
+            type = "Heavy Armor", category = "armor", armorClass = 18, isMagical = true, isCursed = true, requiresAttunement = true,
+            mechanics = ItemMechanics(resistances = arrayOf("slashing"), vulnerabilities = arrayOf("bludgeoning", "piercing"))
+        )
+        val catalog = RulesCatalog(
+            classes = arrayOf(fighterClass),
+            resources = arrayOf(giantAncestryRes, celestialRevRes),
+            items = arrayOf(longsword, longbow, arrows, wandMm, armorVuln),
+            spells = arrayOf(magicMissile)
+        )
+
+        // 1. Goliath: Stone's Endurance (1d12+CON), Storm's Thunder (1d8), Cloud's Jaunt (30 ft.), Hill's Tumble (Prone), & Lv 5+ Large Form (+10 ft., 2x carry, STR check Adv)
+        val goliathStone = Character(
+            id = 1101, name = "Grog", raceId = "goliath", level = 5, str = 18, con = 16, hpCurrent = 45, hpMax = 45,
+            classes = arrayOf(CharacterClass(characterId = 1101, classId = "fighter", level = 5, hitDie = 10)),
+            proficiencies = CharacterProficiencies(featureChoices = mapOf("species:goliath:giant-ancestry" to "giant-stone"))
+        )
+        val seRes = GameEngine.dispatch(
+            goliathStone, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "species-stones-endurance", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(9)))
+        )
+        assertEquals(12, seRes.lastRollOutcome?.totalDamage) // 9 + 3 CON
+        assertEquals(1, seRes.sheet.trackedResources.first { it.resource.id == "giant-ancestry" }.used)
+
+        val goliathStorm = goliathStone.copy(
+            id = 1102, proficiencies = CharacterProficiencies(featureChoices = mapOf("species:goliath:giant-ancestry" to "giant-storm"))
+        )
+        val stRes = GameEngine.dispatch(
+            goliathStorm, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "species-storms-thunder", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(6)))
+        )
+        assertEquals(6, stRes.lastRollOutcome?.totalDamage)
+        assertEquals(1, stRes.sheet.trackedResources.first { it.resource.id == "giant-ancestry" }.used)
+
+        val goliathCloud = goliathStone.copy(
+            id = 1103, proficiencies = CharacterProficiencies(featureChoices = mapOf("species:goliath:giant-ancestry" to "giant-cloud"))
+        )
+        val cjRes = GameEngine.dispatch(
+            goliathCloud, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "species-clouds-jaunt"))
+        )
+        assertTrue(cjRes.lastRollOutcome?.triggeredEffects?.any { it.contains("Teleported up to 30 ft.") } == true)
+        assertEquals(1, cjRes.sheet.trackedResources.first { it.resource.id == "giant-ancestry" }.used)
+
+        val goliathHill = goliathStone.copy(
+            id = 1104,
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 1104, itemId = "longsword", equipped = true, item = longsword)),
+            proficiencies = CharacterProficiencies(featureChoices = mapOf("species:goliath:giant-ancestry" to "giant-hill"))
+        )
+        val htRes = GameEngine.dispatch(
+            goliathHill, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "weapon_attack", targetId = "longsword", selectedRiderIds = arrayOf("rider-giant-hill"), diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(14), physicalDamageRolls = arrayOf(5))
+            )
+        )
+        assertTrue(htRes.lastRollOutcome?.triggeredEffects?.any { it.contains("Hill's Tumble") } == true)
+        assertEquals(1, htRes.sheet.trackedResources.first { it.resource.id == "giant-ancestry" }.used)
+
+        // Goliath Lv 5+ Large Form (+10 ft. Speed, 2x carry stacking with Powerful Build, STR Check Advantage)
+        val preLfSheet = GameEngine.resolve(goliathStone, catalog)
+        val lfActive = GameEngine.dispatch(goliathStone, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "large-form"))
+        assertEquals(preLfSheet.combatStats.speed + 10, lfActive.sheet.combatStats.speed)
+        assertEquals(preLfSheet.combatStats.maxCarryWeight * 2.0, lfActive.sheet.combatStats.maxCarryWeight)
+        assertEquals("ADVANTAGE", lfActive.sheet.skills.first { it.key == "athletics" }.advantageState)
+        val lfStrCheck = GameEngine.dispatch(
+            lfActive.character, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "ability_check", targetId = "str", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(5, 16)))
+        )
+        assertEquals("ADVANTAGE", lfStrCheck.lastRollOutcome?.advantageMode)
+
+        // 2. Dragonborn Lv 5+ Draconic Flight, Aasimar Inner Radiance Aura, Dwarf Stonecunning, Elf Fey Ancestry & Halfling Brave
+        val dragonborn5 = Character(
+            id = 1105, name = "Draco", raceId = "dragonborn-red", level = 5, hpCurrent = 40, hpMax = 40,
+            classes = arrayOf(CharacterClass(characterId = 1105, classId = "fighter", level = 5, hitDie = 10))
+        )
+        val dfUse = GameEngine.dispatch(dragonborn5, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "draconic-flight"))
+        assertTrue(dfUse.character.activeModifiers?.any { it.sourceId == "draconic-flight" } == true)
+
+        val aasimar5 = Character(
+            id = 1106, name = "Lumen", raceId = "aasimar", level = 5, hpCurrent = 40, hpMax = 40,
+            classes = arrayOf(CharacterClass(characterId = 1106, classId = "fighter", level = 5, hitDie = 10)),
+            proficiencies = CharacterProficiencies(featureChoices = mapOf("species:aasimar:revelation" to "aasimar-radiance")),
+            activeModifiers = arrayOf(ActiveModifier("celestial-revelation", "Celestial Revelation", Modifier(type = "state", target = "celestial_revelation", value = 1), "short_rest"))
+        )
+        val auraRoll = GameEngine.dispatch(
+            aasimar5, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "species-inner-radiance-aura"))
+        )
+        assertEquals(3, auraRoll.lastRollOutcome?.totalDamage) // PB = 3 at Lv 5!
+
+        val dwarf5 = Character(
+            id = 1107, name = "Gimli", raceId = "dwarf", level = 5, hpCurrent = 45, hpMax = 45,
+            classes = arrayOf(CharacterClass(characterId = 1107, classId = "fighter", level = 5, hitDie = 10))
+        )
+        val scUse = GameEngine.dispatch(dwarf5, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "stonecunning"))
+        assertTrue(scUse.character.activeModifiers?.any { it.sourceId == "stonecunning" } == true)
+        assertEquals(3, scUse.sheet.trackedResources.first { it.resource.id == "stonecunning" }.max)
+
+        val elfSheet = GameEngine.resolve(dwarf5.copy(id = 1108, raceId = "elf-high"), catalog)
+        assertTrue(elfSheet.activeTriggerMatrix.any { it.id == "trait-elf-fey-ancestry" })
+        val halfSheet = GameEngine.resolve(dwarf5.copy(id = 1109, raceId = "halfling"), catalog)
+        assertTrue(halfSheet.activeTriggerMatrix.any { it.id == "trait-halfling-brave" })
+
+        // 3. Wand of Magic Missiles: variable 1..7 charge upcast, strict charge gate, & Dawn recharge on Long Rest!
+        val wandHero = Character(
+            id = 1110, name = "Merlin", raceId = "human", level = 5, hpCurrent = 40, hpMax = 40,
+            classes = arrayOf(CharacterClass(characterId = 1110, classId = "fighter", level = 5, hitDie = 10)),
+            inventory = arrayOf(
+                CharacterInventoryItem(id = 1, characterId = 1110, itemId = "wand-magic-missiles", equipped = true, isAttuned = true, isIdentified = true, currentUses = 7, item = wandMm),
+                CharacterInventoryItem(id = 2, characterId = 1110, itemId = "armor-vulnerability", equipped = true, isAttuned = true, isIdentified = true, item = armorVuln),
+                CharacterInventoryItem(id = 3, characterId = 1110, itemId = "longbow", equipped = true, item = longbow),
+                CharacterInventoryItem(id = 4, characterId = 1110, itemId = "arrows", quantity = 20, item = arrows)
+            )
+        )
+        // Cast with 3 charges -> Level 3 Magic Missile (5 darts), wand drops 7 -> 4 charges!
+        val wandCast3 = GameEngine.dispatch(
+            wandHero, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "spell", targetId = "item-spell-wand-magic-missiles-magic-missile", slotLevel = 3, diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(2, 3, 4, 1, 2))
+            )
+        )
+        assertEquals(5, wandCast3.lastRollOutcome?.damageParts?.size) // 5 darts!
+        assertEquals(17, wandCast3.lastRollOutcome?.totalDamage) // (2+1)+(3+1)+(4+1)+(1+1)+(2+1)
+        assertEquals(4, wandCast3.character.inventory?.first { it.itemId == "wand-magic-missiles" }?.currentUses)
+        // Strictly block 5-charge cast when only 4 charges remain!
+        val wandBlocked = GameEngine.dispatch(
+            wandCast3.character, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "item-spell-wand-magic-missiles-magic-missile", slotLevel = 5))
+        )
+        assertEquals(false, wandBlocked.lastRollOutcome?.isSuccess)
+        assertEquals(4, wandBlocked.character.inventory?.first { it.itemId == "wand-magic-missiles" }?.currentUses)
+        // Long Rest recharges 1d6+1 (capped at 7), so 4 -> in 6..7!
+        val wandRested = GameEngine.dispatch(wandCast3.character, catalog, GameCommandPayload(type = "LONG_REST"))
+        val rechargedUses = wandRested.character.inventory?.first { it.itemId == "wand-magic-missiles" }?.currentUses ?: 0
+        assertTrue(rechargedUses in 6..7)
+
+        // 4. Armor of Vulnerability: halves Slashing (20 -> 10) and doubles Bludgeoning/Piercing (10 -> 20)!
+        val slashDmg = GameEngine.dispatch(wandHero, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "slashing"))
+        assertEquals(30, slashDmg.character.hpCurrent) // 40 - 10
+        val bludgDmg = GameEngine.dispatch(wandHero, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 10, damageType = "bludgeoning"))
+        assertEquals(20, bludgDmg.character.hpCurrent) // 40 - 20!
+
+        // 5. Optional Ranged Ammunition Auto-Decrement: consumeAmmo=true (20 -> 19), consumeAmmo=false (19 -> 19)!
+        val shotWithAmmo = GameEngine.dispatch(
+            wandHero, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "weapon_attack", targetId = "longbow", consumeAmmo = true, diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(15), physicalDamageRolls = arrayOf(5)))
+        )
+        assertEquals(19, shotWithAmmo.character.inventory?.first { it.itemId == "arrows" }?.quantity)
+        val shotNoAmmo = GameEngine.dispatch(
+            shotWithAmmo.character, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "weapon_attack", targetId = "longbow", consumeAmmo = false, diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(15), physicalDamageRolls = arrayOf(5)))
+        )
+        assertEquals(19, shotNoAmmo.character.inventory?.first { it.itemId == "arrows" }?.quantity)
+    }
 }

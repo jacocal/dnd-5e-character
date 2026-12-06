@@ -1282,7 +1282,17 @@
       "cost": "50 gp",
       "weight": "0.5 lb.",
       "description": "You regain 2d4 + 2 hit points when you drink this potion.",
-      "category": "consumable"
+      "category": "consumable",
+      "mechanics": {
+        "onUseEffects": [
+          {
+            "kind": "heal",
+            "dice": "2d4",
+            "flatAmount": 2,
+            "summary": "Regain 2d4 + 2 Hit Points"
+          }
+        ]
+      }
     },
     {
       "id": "potion-greater-healing",
@@ -1292,7 +1302,17 @@
       "weight": "0.5 lb.",
       "description": "You regain 4d4 + 4 hit points when you drink this potion.",
       "is_magical": true,
-      "category": "consumable"
+      "category": "consumable",
+      "mechanics": {
+        "onUseEffects": [
+          {
+            "kind": "heal",
+            "dice": "4d4",
+            "flatAmount": 4,
+            "summary": "Regain 4d4 + 4 Hit Points"
+          }
+        ]
+      }
     },
     {
       "id": "scroll-identify",
@@ -1302,7 +1322,15 @@
       "weight": "0 lb.",
       "description": "Cast Identify. The spell scroll disintegrates after use.",
       "is_magical": true,
-      "category": "consumable"
+      "category": "consumable",
+      "mechanics": {
+        "onUseEffects": [
+          {
+            "kind": "note",
+            "summary": "Cast Identify (1st-level Divination) — reveals magical properties and curses; scroll disintegrates after use."
+          }
+        ]
+      }
     },
     {
       "id": "wand-magic-missiles",
@@ -1315,7 +1343,19 @@
       "requires_attunement": true,
       "uses": 7,
       "uses_max": 7,
-      "category": "magic_item"
+      "category": "magic_item",
+      "mechanics": {
+        "grantedSpells": [
+          {
+            "spellId": "magic-missile",
+            "spellName": "Magic Missile",
+            "chargeCost": 1,
+            "castAtLevel": 1
+          }
+        ],
+        "rechargeRule": "dawn",
+        "rechargeDice": "1d6+1"
+      }
     },
     {
       "id": "armor-vulnerability",
@@ -1328,7 +1368,7 @@
       "is_cursed": true,
       "true_name": "Armor of Vulnerability",
       "shown_effect": "The armor appears to grant resistance to damage.",
-      "true_effect": "While wearing this armor, you have vulnerability to bludgeoning, piercing, and slashing damage. The armor is cursed and cannot be removed until the curse is broken.",
+      "true_effect": "While wearing this armor, you have resistance to slashing damage and vulnerability to bludgeoning and piercing damage. The armor is cursed and cannot be removed until the curse is broken.",
       "requires_attunement": true,
       "category": "armor",
       "armor_class": 18,
@@ -1337,7 +1377,16 @@
       "strength_requirement": 15,
       "tags": [
         "armor:heavy"
-      ]
+      ],
+      "mechanics": {
+        "resistances": [
+          "slashing"
+        ],
+        "vulnerabilities": [
+          "bludgeoning",
+          "piercing"
+        ]
+      }
     },
     {
       "id": "bag-devouring",
@@ -2173,7 +2222,17 @@
         "consumable",
         "healing",
         "potion"
-      ]
+      ],
+      "mechanics": {
+        "onUseEffects": [
+          {
+            "kind": "heal",
+            "dice": "8d4",
+            "flatAmount": 8,
+            "summary": "Regain 8d4 + 8 Hit Points"
+          }
+        ]
+      }
     },
     {
       "id": "potion-supreme-healing",
@@ -2189,7 +2248,17 @@
         "consumable",
         "healing",
         "potion"
-      ]
+      ],
+      "mechanics": {
+        "onUseEffects": [
+          {
+            "kind": "heal",
+            "dice": "10d4",
+            "flatAmount": 20,
+            "summary": "Regain 10d4 + 20 Hit Points"
+          }
+        ]
+      }
     }
   ]
 }

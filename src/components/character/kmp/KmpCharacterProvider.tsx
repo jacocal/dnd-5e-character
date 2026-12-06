@@ -480,7 +480,8 @@ export function KmpCharacterProvider({
                     smiteVsUndeadOrFiend: request.smiteVsUndeadOrFiend || false,
                     cunningStrikeIds: request.cunningStrikeIds || [],
                     transmutedElement: request.transmutedElement ?? null,
-                    portentDieIndex: request.portentDieIndex ?? null
+                    portentDieIndex: request.portentDieIndex ?? null,
+                    consumeAmmo: request.consumeAmmo || false
                 }
             });
         },
@@ -511,7 +512,8 @@ export function KmpCharacterProvider({
                     smiteVsUndeadOrFiend: request.smiteVsUndeadOrFiend || false,
                     cunningStrikeIds: request.cunningStrikeIds || [],
                     transmutedElement: request.transmutedElement ?? null,
-                    portentDieIndex: request.portentDieIndex ?? null
+                    portentDieIndex: request.portentDieIndex ?? null,
+                    consumeAmmo: request.consumeAmmo || false
                 }
             });
             if (result?.lastRollOutcome) {
