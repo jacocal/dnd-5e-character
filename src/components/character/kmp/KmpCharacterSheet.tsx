@@ -33,7 +33,7 @@ import {
     DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
     ArrowLeft,
     Moon,
@@ -607,14 +607,14 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                             </div>
                         )}
 
-                        {/* TAB 4: Character (XP/Level Up, Quests, Rules Cheat Sheet, Features/Triggers & Bio) */}
+                        {/* TAB 4: Character (XP/Level Up + Segmented Features / Triggers / Quests & Bio) */}
                         {activeTab === "character" && (
                             <div className="space-y-4 animate-in fade-in duration-150">
                                 {/* Progression & Character Tools Bar */}
                                 <div className="bg-card p-4 rounded-2xl shadow-xs border border-border space-y-3">
                                     <div className="flex items-center justify-between gap-2 flex-wrap">
                                         <h2 className="text-[11px] font-semibold uppercase text-muted-foreground tracking-wider">
-                                            Progression, Quests &amp; Reference
+                                            Progression &amp; Reference
                                         </h2>
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <KmpQuestLog
@@ -628,12 +628,32 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                                     <ExperienceBar />
                                 </div>
 
-                                <div className="bg-card p-5 rounded-2xl shadow-xs border border-border">
-                                    <KmpFeaturesTab />
-                                </div>
+                                <div className="bg-card p-4 rounded-2xl shadow-xs border border-border">
+                                    <Tabs defaultValue="features" className="w-full space-y-4">
+                                        <TabsList className="w-full grid grid-cols-3 bg-muted/60">
+                                            <TabsTrigger value="features" className="text-xs">
+                                                Features &amp; Choices
+                                            </TabsTrigger>
+                                            <TabsTrigger value="triggers" className="text-xs">
+                                                Rules &amp; Triggers
+                                            </TabsTrigger>
+                                            <TabsTrigger value="bio" className="text-xs">
+                                                Notes &amp; Bio
+                                            </TabsTrigger>
+                                        </TabsList>
 
-                                <div className="bg-card p-5 rounded-2xl shadow-xs border border-border">
-                                    <BioTab />
+                                        <TabsContent value="features" className="mt-0">
+                                            <KmpFeaturesTab section="features" />
+                                        </TabsContent>
+
+                                        <TabsContent value="triggers" className="mt-0">
+                                            <KmpFeaturesTab section="triggers" />
+                                        </TabsContent>
+
+                                        <TabsContent value="bio" className="mt-0">
+                                            <BioTab />
+                                        </TabsContent>
+                                    </Tabs>
                                 </div>
                             </div>
                         )}

@@ -11,19 +11,16 @@ export function KmpSpellSlotsTracker() {
 
     if (!character || !resolvedSlots) return null;
 
-    const maxSpellSlots = resolvedSlots.slots;
-    const usedSpellSlots = character.usedSpellSlots?.slots || {};
-
-    // Pact Magic
-    // Pact Magic
-    const pactSlotsCount = resolvedSlots.pactSlots;
-    const pactSlotLevel = resolvedSlots.pactSlotLevel;
-    const usedPactSlots = character.usedPactSlots;
+    const maxSpellSlots = resolvedSlots.slots || {};
+    const pactSlotsCount = resolvedSlots.pactSlots ?? 0;
+    const pactSlotLevel = resolvedSlots.pactSlotLevel ?? 0;
+    const usedPactSlots = character.usedPactSlots ?? 0;
 
     const slotLevels = Object.keys(maxSpellSlots)
         .map(Number)
         .filter((lvl) => lvl > 0 && ((maxSpellSlots as any)[lvl] || 0) > 0)
         .sort((a, b) => a - b);
+
     const hasSpellSlots = slotLevels.length > 0;
     const hasPactSlots = pactSlotsCount > 0;
     const freeCastSlots = (state?.spellGrantSlots || []).filter(
@@ -33,172 +30,145 @@ export function KmpSpellSlotsTracker() {
 
     if (!hasSpellSlots && !hasPactSlots && !hasFreeCasts) return null;
 
-    const handleConsumeResult = (lvl: number) => {
-        viewModel?.consumeSpellSlot(lvl);
-    };
-
-    const handleRestoreResult = (lvl: number) => {
-        viewModel?.restoreSpellSlot(lvl);
-    };
-
     return (
-        <div className="bg-slate-50 dark:bg-slate-900/50 p-4 rounded-lg border border-slate-200 dark:border-slate-800 mb-4">
-            {/* Standard Spell Slots (Long Rest Recovery) */}
+        <div className="rounded-xl bg-muted/40 border border-border px-3 py-2.5 space-y-2.5">
+            {/* Standard Spell Slots (Long Rest) */}
             {hasSpellSlots && (
-                <>
-                    <div className="flex items-center gap-2 mb-3">
-                        <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                            Spell Slots
-                        </h3>
-                        <span className="text-[10px] text-slate-400 italic">(Long Rest)</span>
-                    </div>
-
-                    <div className="flex flex-wrap gap-4">
-                        {slotLevels.map(lvl => {
-                            const total = maxSpellSlots[lvl.toString()] || 0;
-                            // Check usedSpellSlots mapping - it is Map<String, Int> coming from KMP
-                            // but in JS it might be an object or a Map depending on Kotlin transpilation.
-                            // Assuming object based on JSON serialization.
-                            // However, SpellSlotMap.slots is a Map. In JS it might be an object if localized.
-                            // Let's assume standard object access since it's likely serialized. 
-                            // If it's a Kotlin Map in JS, we need `get`.
-                            // But `state` comes from `useKmpCharacter` which wraps the JS Export.
-                            // `SpellSlotMap` has a `get(level)` method exported.
-
-                            // Check if `usedSpellSlots` is the class instance or raw data.
-                            // It's likely the class instance since we use the KMP object.
-                            // Let's try to access `.slots` safely or use the `.get()` method if available.
-                            // Actually, in `KmpCharacterProvider`, we just pass the object through.
-                            // `Character` export has `usedSpellSlots: SpellSlotMap?`.
-                            // `SpellSlotMap` has `get(level: Int)`.
-
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Slots · LR
+                    </span>
+                    <div className="flex flex-wrap items-center gap-3">
+                        {slotLevels.map((lvl) => {
+                            const total = (maxSpellSlots as any)[lvl.toString()] || 0;
                             const used = character.usedSpellSlots?.get
-                                ? character.usedSpellSlots.get(lvl) // Use exported method if available
-                                : (character.usedSpellSlots?.slots as any)?.[lvl.toString()] || 0; // Fallback
+                                ? character.usedSpellSlots.get(lvl)
+                                : (character.usedSpellSlots?.slots as any)?.[lvl.toString()] || 0;
+                            const remaining = Math.max(0, total - used);
 
                             return (
-                                <div key={lvl} className="flex flex-col items-center">
-                                    <div className="flex gap-1.5 sm:gap-1 mb-1">
+                                <div
+                                    key={lvl}
+                                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-background/80 border border-border/80"
+                                >
+                                    <span className="text-[10px] font-mono font-bold text-muted-foreground">
+                                        L{lvl}
+                                    </span>
+                                    <div className="flex items-center gap-1">
                                         {Array.from({ length: total }).map((_, i) => {
-                                            const isChecked = i < used;
-
+                                            const isAvailable = i < remaining;
                                             return (
                                                 <button
                                                     key={i}
                                                     type="button"
                                                     onClick={() => {
-                                                        if (isChecked) handleRestoreResult(lvl);
-                                                        else handleConsumeResult(lvl);
+                                                        if (isAvailable) viewModel?.consumeSpellSlot(lvl);
+                                                        else viewModel?.restoreSpellSlot(lvl);
                                                     }}
-                                                    className="p-1.5 -m-1 sm:p-0.5 sm:-m-0.5 inline-flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                                                    title={isChecked ? "Recover Slot" : "Use Slot"}
-                                                    aria-label={`Level ${lvl} spell slot ${i + 1}: ${isChecked ? "used, tap to recover" : "available, tap to spend"}`}
-                                                >
-                                                    <span
-                                                        className={cn(
-                                                            "w-4 h-4 sm:w-3 sm:h-3 rounded-full border transition-all block",
-                                                            isChecked
-                                                                ? "bg-slate-300 dark:bg-slate-700 border-slate-400" // Used (Dimmed)
-                                                                : "bg-indigo-500 border-indigo-600 shadow-sm hover:scale-110" // Available (Bright)
-                                                        )}
-                                                    />
-                                                </button>
+                                                    title={
+                                                        isAvailable
+                                                            ? `Spend Level ${lvl} slot`
+                                                            : `Restore Level ${lvl} slot`
+                                                    }
+                                                    aria-label={`Level ${lvl} slot ${i + 1}: ${isAvailable ? "available" : "used"}`}
+                                                    className={cn(
+                                                        "w-3 h-3 rounded-full border transition-all",
+                                                        isAvailable
+                                                            ? "bg-indigo-600 border-indigo-500 hover:bg-indigo-500 hover:scale-110"
+                                                            : "bg-transparent border-muted-foreground/35 hover:border-indigo-400"
+                                                    )}
+                                                />
                                             );
                                         })}
                                     </div>
-                                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                                        Lvl {lvl}{" "}
-                                        <span className="font-bold text-indigo-600 dark:text-indigo-400">
-                                            {Math.max(0, total - used)}/{total}
-                                        </span>
-                                    </div>
+                                    <span className="text-[10px] font-mono tabular-nums font-semibold text-foreground/80 ml-0.5">
+                                        {remaining}/{total}
+                                    </span>
                                 </div>
                             );
                         })}
                     </div>
-                </>
+                </div>
             )}
 
-            {/* Pact Magic Slots (Short Rest Recovery) */}
+            {/* Pact Magic Slots (Short Rest) */}
             {hasPactSlots && (
-                <>
-                    {hasSpellSlots && <div className="border-t border-slate-200 dark:border-slate-700 my-4" />}
-
-                    <div className="flex items-center gap-2 mb-3">
-                        <h3 className="text-xs font-bold text-purple-500 uppercase tracking-wider">
-                            Pact Slots
-                        </h3>
-                        <span className="text-[10px] text-purple-400 italic">(Short Rest)</span>
-                        <span className="text-[10px] text-slate-400 font-mono ml-auto">
-                            Lvl {pactSlotLevel}
+                <div
+                    className={cn(
+                        "flex flex-wrap items-center gap-3",
+                        hasSpellSlots && "pt-2 border-t border-border/60"
+                    )}
+                >
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-400">
+                        Pact · SR
+                    </span>
+                    <div className="inline-flex items-center gap-2 px-2 py-1 rounded-lg bg-purple-500/10 border border-purple-500/25">
+                        <span className="text-[10px] font-mono font-bold text-purple-700 dark:text-purple-300">
+                            L{pactSlotLevel}
                         </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                        <div className="flex gap-1">
+                        <div className="flex items-center gap-1">
                             {Array.from({ length: pactSlotsCount }).map((_, i) => {
-                                const isChecked = i < usedPactSlots;
-
+                                const remainingPact = Math.max(0, pactSlotsCount - usedPactSlots);
+                                const isAvailable = i < remainingPact;
                                 return (
                                     <button
                                         key={i}
+                                        type="button"
                                         onClick={() => {
-                                            if (isChecked) viewModel?.restorePactSlot();
-                                            else viewModel?.consumePactSlot();
+                                            if (isAvailable) viewModel?.consumePactSlot();
+                                            else viewModel?.restorePactSlot();
                                         }}
+                                        title={isAvailable ? "Spend Pact Slot" : "Restore Pact Slot"}
+                                        aria-label={`Pact slot ${i + 1}: ${isAvailable ? "available" : "used"}`}
                                         className={cn(
-                                            "w-4 h-4 rounded-full border-2 transition-all",
-                                            isChecked
-                                                ? "bg-slate-300 dark:bg-slate-700 border-purple-400/50" // Used
-                                                : "bg-purple-500 border-purple-600 shadow-md hover:scale-110" // Available
+                                            "w-3 h-3 rounded-full border transition-all",
+                                            isAvailable
+                                                ? "bg-purple-600 border-purple-500 hover:bg-purple-500 hover:scale-110"
+                                                : "bg-transparent border-purple-400/45 hover:border-purple-400"
                                         )}
-                                        title={isChecked ? "Recover Pact Slot" : "Use Pact Slot"}
                                     />
                                 );
                             })}
                         </div>
-                        <span className="text-xs text-slate-400">
-                            {pactSlotsCount - usedPactSlots} / {pactSlotsCount}
+                        <span className="text-[10px] font-mono tabular-nums font-semibold text-purple-700 dark:text-purple-300">
+                            {Math.max(0, pactSlotsCount - usedPactSlots)}/{pactSlotsCount}
                         </span>
                     </div>
-                </>
+                </div>
             )}
 
-            {/* 1/Long Rest Free Cast Grants (e.g., Magic Initiate, Fey Touched, Mystic Arcanum) */}
+            {/* 1/Long Rest Free Cast Grants */}
             {hasFreeCasts && (
-                <>
-                    {(hasSpellSlots || hasPactSlots) && (
-                        <div className="border-t border-slate-200 dark:border-slate-700 my-3" />
+                <div
+                    className={cn(
+                        "flex flex-wrap items-center gap-1.5",
+                        (hasSpellSlots || hasPactSlots) && "pt-2 border-t border-border/60"
                     )}
-                    <div className="flex items-center flex-wrap gap-2">
-                        <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-                            Free Casts (1/LR):
-                        </span>
-                        {freeCastSlots.map((slot: any) => (
+                >
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mr-1">
+                        Free (1/LR)
+                    </span>
+                    {freeCastSlots.map((slot: any) => (
+                        <span
+                            key={slot.slotId}
+                            title={slot.sourceName}
+                            className={cn(
+                                "inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border font-medium",
+                                slot.freeCastUsed
+                                    ? "bg-muted/60 border-border text-muted-foreground line-through"
+                                    : "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
+                            )}
+                        >
                             <span
-                                key={slot.slotId}
                                 className={cn(
-                                    "inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full border font-medium",
-                                    slot.freeCastUsed
-                                        ? "bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-400 line-through"
-                                        : "bg-emerald-50 dark:bg-emerald-950/50 border-emerald-400/60 dark:border-emerald-600/60 text-emerald-700 dark:text-emerald-300"
+                                    "w-1.5 h-1.5 rounded-full",
+                                    slot.freeCastUsed ? "bg-muted-foreground/50" : "bg-emerald-500"
                                 )}
-                                title={slot.sourceName}
-                            >
-                                <span
-                                    className={cn(
-                                        "w-2 h-2 rounded-full",
-                                        slot.freeCastUsed ? "bg-slate-400" : "bg-emerald-500"
-                                    )}
-                                />
-                                {slot.selectedSpellName || slot.selectedSpellId}
-                                <span className="text-[9px] opacity-80">
-                                    ({slot.freeCastUsed ? "Used" : "Ready"})
-                                </span>
-                            </span>
-                        ))}
-                    </div>
-                </>
+                            />
+                            {slot.selectedSpellName || slot.selectedSpellId}
+                        </span>
+                    ))}
+                </div>
             )}
         </div>
     );

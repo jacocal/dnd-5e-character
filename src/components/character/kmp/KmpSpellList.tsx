@@ -4,47 +4,67 @@ import React, { useState } from "react";
 import { useKmpCharacter } from "@/components/character/kmp/KmpCharacterProvider";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import {
     Select,
     SelectContent,
     SelectItem,
     SelectTrigger,
-    SelectValue,
+    SelectValue
 } from "@/components/ui/select";
 import {
-    Scroll,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetHeader,
+    SheetTitle
+} from "@/components/ui/sheet";
+import {
     BookOpen,
-    Flame,
-    ChevronDown,
-    ChevronUp,
-    Trash2,
-    Focus,
-    X,
-    Shield,
-    Dices,
-    Sparkles,
-    Lock,
-    RefreshCw,
     CheckCircle2,
+    ChevronDown,
+    Lock,
+    MoreHorizontal,
     Plus,
+    RefreshCw,
     Search,
-    Zap
+    Shield,
+    SlidersHorizontal,
+    Sparkles,
+    Trash2,
+    X
 } from "lucide-react";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getSchoolName, formatDuration } from "@/lib/format-description";
 import { KmpAddContentDialog } from "./KmpAddContentDialog";
 import { KmpSpellSlotsTracker } from "./KmpSpellSlotsTracker";
 
+interface ReadySpellItem {
+    key: string;
+    spell: any;
+    level: number;
+    kind: "class" | "fixed" | "choice" | "ritual_only";
+    isRitual: boolean;
+    sourceLabel?: string;
+    freeCastReady: boolean;
+}
+
 export function KmpSpellList() {
     const { viewModel, state, catalog, openRollComposer, executeInstantRoll } = useKmpCharacter();
-    const [selectedFilter, setSelectedFilter] = useState<string>("all");
+    const [readyFilter, setReadyFilter] = useState<string>("all");
     const [searchQuery, setSearchQuery] = useState<string>("");
     const [expandedSpells, setExpandedSpells] = useState<Set<string>>(new Set());
+
+    // Slide-over "Prepare & Manage Spells" Drawer state
+    const [prepDrawerOpen, setPrepDrawerOpen] = useState(false);
+    const [prepFilter, setPrepFilter] = useState<"all" | "prepared" | "unprepared">("all");
+    const [prepSearch, setPrepSearch] = useState("");
     const [editingGrantSlotId, setEditingGrantSlotId] = useState<string | null>(null);
 
-    if (!state || !state.resolvedSpells) return <div>Loading Spells...</div>;
+    if (!state || !state.resolvedSpells) {
+        return <div className="text-sm text-muted-foreground p-4">Loading Spells...</div>;
+    }
 
     const spells = [...state.resolvedSpells].sort((a: any, b: any) => {
         const lvlDiff = (a.spell?.level ?? 0) - (b.spell?.level ?? 0);
@@ -52,66 +72,67 @@ export function KmpSpellList() {
         return (a.spell?.name || "").localeCompare(b.spell?.name || "");
     });
 
-    const concentratingSpell = spells.find((s: any) => s.isConcentrating);
     const grantSlots: any[] = state.spellGrantSlots || [];
     const allCatalogSpells: any[] = catalog?.spells || state.availableClassSpells || [];
 
-    // Separate spells into:
-    // 1) Fixed Grants (Subclass / Species Locked)
-    // 2) Player-Choice Grants (Feat / Species Swappable)
-    // 3) Class Cantrips & Leveled Spells (Prepared Today vs Unprepared in Spellbook/List)
     const fixedGrantedSpells = spells.filter((s: any) => s.source?.endsWith("_fixed"));
     const choiceGrantedSpells = spells.filter((s: any) => s.source?.startsWith("choice:"));
     const classOrSpellbookSpells = spells.filter(
         (s: any) => !s.source?.endsWith("_fixed") && !s.source?.startsWith("choice:")
     );
 
-    const knownCantripsCount = state.knownCantripsCount ?? classOrSpellbookSpells.filter((s: any) => s.spell?.level === 0).length;
+    const knownCantripsCount =
+        state.knownCantripsCount ?? classOrSpellbookSpells.filter((s: any) => s.spell?.level === 0).length;
     const maxCantrips = state.maxCantrips ?? 0;
-    const preparedCount = state.preparedSpellsCount ?? classOrSpellbookSpells.filter((s: any) => s.spell?.level > 0 && s.prepared).length;
+    const preparedCount =
+        state.preparedSpellsCount ??
+        classOrSpellbookSpells.filter((s: any) => s.spell?.level > 0 && s.prepared).length;
     const maxPrepared = state.maxPreparedSpells ?? 0;
     const isPrepCapReached = maxPrepared > 0 && preparedCount >= maxPrepared;
+    const pendingGrantCount = grantSlots.filter((g: any) => !g.selectedSpellId).length;
 
-    const toggleExpand = (spellId: string) => {
+    const toggleExpand = (key: string) => {
         setExpandedSpells((prev) => {
-            const newSet = new Set(prev);
-            if (newSet.has(spellId)) newSet.delete(spellId);
-            else newSet.add(spellId);
-            return newSet;
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
         });
     };
-
-    const hasStats = state.resolvedSpellcastingStats && state.resolvedSpellcastingStats.length > 0;
 
     const getDefaultSpellRiderIds = (spellId: string): string[] => {
         const matchedAct = (state.actions || []).find((a: any) => a.id === spellId);
         const riders: any[] = matchedAct?.eligibleRiders || [];
-        return riders
-            .filter((r) => !r.consumesSlotLevel && !r.consumesResourceId)
-            .map((r) => r.id);
+        return riders.filter((r) => !r.consumesSlotLevel && !r.consumesResourceId).map((r) => r.id);
     };
 
     const primarySpellStat = (state.resolvedSpellcastingStats || [])[0];
-    const getSpellMechanicsBadge = (spell: any): string | null => {
-        if (!spell?.mechanics) return null;
-        const m = spell.mechanics;
-        const parts: string[] = [];
+    const getSpellSummaryNumbers = (spell: any): { primary?: string; secondary?: string; secondaryLabel?: string } => {
+        const m = spell?.mechanics;
+        if (!m) return {};
+        let primary: string | undefined;
+        let secondary: string | undefined;
+        let secondaryLabel: string | undefined;
+
         if (m.attackType && m.attackType !== "none") {
             const atkBonus = primarySpellStat?.attackBonus ?? 0;
-            parts.push(`${atkBonus >= 0 ? `+${atkBonus}` : atkBonus} Hit`);
+            primary = atkBonus >= 0 ? `+${atkBonus}` : `${atkBonus}`;
         } else if (m.saveAbility) {
             const dc = primarySpellStat?.saveDC ?? 13;
-            parts.push(`${m.saveAbility.toUpperCase()} DC ${dc}`);
+            primary = `DC ${dc} ${String(m.saveAbility).toUpperCase().slice(0, 3)}`;
         }
+
         if (m.damage && m.damage.length > 0) {
-            const d0 = m.damage[0];
-            parts.push(`${d0.dice} ${d0.type}`);
+            secondary = m.damage[0].dice;
+            secondaryLabel = m.damage[0].type;
         } else if (m.healing?.dice) {
-            parts.push(`${m.healing.dice} Heal`);
+            secondary = m.healing.dice;
+            secondaryLabel = "heal";
         } else if (m.appliesModifiers && m.appliesModifiers.length > 0) {
-            parts.push("Buff");
+            secondaryLabel = "buff";
         }
-        return parts.length > 0 ? parts.join(" • ") : null;
+
+        return { primary, secondary, secondaryLabel };
     };
 
     const formatSpellComponents = (components: any): string | null => {
@@ -121,460 +142,645 @@ export function KmpSpellList() {
         if (components.v) parts.push("V");
         if (components.s) parts.push("S");
         if (components.m) {
-            parts.push(
-                components.material_description
-                    ? `M (${components.material_description})`
-                    : "M"
-            );
+            parts.push(components.material_description ? `M (${components.material_description})` : "M");
         }
         return parts.length > 0 ? parts.join(", ") : null;
     };
 
-    // Group class/spellbook spells by level
+    // Build unified "Ready to Cast" list (Prepared + Cantrips + Fixed Grants + Chosen Grants + Unprepared Rituals)
+    const readyItems: ReadySpellItem[] = [];
+    const seenReadySpellIds = new Set<string>();
+
+    // 1) Chosen Grants
+    for (const slot of grantSlots) {
+        const boundEntry = choiceGrantedSpells.find((s: any) => s.source === `choice:${slot.slotId}`);
+        const boundSpell =
+            boundEntry?.spell ||
+            (slot.selectedSpellId ? allCatalogSpells.find((sp: any) => sp.id === slot.selectedSpellId) : null);
+        if (!boundSpell) continue;
+        seenReadySpellIds.add(boundSpell.id);
+        readyItems.push({
+            key: `choice:${slot.slotId}:${boundSpell.id}`,
+            spell: boundSpell,
+            level: boundSpell.level ?? slot.spellLevel ?? 0,
+            kind: "choice",
+            isRitual: !!(boundEntry?.isRitual || boundSpell.isRitual),
+            sourceLabel: slot.sourceName || "Always",
+            freeCastReady: !!(slot.grantsFreeCastPerLongRest && !slot.freeCastUsed)
+        });
+    }
+
+    // 2) Fixed Subclass/Species Grants
+    for (const entry of fixedGrantedSpells) {
+        const sp = entry.spell;
+        if (!sp || seenReadySpellIds.has(sp.id)) continue;
+        seenReadySpellIds.add(sp.id);
+        readyItems.push({
+            key: `fixed:${sp.id}`,
+            spell: sp,
+            level: sp.level ?? 0,
+            kind: "fixed",
+            isRitual: !!(entry.isRitual || sp.isRitual),
+            sourceLabel: entry.source === "subclass_fixed" ? "Subclass" : "Species",
+            freeCastReady: false
+        });
+    }
+
+    // 3) Prepared Class Spells, Cantrips, and Unprepared Rituals
+    for (const entry of classOrSpellbookSpells) {
+        const sp = entry.spell;
+        if (!sp) continue;
+        const lvl = sp.level ?? 0;
+        const isPrepared = lvl === 0 || entry.prepared === true;
+        const isRitualOnly = !isPrepared && !!(entry.isRitual || sp.isRitual);
+        if (!isPrepared && !isRitualOnly) continue;
+        if (seenReadySpellIds.has(sp.id)) continue;
+        seenReadySpellIds.add(sp.id);
+        readyItems.push({
+            key: `class:${sp.id}`,
+            spell: sp,
+            level: lvl,
+            kind: isRitualOnly ? "ritual_only" : "class",
+            isRitual: !!(entry.isRitual || sp.isRitual),
+            freeCastReady: false
+        });
+    }
+
+    // Filter Ready-to-Cast list
     const qLower = searchQuery.trim().toLowerCase();
-    const filteredClassSpells = classOrSpellbookSpells.filter((entry: any) => {
+    const filteredReady = readyItems
+        .filter((item) => {
+            const sp = item.spell;
+            const ct = String(sp.castingTime || "").toLowerCase();
+            if (qLower) {
+                const matchName = String(sp.name || "").toLowerCase().includes(qLower);
+                const matchSchool = String(sp.school || "").toLowerCase().includes(qLower);
+                const matchDesc = String(sp.description || "").toLowerCase().includes(qLower);
+                if (!matchName && !matchSchool && !matchDesc) return false;
+            }
+            if (readyFilter === "all") return true;
+            if (readyFilter === "action")
+                return ct.includes("action") && !ct.includes("bonus") && !ct.includes("reaction");
+            if (readyFilter === "bonus") return ct.includes("bonus");
+            if (readyFilter === "reaction") return ct.includes("reaction");
+            if (readyFilter === "concentration") return !!sp.isConcentration;
+            if (readyFilter === "ritual") return item.isRitual;
+            return true;
+        })
+        .sort((a, b) => a.level - b.level || String(a.spell.name).localeCompare(String(b.spell.name)));
+
+    const readyByLevel: Record<number, ReadySpellItem[]> = {};
+    for (const item of filteredReady) {
+        if (!readyByLevel[item.level]) readyByLevel[item.level] = [];
+        readyByLevel[item.level].push(item);
+    }
+    const readyLevels = Object.keys(readyByLevel).map(Number).sort((a, b) => a - b);
+
+    // Filter Drawer Spellbook list
+    const prepQLower = prepSearch.trim().toLowerCase();
+    const drawerClassSpells = classOrSpellbookSpells.filter((entry: any) => {
         const sp = entry.spell || {};
         const lvl = sp.level ?? 0;
-        const ct = (sp.castingTime || "").toLowerCase();
-
-        if (qLower) {
-            const matchName = (sp.name || "").toLowerCase().includes(qLower);
-            const matchSchool = (sp.school || "").toLowerCase().includes(qLower);
-            const matchDesc = (sp.description || "").toLowerCase().includes(qLower);
-            if (!matchName && !matchSchool && !matchDesc) return false;
-        }
-
-        if (selectedFilter === "all") return true;
-        if (selectedFilter === "prepared") return lvl === 0 || entry.prepared;
-        if (selectedFilter === "unprepared") return lvl > 0 && !entry.prepared;
-        if (selectedFilter === "action") return ct.includes("action") && !ct.includes("bonus") && !ct.includes("reaction");
-        if (selectedFilter === "bonus") return ct.includes("bonus");
-        if (selectedFilter === "reaction") return ct.includes("reaction");
-        if (selectedFilter === "concentration") return !!sp.isConcentration;
-        if (selectedFilter === "ritual") return !!(entry.isRitual || sp.isRitual);
-        return String(lvl) === selectedFilter;
+        if (prepQLower && !String(sp.name || "").toLowerCase().includes(prepQLower)) return false;
+        if (prepFilter === "prepared") return lvl === 0 || entry.prepared;
+        if (prepFilter === "unprepared") return lvl > 0 && !entry.prepared;
+        return true;
     });
+    const drawerByLevel: Record<number, any[]> = {};
+    for (const entry of drawerClassSpells) {
+        const lvl = entry.spell?.level ?? 0;
+        if (!drawerByLevel[lvl]) drawerByLevel[lvl] = [];
+        drawerByLevel[lvl].push(entry);
+    }
+    const drawerLevels = Object.keys(drawerByLevel).map(Number).sort((a, b) => a - b);
 
-    const spellsByLevel: Record<number, any[]> = {};
-    filteredClassSpells.forEach((entry: any) => {
-        const level = entry.spell.level;
-        if (!spellsByLevel[level]) spellsByLevel[level] = [];
-        spellsByLevel[level].push(entry);
-    });
-    const levels = Object.keys(spellsByLevel).map(Number).sort((a, b) => a - b);
+    const spellStats: any[] = state.resolvedSpellcastingStats || [];
 
     return (
         <TooltipProvider delayDuration={200} skipDelayDuration={100}>
-            <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
-                {/* Top Header & Total Preparation Summary Bar */}
-                <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-3">
+            <div className="bg-card rounded-2xl shadow-xs border border-border overflow-hidden">
+                {/* Top Calm Spellcasting Strip */}
+                <div className="p-4 border-b border-border/70 space-y-3">
                     <div className="flex items-center justify-between flex-wrap gap-2">
-                        <div className="flex items-center gap-2">
-                            <Flame className="w-5 h-5 text-orange-500" />
-                            <div>
-                                <h3 className="text-sm font-bold uppercase text-slate-800 dark:text-slate-100">
-                                    Spellbook & Daily Preparation
-                                </h3>
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    Adding a spell to your Spellbook does not auto-prepare it. Prepare up to your total daily limit across all spell levels.
-                                </p>
-                            </div>
-                        </div>
-                        <KmpAddContentDialog
-                            type="spell"
-                            trigger={
-                                <Button size="sm" variant="outline" className="gap-1.5 text-xs">
-                                    <Plus className="w-3.5 h-3.5" />
-                                    Add to Spellbook
-                                </Button>
-                            }
-                        />
-                    </div>
-
-                    {/* Preparation Pools (Total Across All Levels, Not Per Level!) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        {/* Total Prepared Pool */}
-                        <div
-                            className={cn(
-                                "p-2.5 rounded-lg border flex items-center justify-between",
-                                isPrepCapReached
-                                    ? "bg-blue-50/60 dark:bg-blue-950/30 border-blue-300 dark:border-blue-800"
-                                    : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800"
-                            )}
-                        >
-                            <div>
-                                <div className="text-[10px] font-bold uppercase text-slate-400">
-                                    Total Prepared (Lvl 1–9)
-                                </div>
-                                <div className="text-[10px] text-slate-500">
-                                    Pool across all spell levels
-                                </div>
-                            </div>
-                            <div className="text-right">
-                                <span className="text-lg font-black font-mono text-blue-600 dark:text-blue-400">
-                                    {preparedCount} / {maxPrepared}
-                                </span>
-                            </div>
-                        </div>
-
-                        {/* Class Cantrips Known Pool */}
-                        <div className="p-2.5 rounded-lg border bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                            <div>
-                                <div className="text-[10px] font-bold uppercase text-slate-400">
-                                    Class Cantrips Known
-                                </div>
-                                <div className="text-[10px] text-slate-500">
-                                    At-will level 0 spells
-                                </div>
-                            </div>
-                            <div className="text-right">
-                                <span className="text-lg font-black font-mono text-indigo-600 dark:text-indigo-400">
-                                    {knownCantripsCount} / {maxCantrips}
-                                </span>
-                            </div>
-                        </div>
-
-                        {/* Bonus Always-Prepared Grants */}
-                        <div className="p-2.5 rounded-lg border bg-amber-50/40 dark:bg-amber-950/20 border-amber-200/70 dark:border-amber-800/50 flex items-center justify-between">
-                            <div>
-                                <div className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">
-                                    Granted Always-Prepared
-                                </div>
-                                <div className="text-[10px] text-slate-500">
-                                    Free bonus (0 prep cost)
-                                </div>
-                            </div>
-                            <div className="text-right">
-                                <span className="text-lg font-black font-mono text-amber-600 dark:text-amber-400">
-                                    +{fixedGrantedSpells.length + choiceGrantedSpells.length}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Spellcasting Stats & Spell Slots */}
-                    {hasStats && (
-                        <div className="grid grid-cols-1 gap-2">
-                            {state.resolvedSpellcastingStats.map((stat: any) => (
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                Ready to Cast
+                            </h2>
+                            {spellStats.map((stat: any) => (
                                 <div
                                     key={stat.classId}
-                                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 flex items-center justify-between shadow-sm"
+                                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-muted/60 border border-border/80 text-xs"
                                 >
-                                    <div className="flex items-center gap-2">
-                                        <Badge variant="outline" className="text-[10px] uppercase font-bold">
-                                            {stat.className}
-                                        </Badge>
-                                        <span className="text-xs text-slate-500 font-mono">
-                                            Spellcasting Ability: <strong>{stat.ability}</strong>
-                                        </span>
-                                    </div>
-                                    <div className="flex gap-5">
-                                        <div className="text-center">
-                                            <div className="text-[9px] text-slate-400 uppercase font-bold">Ability Mod</div>
-                                            <div className="text-sm font-bold font-mono text-slate-700 dark:text-slate-200">
-                                                {stat.modifier >= 0 ? `+${stat.modifier}` : stat.modifier}
-                                            </div>
-                                        </div>
-                                        <div className="text-center">
-                                            <div className="text-[9px] text-slate-400 uppercase font-bold">Save DC</div>
-                                            <div className="text-sm font-bold font-mono text-purple-600 dark:text-purple-400">
-                                                {stat.saveDC}
-                                            </div>
-                                        </div>
-                                        <div className="text-center">
-                                            <div className="text-[9px] text-slate-400 uppercase font-bold">Spell Attack</div>
-                                            <div className="text-sm font-bold font-mono text-indigo-600 dark:text-indigo-400">
-                                                +{stat.attackBonus}
-                                            </div>
-                                        </div>
-                                    </div>
+                                    <span className="font-semibold text-foreground">{stat.className}</span>
+                                    <span className="text-muted-foreground">·</span>
+                                    <span className="text-muted-foreground">
+                                        DC{" "}
+                                        <strong className="font-mono tabular-nums text-purple-600 dark:text-purple-400">
+                                            {stat.saveDC}
+                                        </strong>
+                                    </span>
+                                    <span className="text-muted-foreground">
+                                        Atk{" "}
+                                        <strong className="font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                                            +{stat.attackBonus}
+                                        </strong>
+                                    </span>
                                 </div>
                             ))}
                         </div>
+
+                        {/* Slide-Over Preparation Drawer Trigger */}
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setPrepDrawerOpen(true)}
+                            className="h-8 gap-1.5 text-xs font-medium"
+                        >
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-500" />
+                            <span>Prepare &amp; Manage</span>
+                            {maxPrepared > 0 && (
+                                <Badge variant="secondary" className="font-mono tabular-nums text-[10px] h-4 px-1.5">
+                                    {preparedCount}/{maxPrepared}
+                                </Badge>
+                            )}
+                            {pendingGrantCount > 0 && (
+                                <Badge className="bg-amber-500 text-slate-950 font-mono text-[10px] h-4 px-1.5">
+                                    {pendingGrantCount}
+                                </Badge>
+                            )}
+                        </Button>
+                    </div>
+
+                    {/* Interactive Spell Slots & Free Casts Bar */}
+                    <KmpSpellSlotsTracker />
+
+                    {/* Unchosen Grant Slots Callout */}
+                    {pendingGrantCount > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setPrepDrawerOpen(true)}
+                            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/35 text-xs text-amber-800 dark:text-amber-200 hover:bg-amber-500/15 transition-colors text-left"
+                        >
+                            <span className="flex items-center gap-2 font-medium">
+                                <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                {pendingGrantCount} Feat or Lineage spell choice{pendingGrantCount > 1 ? "s" : ""} ready to pick
+                            </span>
+                            <span className="font-semibold underline shrink-0">Choose →</span>
+                        </button>
                     )}
 
-                    {concentratingSpell && (
-                        <div className="bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 p-2.5 rounded-lg flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                                <Focus className="h-4 w-4 text-purple-600 dark:text-purple-400 animate-pulse" />
-                                <span className="text-xs font-medium text-purple-700 dark:text-purple-300">
-                                    Active Concentration: <strong>{concentratingSpell.spell.name}</strong>
-                                </span>
-                            </div>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-6 px-2 text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400"
-                                onClick={() =>
-                                    viewModel?.setConcentration(
-                                        concentratingSpell.spell.id,
-                                        concentratingSpell.spell.name
-                                    )
-                                }
-                            >
-                                <X size={12} className="mr-1" /> Drop
-                            </Button>
+                    {/* Armor Proficiency Cast Warning */}
+                    {state.hasArmorPenalty && (
+                        <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 px-3 py-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
+                            <Shield className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
+                            <span>
+                                <strong>Armor Penalty:</strong> Wearing non-proficient armor prevents spellcasting.
+                            </span>
                         </div>
                     )}
 
-                    <KmpSpellSlotsTracker />
+                    {/* Search + Action Economy Filter Pills */}
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <div className="relative flex-1">
+                            <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <Input
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="Filter ready spells..."
+                                className="h-8 pl-8 pr-7 text-xs bg-background/60"
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchQuery("")}
+                                    aria-label="Clear spell search"
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                >
+                                    <X className="w-3.5 h-3.5" />
+                                </button>
+                            )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1">
+                            {[
+                                { id: "all", label: "All" },
+                                { id: "action", label: "Action" },
+                                { id: "bonus", label: "Bonus" },
+                                { id: "reaction", label: "Reaction" },
+                                { id: "concentration", label: "Conc." },
+                                { id: "ritual", label: "Ritual" }
+                            ].map((tab) => (
+                                <button
+                                    key={tab.id}
+                                    type="button"
+                                    onClick={() => setReadyFilter(tab.id)}
+                                    className={cn(
+                                        "px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors border",
+                                        readyFilter === tab.id
+                                            ? "bg-indigo-600 text-white border-indigo-600"
+                                            : "bg-background text-muted-foreground border-border hover:text-foreground"
+                                    )}
+                                >
+                                    {tab.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
                 </div>
 
-                {state.hasArmorPenalty && (
-                    <div className="bg-amber-100 dark:bg-amber-900/30 border-b border-amber-200 dark:border-amber-800 p-2.5 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
-                        <span className="font-bold flex items-center gap-1 shrink-0">
-                            <Shield className="w-3.5 h-3.5" /> Armor Proficiency Warning:
-                        </span>
-                        <span>You are wearing armor you are not proficient with. You cannot cast spells while wearing it.</span>
-                    </div>
-                )}
+                {/* Ready-to-Cast Spells Grouped by Level (Calm 1-Line Rows) */}
+                <div className="p-4 space-y-5">
+                    {readyLevels.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center py-10 text-muted-foreground border border-dashed border-border rounded-xl text-center px-4">
+                            <BookOpen className="h-7 w-7 mb-2 opacity-50" />
+                            <p className="text-sm font-medium text-foreground">No ready spells match this filter</p>
+                            <p className="text-xs mt-1">
+                                Open Prepare &amp; Manage to prepare spells or add new ones from the catalog.
+                            </p>
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                className="mt-3 text-xs"
+                                onClick={() => setPrepDrawerOpen(true)}
+                            >
+                                Open Prepare &amp; Manage
+                            </Button>
+                        </div>
+                    ) : (
+                        readyLevels.map((lvl) => (
+                            <div key={lvl} className="space-y-1.5">
+                                <div className="flex items-center justify-between px-0.5">
+                                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                        {lvl === 0 ? "Cantrips · At-Will" : `Level ${lvl}`}
+                                    </h3>
+                                    <span className="text-[10px] text-muted-foreground">
+                                        Tap to cast · ⋯ Upcast / Composer
+                                    </span>
+                                </div>
 
-                <div className="p-4 space-y-6">
-                    {/* SECTION 1: Player-Choice Granted Spells (Swappable — e.g. Magic Initiate, High Elf, Fey Touched) */}
-                    {grantSlots.length > 0 && (
-                        <div className="space-y-2.5">
-                            <div className="flex items-center justify-between">
-                                <h4 className="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
-                                    <Sparkles className="w-3.5 h-3.5" />
-                                    Feat & Lineage Spell Choices (Always Prepared • Player Choice)
-                                </h4>
-                                <span className="text-[10px] text-slate-400">
-                                    Click Change to swap your chosen spell
-                                </span>
+                                <div className="divide-y divide-border/60 rounded-xl border border-border overflow-hidden bg-background/60">
+                                    {readyByLevel[lvl].map((item) => {
+                                        const sp = item.spell;
+                                        const isExpanded = expandedSpells.has(item.key);
+                                        const schoolAbbr = String(sp.school || "UNK").substring(0, 3).toUpperCase();
+                                        const components = formatSpellComponents(sp.components);
+                                        const nums = getSpellSummaryNumbers(sp);
+                                        const isRitualOnly = item.kind === "ritual_only";
+
+                                        const handleInstantCast = () => {
+                                            executeInstantRoll({
+                                                rollType: "spell",
+                                                targetId: sp.id,
+                                                selectedRiderIds: getDefaultSpellRiderIds(sp.id),
+                                                slotLevel: item.level > 0 ? item.level : null,
+                                                useFreeCast: item.freeCastReady,
+                                                isRitualCast: isRitualOnly,
+                                                label: sp.name
+                                            });
+                                        };
+
+                                        const handleOpenComposer = (e: React.MouseEvent) => {
+                                            e.stopPropagation();
+                                            openRollComposer({
+                                                rollType: "spell",
+                                                targetId: sp.id,
+                                                selectedRiderIds: getDefaultSpellRiderIds(sp.id),
+                                                slotLevel: item.level > 0 ? item.level : null,
+                                                useFreeCast: item.freeCastReady,
+                                                isRitualCast: isRitualOnly,
+                                                label: sp.name
+                                            });
+                                        };
+
+                                        return (
+                                            <div key={item.key}>
+                                                <div
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    onClick={handleInstantCast}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === "Enter" || e.key === " ") {
+                                                            e.preventDefault();
+                                                            handleInstantCast();
+                                                        }
+                                                    }}
+                                                    title={
+                                                        item.freeCastReady
+                                                            ? `Tap to cast ${sp.name} (1/LR Free Cast)`
+                                                            : isRitualOnly
+                                                              ? `Tap to Ritual Cast ${sp.name} (0 slots)`
+                                                              : `Tap to cast ${sp.name}`
+                                                    }
+                                                    className="group flex items-center justify-between gap-2 px-3 py-2.5 cursor-pointer select-none hover:bg-indigo-500/[0.05] active:bg-indigo-500/10 transition-colors"
+                                                >
+                                                    {/* Left: Spell Name + Subtle Tags + Time/Range */}
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                            <span className="font-semibold text-sm text-foreground truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                                                                {sp.name}
+                                                            </span>
+                                                            {sp.isConcentration && (
+                                                                <Badge
+                                                                    variant="outline"
+                                                                    className="text-[9px] h-4 px-1 border-purple-500/40 text-purple-600 dark:text-purple-400"
+                                                                >
+                                                                    C
+                                                                </Badge>
+                                                            )}
+                                                            {item.isRitual && (
+                                                                <Badge
+                                                                    variant="outline"
+                                                                    className="text-[9px] h-4 px-1 border-amber-500/40 text-amber-600 dark:text-amber-400"
+                                                                >
+                                                                    {isRitualOnly ? "Ritual Only" : "R"}
+                                                                </Badge>
+                                                            )}
+                                                            {item.freeCastReady && (
+                                                                <Badge className="text-[9px] h-4 px-1.5 bg-emerald-600 text-white">
+                                                                    Free 1/LR
+                                                                </Badge>
+                                                            )}
+                                                            {(item.kind === "fixed" || item.kind === "choice") && (
+                                                                <span className="text-[10px] text-muted-foreground/80">
+                                                                    · {item.sourceLabel || "Always"}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="text-[11px] text-muted-foreground truncate mt-0.5">
+                                                            {sp.castingTime} · {sp.range} · {getSchoolName(schoolAbbr)}
+                                                        </div>
+                                                    </div>
+
+                                                    {/* Right: Tabular Hit/DC + Dmg/Heal + ⋯ Composer + ⌄ Details */}
+                                                    <div className="flex items-center gap-2 shrink-0">
+                                                        {(nums.primary || nums.secondary || nums.secondaryLabel) && (
+                                                            <div className="flex items-center gap-2 text-right">
+                                                                {nums.primary && (
+                                                                    <span
+                                                                        className={cn(
+                                                                            "px-2 py-0.5 rounded-md border font-mono tabular-nums text-xs font-bold",
+                                                                            nums.primary.startsWith("DC")
+                                                                                ? "bg-purple-500/10 border-purple-500/25 text-purple-700 dark:text-purple-300"
+                                                                                : "bg-muted border-border text-foreground"
+                                                                        )}
+                                                                    >
+                                                                        {nums.primary}
+                                                                    </span>
+                                                                )}
+                                                                {(nums.secondary || nums.secondaryLabel) && (
+                                                                    <div className="hidden sm:flex flex-col items-end leading-tight min-w-[54px]">
+                                                                        {nums.secondary && (
+                                                                            <span
+                                                                                className={cn(
+                                                                                    "font-mono tabular-nums text-xs font-semibold",
+                                                                                    nums.secondaryLabel === "heal"
+                                                                                        ? "text-emerald-600 dark:text-emerald-400"
+                                                                                        : "text-foreground"
+                                                                                )}
+                                                                            >
+                                                                                {nums.secondary}
+                                                                            </span>
+                                                                        )}
+                                                                        {nums.secondaryLabel && (
+                                                                            <span className="text-[10px] text-muted-foreground capitalize">
+                                                                                {nums.secondaryLabel}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        )}
+
+                                                        <div className="flex items-center gap-0.5 pl-1 border-l border-border/60">
+                                                            <button
+                                                                type="button"
+                                                                onClick={handleOpenComposer}
+                                                                title={`Upcast / configure ${sp.name} in Roll Composer`}
+                                                                aria-label={`Configure ${sp.name}`}
+                                                                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                                                            >
+                                                                <MoreHorizontal className="w-3.5 h-3.5" />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    toggleExpand(item.key);
+                                                                }}
+                                                                title={isExpanded ? "Hide spell text" : "Show spell rules"}
+                                                                aria-label={`Toggle rules for ${sp.name}`}
+                                                                aria-expanded={isExpanded}
+                                                                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                                                            >
+                                                                <ChevronDown
+                                                                    className={cn(
+                                                                        "w-3.5 h-3.5 transition-transform duration-150",
+                                                                        isExpanded && "rotate-180"
+                                                                    )}
+                                                                />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                {/* Expanded Spell Description */}
+                                                {isExpanded && (
+                                                    <div className="px-3.5 pb-3 pt-2 bg-muted/30 border-t border-border/50 space-y-2 text-xs">
+                                                        {(sp.duration || components) && (
+                                                            <div className="flex flex-wrap gap-1.5">
+                                                                {sp.duration && (
+                                                                    <Badge variant="outline" className="text-[10px] font-normal">
+                                                                        Duration: {formatDuration(sp.duration)}
+                                                                    </Badge>
+                                                                )}
+                                                                {components && (
+                                                                    <Badge variant="outline" className="text-[10px] font-normal">
+                                                                        Components: {components}
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                        <p className="text-sm text-foreground/85 leading-relaxed whitespace-pre-line">
+                                                            {sp.description || "No description available."}
+                                                        </p>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
                             </div>
+                        ))
+                    )}
+                </div>
+            </div>
 
-                            <div className="grid grid-cols-1 gap-2">
-                                {grantSlots.map((slot: any) => {
-                                    const boundEntry = spells.find((s: any) => s.source === `choice:${slot.slotId}`);
-                                    const boundSpell =
-                                        boundEntry?.spell ||
-                                        (slot.selectedSpellId
-                                            ? allCatalogSpells.find((sp: any) => sp.id === slot.selectedSpellId)
-                                            : null);
-                                    const isEditing = editingGrantSlotId === slot.slotId;
-                                    const expandKey = `grant:${slot.slotId}`;
-                                    const isExpanded = !!boundSpell && expandedSpells.has(expandKey);
-                                    const boundSchoolAbbr = (boundSpell?.school || "UNK").substring(0, 3).toUpperCase();
-                                    const boundComponents = formatSpellComponents(boundSpell?.components);
+            {/* Slide-Over "Prepare & Manage Spells" Drawer */}
+            <Sheet open={prepDrawerOpen} onOpenChange={setPrepDrawerOpen}>
+                <SheetContent side="right" className="w-full sm:max-w-lg flex flex-col p-0">
+                    <SheetHeader className="px-5 pt-5 pb-3 border-b border-border space-y-2">
+                        <div className="flex items-center justify-between gap-2 pr-6">
+                            <SheetTitle className="text-base">Prepare &amp; Manage Spells</SheetTitle>
+                            <KmpAddContentDialog
+                                type="spell"
+                                trigger={
+                                    <Button size="sm" variant="outline" className="h-7 gap-1 text-xs">
+                                        <Plus className="w-3.5 h-3.5" />
+                                        Add Spell
+                                    </Button>
+                                }
+                            />
+                        </div>
+                        <SheetDescription className="text-xs">
+                            Prepare daily spells up to your total limit, manage your spellbook, and pick Feat/Lineage grants.
+                        </SheetDescription>
 
-                                    // Filter eligible spells from catalog for this choice slot
-                                    const rawFilter = (slot.spellClassFilter || "any").trim().toLowerCase();
-                                    const isFixedGrant = rawFilter.startsWith("fixed:");
-                                    const maxLevelMatch = rawFilter.match(/^([a-z,]+):(maxlevel|anylvl):(\d+)$/);
-                                    const eligibleChoices = allCatalogSpells
-                                        .filter((sp: any) => {
-                                            if (isFixedGrant) {
-                                                return sp.id === rawFilter.slice("fixed:".length);
-                                            }
-                                            if (maxLevelMatch) {
-                                                const allowedClasses = maxLevelMatch[1]
+                        {/* Compact Pool Counters */}
+                        <div className="grid grid-cols-3 gap-2 pt-1">
+                            <div
+                                className={cn(
+                                    "px-2.5 py-1.5 rounded-lg border text-center",
+                                    isPrepCapReached
+                                        ? "bg-indigo-500/10 border-indigo-500/35"
+                                        : "bg-muted/50 border-border"
+                                )}
+                            >
+                                <div className="text-[10px] font-semibold uppercase text-muted-foreground">Prepared</div>
+                                <div className="text-sm font-bold font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                                    {preparedCount}/{maxPrepared}
+                                </div>
+                            </div>
+                            <div className="px-2.5 py-1.5 rounded-lg border bg-muted/50 border-border text-center">
+                                <div className="text-[10px] font-semibold uppercase text-muted-foreground">Cantrips</div>
+                                <div className="text-sm font-bold font-mono tabular-nums text-foreground">
+                                    {knownCantripsCount}/{maxCantrips}
+                                </div>
+                            </div>
+                            <div className="px-2.5 py-1.5 rounded-lg border bg-amber-500/10 border-amber-500/25 text-center">
+                                <div className="text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-300">
+                                    Always Prep
+                                </div>
+                                <div className="text-sm font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                                    +{fixedGrantedSpells.length + choiceGrantedSpells.length}
+                                </div>
+                            </div>
+                        </div>
+                    </SheetHeader>
+
+                    <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
+                        {/* SECTION A: Feat & Lineage Swappable Grant Slots */}
+                        {grantSlots.length > 0 && (
+                            <div className="space-y-2">
+                                <h4 className="text-[11px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                    Feat &amp; Lineage Spell Choices
+                                </h4>
+                                <div className="space-y-2">
+                                    {grantSlots.map((slot: any) => {
+                                        const boundEntry = spells.find((s: any) => s.source === `choice:${slot.slotId}`);
+                                        const boundSpell =
+                                            boundEntry?.spell ||
+                                            (slot.selectedSpellId
+                                                ? allCatalogSpells.find((sp: any) => sp.id === slot.selectedSpellId)
+                                                : null);
+                                        const isEditing = editingGrantSlotId === slot.slotId || !boundSpell;
+                                        const rawFilter = (slot.spellClassFilter || "any").trim().toLowerCase();
+                                        const isFixedGrant = rawFilter.startsWith("fixed:");
+                                        const maxLevelMatch = rawFilter.match(/^([a-z,]+):(maxlevel|anylvl):(\d+)$/);
+
+                                        const eligibleChoices = allCatalogSpells
+                                            .filter((sp: any) => {
+                                                if (isFixedGrant) {
+                                                    return sp.id === rawFilter.slice("fixed:".length);
+                                                }
+                                                if (maxLevelMatch) {
+                                                    const allowedClasses = maxLevelMatch[1]
+                                                        .split(",")
+                                                        .map((c: string) => c.trim())
+                                                        .filter(Boolean);
+                                                    const allowCantrips = maxLevelMatch[2] === "anylvl";
+                                                    const maxLvl = parseInt(maxLevelMatch[3], 10) || 9;
+                                                    const minLvl = allowCantrips ? 0 : 1;
+                                                    if (sp.level < minLvl || sp.level > maxLvl) return false;
+                                                    if (allowedClasses.includes("any")) return true;
+                                                    return (sp.classes || []).some((c: string) =>
+                                                        allowedClasses.includes(c.toLowerCase())
+                                                    );
+                                                }
+                                                if (slot.spellLevel >= 0 && sp.level !== slot.spellLevel) return false;
+                                                if (slot.spellLevel < 0 && sp.level < 1) return false;
+                                                if (rawFilter === "any") return true;
+                                                if (rawFilter === "ritual") return !!sp.isRitual;
+                                                if (rawFilter.startsWith("school:")) {
+                                                    const allowedSchools = rawFilter
+                                                        .slice("school:".length)
+                                                        .split(",")
+                                                        .map((s: string) => s.trim())
+                                                        .filter(Boolean);
+                                                    const spSchool = (sp.school || "").toLowerCase();
+                                                    const spFull = getSchoolName(sp.school || "").toLowerCase();
+                                                    return allowedSchools.some(
+                                                        (sch: string) =>
+                                                            spSchool === sch ||
+                                                            spFull === sch ||
+                                                            spFull.startsWith(sch) ||
+                                                            sch.startsWith(spSchool)
+                                                    );
+                                                }
+                                                const allowedClasses = rawFilter
                                                     .split(",")
                                                     .map((c: string) => c.trim())
                                                     .filter(Boolean);
-                                                const allowCantrips = maxLevelMatch[2] === "anylvl";
-                                                const maxLvl = parseInt(maxLevelMatch[3], 10) || 9;
-                                                const minLvl = allowCantrips ? 0 : 1;
-                                                if (sp.level < minLvl || sp.level > maxLvl) return false;
-                                                if (allowedClasses.includes("any")) return true;
                                                 return (sp.classes || []).some((c: string) =>
                                                     allowedClasses.includes(c.toLowerCase())
                                                 );
-                                            }
-                                            if (slot.spellLevel >= 0 && sp.level !== slot.spellLevel) return false;
-                                            if (slot.spellLevel < 0 && sp.level < 1) return false;
-                                            if (rawFilter === "any") return true;
-                                            if (rawFilter === "ritual") {
-                                                return !!sp.isRitual;
-                                            }
-                                            if (rawFilter.startsWith("school:")) {
-                                                const allowedSchools = rawFilter
-                                                    .slice("school:".length)
-                                                    .split(",")
-                                                    .map((s: string) => s.trim())
-                                                    .filter(Boolean);
-                                                const spSchool = (sp.school || "").toLowerCase();
-                                                const spFull = getSchoolName(sp.school || "").toLowerCase();
-                                                return allowedSchools.some(
-                                                    (sch: string) =>
-                                                        spSchool === sch ||
-                                                        spFull === sch ||
-                                                        spFull.startsWith(sch) ||
-                                                        sch.startsWith(spSchool)
-                                                );
-                                            }
-                                            const allowedClasses = rawFilter
-                                                .split(",")
-                                                .map((c: string) => c.trim())
-                                                .filter(Boolean);
-                                            return (sp.classes || []).some((c: string) =>
-                                                allowedClasses.includes(c.toLowerCase())
+                                            })
+                                            .sort(
+                                                (a: any, b: any) =>
+                                                    a.level - b.level || (a.name || "").localeCompare(b.name || "")
                                             );
-                                        })
-                                        .sort((a: any, b: any) => (a.level - b.level) || (a.name || "").localeCompare(b.name || ""));
 
-                                    const formatClassList = (csv: string) =>
-                                        csv
-                                            .split(",")
-                                            .map((c) => c.trim().replace(/^\w/, (ch) => ch.toUpperCase()))
-                                            .join(" / ");
-                                    const slotFilterLabel = maxLevelMatch
-                                        ? `${formatClassList(maxLevelMatch[1])} spell (${maxLevelMatch[2] === "anylvl" ? "Cantrip" : "Level 1"}–Level ${maxLevelMatch[3]})`
-                                        : rawFilter === "ritual"
-                                            ? `Level ${slot.spellLevel} Ritual spell`
-                                            : rawFilter.startsWith("school:")
-                                                ? `Level ${slot.spellLevel} ${rawFilter.slice("school:".length).replace(/,/g, " / ")} spell`
-                                                : `${formatClassList(slot.spellClassFilter || "any")} ${slot.spellLevel === 0 ? "cantrip" : `level ${slot.spellLevel} spell`}`;
-                                    const boundLevel = boundSpell?.level ?? slot.spellLevel;
-
-                                    return (
-                                        <div
-                                            key={slot.slotId}
-                                            className={cn(
-                                                "rounded-xl border border-amber-300/60 dark:border-amber-800/60 transition overflow-hidden",
-                                                isExpanded
-                                                    ? "bg-amber-50/70 dark:bg-amber-950/30 border-amber-400/80 dark:border-amber-700"
-                                                    : "bg-amber-50/30 dark:bg-amber-950/15"
-                                            )}
-                                        >
+                                        return (
                                             <div
+                                                key={slot.slotId}
                                                 className={cn(
-                                                    "p-3 flex items-center justify-between gap-2 flex-wrap",
-                                                    boundSpell && "cursor-pointer select-none"
+                                                    "rounded-xl border p-3 space-y-2",
+                                                    !boundSpell
+                                                        ? "bg-amber-500/10 border-amber-500/45"
+                                                        : "bg-muted/30 border-border"
                                                 )}
-                                                onClick={() => {
-                                                    if (boundSpell) toggleExpand(expandKey);
-                                                }}
                                             >
-                                                <div className="min-w-0 flex-1">
-                                                    <div className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">
-                                                        {slot.sourceName}
-                                                    </div>
-                                                    {boundSpell ? (
-                                                        <>
-                                                            <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 mt-0.5 flex-wrap">
-                                                                <span>{boundSpell.name}</span>
-                                                                <Badge variant="outline" className="text-[9px] h-4 px-1.5 border-amber-500/40 text-amber-700 dark:text-amber-300">
-                                                                    {boundLevel === 0 ? "Cantrip" : `Level ${boundLevel}`} • Always Prepared
-                                                                </Badge>
-                                                                {getSpellMechanicsBadge(boundSpell) && (
-                                                                    <Badge
-                                                                        variant="secondary"
-                                                                        className="text-[9px] h-4 px-1.5 font-mono bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25"
-                                                                    >
-                                                                        {getSpellMechanicsBadge(boundSpell)}
-                                                                    </Badge>
-                                                                )}
-                                                                {(boundEntry?.isRitual || boundSpell.isRitual) && (
-                                                                    <Badge variant="outline" className="text-[9px] h-4 px-1 border-amber-500/40 text-amber-600 dark:text-amber-400">
-                                                                        Ritual
-                                                                    </Badge>
-                                                                )}
-                                                                {boundSpell.isConcentration && (
-                                                                    <Badge variant="outline" className="text-[9px] h-4 px-1 border-purple-500/40 text-purple-600 dark:text-purple-400">
-                                                                        Conc.
-                                                                    </Badge>
-                                                                )}
-                                                                {slot.grantsFreeCastPerLongRest && (
-                                                                    <Badge
-                                                                        className={cn(
-                                                                            "text-[9px] h-4 px-1.5",
-                                                                            slot.freeCastUsed
-                                                                                ? "bg-slate-700 text-slate-300"
-                                                                                : "bg-emerald-600 text-white"
-                                                                        )}
-                                                                    >
-                                                                        {slot.freeCastUsed ? "1/LR Free Cast Used" : "1/LR Free Cast Ready"}
-                                                                    </Badge>
-                                                                )}
-                                                            </div>
-                                                            <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-1">
-                                                                <span>{getSchoolName(boundSchoolAbbr)}</span>
-                                                                <span>•</span>
-                                                                <span>{boundSpell.castingTime}</span>
-                                                                <span>•</span>
-                                                                <span>{boundSpell.range}</span>
-                                                            </div>
-                                                        </>
-                                                    ) : (
-                                                        <div className="text-xs italic text-amber-700 dark:text-amber-300 mt-0.5">
-                                                            No spell chosen yet — select a {slotFilterLabel}
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-400">
+                                                            {slot.sourceName}
                                                         </div>
-                                                    )}
-                                                </div>
-
-                                                <div
-                                                    className="flex items-center gap-1.5 shrink-0"
-                                                    onClick={(e) => e.stopPropagation()}
-                                                >
-                                                    {boundSpell && (
+                                                        <div className="text-xs font-semibold text-foreground">
+                                                            {boundSpell ? boundSpell.name : "Select a spell..."}
+                                                        </div>
+                                                    </div>
+                                                    {!isFixedGrant && boundSpell && (
                                                         <Button
+                                                            type="button"
                                                             size="sm"
-                                                            className="h-7 text-[11px] px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white gap-1"
+                                                            variant="ghost"
+                                                            className="h-7 text-xs gap-1"
                                                             onClick={() =>
-                                                                openRollComposer({
-                                                                    rollType: "spell",
-                                                                    targetId: boundSpell.id,
-                                                                    selectedRiderIds: getDefaultSpellRiderIds(boundSpell.id),
-                                                                    slotLevel: boundLevel > 0 ? boundLevel : null,
-                                                                    useFreeCast: slot.grantsFreeCastPerLongRest && !slot.freeCastUsed,
-                                                                    label: boundSpell.name
-                                                                })
-                                                            }
-                                                        >
-                                                            <Dices className="w-3 h-3" />
-                                                            {slot.grantsFreeCastPerLongRest && !slot.freeCastUsed ? "Cast Free" : "Cast"}
-                                                        </Button>
-                                                    )}
-                                                    {!isFixedGrant && (
-                                                        <Button
-                                                            size="sm"
-                                                            variant="outline"
-                                                            className="h-7 text-[11px] px-2.5 border-amber-400/50 text-amber-700 dark:text-amber-300 gap-1"
-                                                            onClick={() =>
-                                                                setEditingGrantSlotId(isEditing ? null : slot.slotId)
+                                                                setEditingGrantSlotId(
+                                                                    editingGrantSlotId === slot.slotId
+                                                                        ? null
+                                                                        : slot.slotId
+                                                                )
                                                             }
                                                         >
                                                             <RefreshCw className="w-3 h-3" />
-                                                            {boundSpell ? "Change Choice" : "Choose Spell"}
+                                                            {editingGrantSlotId === slot.slotId ? "Cancel" : "Swap"}
                                                         </Button>
                                                     )}
-                                                    {boundSpell && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => toggleExpand(expandKey)}
-                                                            aria-label={isExpanded ? "Hide spell description" : "Show spell description"}
-                                                            className="p-1 rounded hover:bg-amber-200/50 dark:hover:bg-amber-900/40 text-slate-500 dark:text-slate-400"
-                                                        >
-                                                            {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                                                        </button>
-                                                    )}
                                                 </div>
-                                            </div>
 
-                                            {isExpanded && boundSpell && (
-                                                <div className="px-3 pb-3 pt-2 border-t border-amber-200/60 dark:border-amber-800/50 text-xs">
-                                                    {(boundSpell.duration || boundComponents) && (
-                                                        <div className="flex flex-wrap gap-2 mb-2">
-                                                            {boundSpell.duration && (
-                                                                <Badge variant="outline" className="text-[10px] font-normal">
-                                                                    Duration: {formatDuration(boundSpell.duration)}
-                                                                </Badge>
-                                                            )}
-                                                            {boundComponents && (
-                                                                <Badge variant="outline" className="text-[10px] font-normal">
-                                                                    Components: {boundComponents}
-                                                                </Badge>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                    <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                                                        {boundSpell.description || "No description available."}
-                                                    </div>
-                                                </div>
-                                            )}
-
-                                            {isEditing && (
-                                                <div className="px-3 pb-3 pt-2 border-t border-amber-200/60 dark:border-amber-800/50 flex items-center gap-2">
+                                                {isEditing && !isFixedGrant && (
                                                     <Select
                                                         value={boundSpell?.id || ""}
                                                         onValueChange={(newSpellId) => {
@@ -582,418 +788,174 @@ export function KmpSpellList() {
                                                             setEditingGrantSlotId(null);
                                                         }}
                                                     >
-                                                        <SelectTrigger className="h-8 text-xs bg-white dark:bg-slate-900">
-                                                            <SelectValue placeholder={`Select a ${slotFilterLabel}...`} />
+                                                        <SelectTrigger className="h-8 text-xs bg-background">
+                                                            <SelectValue placeholder="Choose eligible spell..." />
                                                         </SelectTrigger>
                                                         <SelectContent className="max-h-64">
                                                             {eligibleChoices.map((sp: any) => (
                                                                 <SelectItem key={sp.id} value={sp.id}>
-                                                                    {slot.spellLevel < 0 ? `[Lvl ${sp.level}] ` : ""}
-                                                                    {sp.name} ({sp.school} • {sp.castingTime})
+                                                                    {slot.spellLevel < 0 ? `[L${sp.level}] ` : ""}
+                                                                    {sp.name} ({sp.castingTime})
                                                                 </SelectItem>
                                                             ))}
                                                         </SelectContent>
                                                     </Select>
-                                                </div>
-                                            )}
-                                        </div>
-                                    );
-                                })}
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
                             </div>
-                        </div>
-                    )}
+                        )}
 
-                    {/* SECTION 2: Fixed Subclass & Species Granted Spells (Locked Always-Prepared) */}
-                    {fixedGrantedSpells.length > 0 && (
-                        <div className="space-y-2">
-                            <div className="flex items-center justify-between">
-                                <h4 className="text-xs font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400 flex items-center gap-1.5">
-                                    <Lock className="w-3.5 h-3.5" />
-                                    Subclass & Species Fixed Spells (Always Prepared • Locked)
+                        {/* SECTION B: Daily Spell Preparation & Spellbook */}
+                        <div className="space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                    Spellbook &amp; Class List ({classOrSpellbookSpells.length})
                                 </h4>
-                                <span className="text-[10px] text-slate-400">
-                                    Granted automatically by class/species rules
-                                </span>
-                            </div>
-
-                            <div className="grid grid-cols-1 gap-1.5">
-                                {fixedGrantedSpells.map((entry: any) => {
-                                    const spell = entry.spell;
-                                    const expandKey = `fixed:${spell.id}`;
-                                    const isExpanded = expandedSpells.has(expandKey);
-                                    const srcLabel = entry.source === "subclass_fixed" ? "Subclass Grant" : "Species Grant";
-                                    const fixedSchoolAbbr = (spell.school || "UNK").substring(0, 3).toUpperCase();
-                                    const fixedComponents = formatSpellComponents(spell.components);
-
-                                    return (
-                                        <div
-                                            key={spell.id}
+                                <div className="flex gap-1 bg-muted p-0.5 rounded-lg">
+                                    {(["all", "prepared", "unprepared"] as const).map((f) => (
+                                        <button
+                                            key={f}
+                                            type="button"
+                                            onClick={() => setPrepFilter(f)}
                                             className={cn(
-                                                "rounded-lg border border-purple-200 dark:border-purple-900/60 transition",
-                                                isExpanded
-                                                    ? "bg-purple-50/60 dark:bg-purple-950/30 border-purple-300 dark:border-purple-700"
-                                                    : "bg-purple-50/20 dark:bg-purple-950/10"
+                                                "px-2 py-0.5 rounded-md text-[10px] font-semibold capitalize transition-colors",
+                                                prepFilter === f
+                                                    ? "bg-background text-foreground shadow-xs"
+                                                    : "text-muted-foreground hover:text-foreground"
                                             )}
                                         >
-                                            <div
-                                                className="flex items-center justify-between p-2.5 cursor-pointer select-none"
-                                                onClick={() => toggleExpand(expandKey)}
-                                            >
-                                                <div className="flex items-center gap-2.5 min-w-0">
-                                                    <Scroll className="w-4 h-4 text-purple-500 shrink-0" />
-                                                    <div className="min-w-0">
-                                                        <div className="text-sm font-semibold flex items-center gap-2 flex-wrap">
-                                                            <span>{spell.name}</span>
-                                                            <Badge variant="outline" className="text-[9px] h-4 px-1.5 border-purple-400/50 text-purple-600 dark:text-purple-300">
-                                                                {spell.level === 0 ? "Cantrip" : `Lvl ${spell.level}`} • {srcLabel}
-                                                            </Badge>
-                                                            {getSpellMechanicsBadge(spell) && (
-                                                                <Badge
-                                                                    variant="secondary"
-                                                                    className="text-[9px] h-4 px-1.5 font-mono bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25"
-                                                                >
-                                                                    {getSpellMechanicsBadge(spell)}
-                                                                </Badge>
-                                                            )}
-                                                            {(entry.isRitual || spell.isRitual) && (
-                                                                <Badge variant="outline" className="text-[9px] h-4 px-1 border-amber-500/40 text-amber-600 dark:text-amber-400">
-                                                                    Ritual
-                                                                </Badge>
-                                                            )}
-                                                            {spell.isConcentration && (
-                                                                <Badge variant="outline" className="text-[9px] h-4 px-1 border-purple-500/40 text-purple-600 dark:text-purple-400">
-                                                                    Conc.
-                                                                </Badge>
-                                                            )}
-                                                        </div>
-                                                        <div className="text-[10px] text-slate-400">
-                                                            {getSchoolName(fixedSchoolAbbr)} • {spell.castingTime} • {spell.range}
-                                                        </div>
-                                                    </div>
-                                                </div>
+                                            {f}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
 
-                                                <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                                                    <Button
-                                                        size="sm"
-                                                        className="h-7 text-[11px] px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white gap-1"
-                                                        onClick={() =>
-                                                            openRollComposer({
-                                                                rollType: "spell",
-                                                                targetId: spell.id,
-                                                                selectedRiderIds: getDefaultSpellRiderIds(spell.id),
-                                                                slotLevel: spell.level > 0 ? spell.level : null,
-                                                                label: spell.name
-                                                            })
-                                                        }
-                                                    >
-                                                        <Dices className="w-3 h-3" />
-                                                        Cast
-                                                    </Button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => toggleExpand(expandKey)}
-                                                        aria-label={isExpanded ? "Hide spell description" : "Show spell description"}
-                                                        className="p-1 rounded hover:bg-purple-200/50 dark:hover:bg-purple-900/40 text-slate-400"
-                                                    >
-                                                        {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                                                    </button>
-                                                </div>
+                            <div className="relative">
+                                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <Input
+                                    value={prepSearch}
+                                    onChange={(e) => setPrepSearch(e.target.value)}
+                                    placeholder="Search your spellbook..."
+                                    className="h-8 pl-8 text-xs"
+                                />
+                            </div>
+
+                            {drawerLevels.length === 0 ? (
+                                <div className="py-6 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+                                    No spells match. Use &ldquo;+ Add Spell&rdquo; above to add from the catalog.
+                                </div>
+                            ) : (
+                                <div className="space-y-4">
+                                    {drawerLevels.map((lvl) => (
+                                        <div key={lvl} className="space-y-1">
+                                            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-0.5">
+                                                {lvl === 0 ? "Cantrips" : `Level ${lvl}`}
                                             </div>
-                                            {isExpanded && (
-                                                <div className="px-3 pb-3 pt-2 border-t border-purple-200/50 dark:border-purple-900/50 text-xs">
-                                                    {(spell.duration || fixedComponents) && (
-                                                        <div className="flex flex-wrap gap-2 mb-2">
-                                                            {spell.duration && (
-                                                                <Badge variant="outline" className="text-[10px] font-normal">
-                                                                    Duration: {formatDuration(spell.duration)}
-                                                                </Badge>
-                                                            )}
-                                                            {fixedComponents && (
-                                                                <Badge variant="outline" className="text-[10px] font-normal">
-                                                                    Components: {fixedComponents}
-                                                                </Badge>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                    <div className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                                                        {spell.description || "No description available."}
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
+                                            <div className="divide-y divide-border/60 rounded-xl border border-border overflow-hidden">
+                                                {drawerByLevel[lvl].map((entry: any) => {
+                                                    const sp = entry.spell;
+                                                    const cannotPrepareMore =
+                                                        !entry.prepared && lvl > 0 && isPrepCapReached;
 
-                    {/* SECTION 3: Class Cantrips & Spellbook / Known Spells (Prepare vs Unprepare) */}
-                    <div className="space-y-3">
-                        <div className="space-y-2.5 border-b border-slate-200 dark:border-slate-800 pb-3">
-                            <div className="flex items-center justify-between flex-wrap gap-2">
-                                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                                    Class Spells &amp; Spellbook ({classOrSpellbookSpells.length})
-                                </h4>
-                                <div className="relative w-full sm:w-64">
-                                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                                    <Input
-                                        value={searchQuery}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
-                                        placeholder="Search spells by name, school, effect..."
-                                        className="h-7 pl-8 text-xs"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Filter Pills (Prep State + Action Economy) */}
-                            <div className="flex flex-wrap gap-1">
-                                {[
-                                    { id: "all", label: "All" },
-                                    { id: "prepared", label: `Prepared (${preparedCount}/${maxPrepared})` },
-                                    { id: "unprepared", label: "Unprepared" },
-                                    { id: "0", label: `Cantrips (${knownCantripsCount}/${maxCantrips})` },
-                                    { id: "action", label: "1 Action" },
-                                    { id: "bonus", label: "Bonus Action" },
-                                    { id: "reaction", label: "Reaction" },
-                                    { id: "concentration", label: "Concentration" },
-                                    { id: "ritual", label: "Ritual" }
-                                ].map((tab) => (
-                                    <Button
-                                        key={tab.id}
-                                        variant={selectedFilter === tab.id ? "secondary" : "ghost"}
-                                        size="sm"
-                                        className="h-6 text-[11px] px-2"
-                                        onClick={() => setSelectedFilter(tab.id)}
-                                    >
-                                        {tab.label}
-                                    </Button>
-                                ))}
-                            </div>
-                        </div>
-
-                        {levels.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-10 text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-                                <BookOpen className="h-8 w-8 mb-2 opacity-50" />
-                                <p className="text-sm">No spells match the current filter.</p>
-                                <p className="text-xs text-slate-500 mt-1">
-                                    Click &ldquo;Add to Spellbook&rdquo; above to add spells from the rules catalog.
-                                </p>
-                            </div>
-                        ) : (
-                            levels.map((lvl) => (
-                                <div key={lvl} className="space-y-1.5">
-                                    <h5 className="text-xs font-bold text-slate-400 uppercase tracking-wider pl-1 flex justify-between items-center">
-                                        <span>{lvl === 0 ? "Class Cantrips (Level 0)" : `Level ${lvl} Spells`}</span>
-                                        {lvl > 0 && (
-                                            <span className="text-[10px] font-normal text-slate-400">
-                                                Counts toward Total Prepared ({preparedCount}/{maxPrepared}) when Prepared
-                                            </span>
-                                        )}
-                                    </h5>
-
-                                    <div className="grid grid-cols-1 gap-1.5">
-                                        {spellsByLevel[lvl].map((entry: any, i: number) => {
-                                            const spell = entry.spell;
-                                            const actualId = spell.id;
-                                            const isExpanded = expandedSpells.has(actualId);
-                                            const schoolAbbr = (spell.school || "UNK").substring(0, 3).toUpperCase();
-                                            const isPrepared = entry.prepared === true || lvl === 0;
-                                            const cannotPrepareMore = !entry.prepared && lvl > 0 && isPrepCapReached;
-
-                                            return (
-                                                <div
-                                                    key={`${actualId}-${i}`}
-                                                    className={cn(
-                                                        "rounded-lg transition border group flex flex-col",
-                                                        isExpanded
-                                                            ? "bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-600"
-                                                            : isPrepared
-                                                            ? "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-400/50"
-                                                            : "bg-slate-50/60 dark:bg-slate-950/40 border-slate-200/60 dark:border-slate-800/60 opacity-85 hover:opacity-100"
-                                                    )}
-                                                >
-                                                    <div
-                                                        className="flex items-center justify-between p-2.5 cursor-pointer select-none gap-2 flex-wrap sm:flex-nowrap"
-                                                        onClick={() => toggleExpand(actualId)}
-                                                    >
-                                                        <div className="flex items-center gap-2.5 overflow-hidden flex-1 min-w-[180px]">
-                                                            <div
-                                                                className={cn(
-                                                                    "p-1.5 rounded-md shrink-0",
-                                                                    lvl === 0
-                                                                        ? "bg-slate-100 text-slate-500 dark:bg-slate-800"
-                                                                        : isPrepared
-                                                                        ? "bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400"
-                                                                        : "bg-slate-100 text-slate-400 dark:bg-slate-800"
-                                                                )}
-                                                            >
-                                                                <Scroll size={14} />
-                                                            </div>
-
-                                                            <div className="min-w-0 flex-1">
-                                                                <div className="text-sm font-semibold leading-none flex items-center gap-2 flex-wrap">
-                                                                    <span className="truncate">{spell.name}</span>
-                                                                    {getSpellMechanicsBadge(spell) && (
-                                                                        <Badge
-                                                                            variant="secondary"
-                                                                            className="text-[9px] h-4 px-1.5 font-mono bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25"
-                                                                        >
-                                                                            {getSpellMechanicsBadge(spell)}
-                                                                        </Badge>
-                                                                    )}
-                                                                    {entry.isRitual && (
-                                                                        <Badge variant="outline" className="text-[9px] h-4 px-1 border-amber-500/40 text-amber-600 dark:text-amber-400">
-                                                                            Ritual
-                                                                        </Badge>
-                                                                    )}
-                                                                    {spell.isConcentration && (
-                                                                        <Badge variant="outline" className="text-[9px] h-4 px-1 border-purple-500/40 text-purple-600 dark:text-purple-400">
-                                                                            Conc.
-                                                                        </Badge>
-                                                                    )}
-                                                                </div>
-
-                                                                <div className="text-[10px] text-slate-400 flex items-center gap-2 mt-1">
-                                                                    <span>{getSchoolName(schoolAbbr)}</span>
-                                                                    <span>•</span>
-                                                                    <span>{spell.castingTime}</span>
-                                                                    <span>•</span>
-                                                                    <span>{spell.range}</span>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* Action Buttons: Prepare/Unprepare + Cast + Forget */}
+                                                    return (
                                                         <div
-                                                            className="flex items-center gap-1.5 shrink-0 ml-auto"
-                                                            onClick={(e) => e.stopPropagation()}
+                                                            key={sp.id}
+                                                            className="flex items-center justify-between gap-2 px-3 py-2 bg-background hover:bg-muted/35 transition-colors"
                                                         >
-                                                            {lvl > 0 && (
-                                                                <Tooltip>
-                                                                    <TooltipTrigger asChild>
-                                                                        <button
-                                                                            type="button"
-                                                                            disabled={cannotPrepareMore}
-                                                                            onClick={() =>
-                                                                                viewModel?.prepareSpell(
-                                                                                    actualId,
-                                                                                    !entry.prepared
-                                                                                )
-                                                                            }
-                                                                            className={cn(
-                                                                                "text-[10px] px-2.5 py-1 rounded-md uppercase tracking-wide font-bold transition-colors border flex items-center gap-1",
-                                                                                entry.prepared
-                                                                                    ? "bg-blue-600 text-white border-blue-500 hover:bg-blue-700"
-                                                                                    : cannotPrepareMore
-                                                                                    ? "bg-slate-100 text-slate-400 border-slate-200 dark:bg-slate-800 dark:text-slate-600 dark:border-slate-800 cursor-not-allowed"
-                                                                                    : "bg-white text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 hover:border-blue-500 hover:text-blue-500"
-                                                                            )}
-                                                                        >
-                                                                            {entry.prepared && <CheckCircle2 className="w-3 h-3" />}
-                                                                            {entry.prepared ? "Prepared" : "+ Prepare"}
-                                                                        </button>
-                                                                    </TooltipTrigger>
-                                                                    {cannotPrepareMore && (
-                                                                        <TooltipContent>
-                                                                            <p className="text-xs">
-                                                                                Total Prepared limit reached ({preparedCount}/{maxPrepared}). Unprepare another spell first.
-                                                                            </p>
-                                                                        </TooltipContent>
-                                                                    )}
-                                                                </Tooltip>
-                                                            )}
-
-                                                            {(isPrepared || entry.isRitual) && (
-                                                                <>
-                                                                    <Button
-                                                                        size="sm"
-                                                                        className="h-7 text-[10px] px-2 bg-amber-600 hover:bg-amber-500 text-white"
-                                                                        onClick={() =>
-                                                                            executeInstantRoll({
-                                                                                rollType: "spell",
-                                                                                targetId: actualId,
-                                                                                selectedRiderIds: getDefaultSpellRiderIds(actualId),
-                                                                                slotLevel: lvl > 0 ? lvl : null,
-                                                                                isRitualCast: !isPrepared && entry.isRitual,
-                                                                                label: spell.name
-                                                                            })
-                                                                        }
-                                                                        title={`1-Click Instant Cast ${spell.name}`}
-                                                                    >
-                                                                        ⚡
-                                                                    </Button>
-                                                                    <Button
-                                                                        size="sm"
-                                                                        className="h-7 text-[10px] px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white gap-1"
-                                                                        onClick={() =>
-                                                                            openRollComposer({
-                                                                                rollType: "spell",
-                                                                                targetId: actualId,
-                                                                                selectedRiderIds: getDefaultSpellRiderIds(actualId),
-                                                                                slotLevel: lvl > 0 ? lvl : null,
-                                                                                isRitualCast: !isPrepared && entry.isRitual,
-                                                                                label: spell.name
-                                                                            })
-                                                                        }
-                                                                    >
-                                                                        <Dices className="w-3 h-3" />
-                                                                        {!isPrepared && entry.isRitual ? "Ritual Cast" : "Cast"}
-                                                                    </Button>
-                                                                </>
-                                                            )}
-
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="h-7 w-7 text-slate-400 hover:text-red-500"
-                                                                title="Remove from Spellbook"
-                                                                onClick={() => viewModel?.forgetSpell(actualId)}
-                                                            >
-                                                                <Trash2 size={13} />
-                                                            </Button>
-
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => toggleExpand(actualId)}
-                                                                aria-label={isExpanded ? "Hide spell description" : "Show spell description"}
-                                                                className="p-1 rounded hover:bg-slate-200/60 dark:hover:bg-slate-700/60 text-slate-400"
-                                                            >
-                                                                {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                                                            </button>
-                                                        </div>
-                                                    </div>
-
-                                                    {isExpanded && (
-                                                        <div className="px-3 pb-3 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
-                                                            {(spell.duration || formatSpellComponents(spell.components)) && (
-                                                                <div className="flex flex-wrap gap-2 mb-2">
-                                                                    {spell.duration && (
-                                                                        <Badge variant="outline" className="text-[10px] font-normal">
-                                                                            Duration: {formatDuration(spell.duration)}
-                                                                        </Badge>
-                                                                    )}
-                                                                    {formatSpellComponents(spell.components) && (
-                                                                        <Badge variant="outline" className="text-[10px] font-normal">
-                                                                            Components: {formatSpellComponents(spell.components)}
-                                                                        </Badge>
-                                                                    )}
+                                                            <div className="min-w-0 flex-1">
+                                                                <div className="text-xs font-semibold text-foreground truncate">
+                                                                    {sp.name}
                                                                 </div>
-                                                            )}
-                                                            <div className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                                                                {spell.description}
+                                                                <div className="text-[10px] text-muted-foreground truncate">
+                                                                    {sp.castingTime} · {sp.range}
+                                                                </div>
+                                                            </div>
+
+                                                            <div className="flex items-center gap-1 shrink-0">
+                                                                {lvl > 0 && (
+                                                                    <Tooltip>
+                                                                        <TooltipTrigger asChild>
+                                                                            <button
+                                                                                type="button"
+                                                                                disabled={cannotPrepareMore}
+                                                                                onClick={() =>
+                                                                                    viewModel?.prepareSpell(
+                                                                                        sp.id,
+                                                                                        !entry.prepared
+                                                                                    )
+                                                                                }
+                                                                                className={cn(
+                                                                                    "inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors",
+                                                                                    entry.prepared
+                                                                                        ? "bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700"
+                                                                                        : cannotPrepareMore
+                                                                                          ? "bg-muted text-muted-foreground/50 border-border cursor-not-allowed"
+                                                                                          : "bg-background text-foreground border-border hover:border-indigo-500"
+                                                                                )}
+                                                                            >
+                                                                                {entry.prepared && (
+                                                                                    <CheckCircle2 className="w-3 h-3" />
+                                                                                )}
+                                                                                {entry.prepared ? "Prepared" : "Prepare"}
+                                                                            </button>
+                                                                        </TooltipTrigger>
+                                                                        {cannotPrepareMore && (
+                                                                            <TooltipContent>
+                                                                                <p className="text-xs">
+                                                                                    Prepared limit reached ({preparedCount}/{maxPrepared}). Unprepare another spell first.
+                                                                                </p>
+                                                                            </TooltipContent>
+                                                                        )}
+                                                                    </Tooltip>
+                                                                )}
+
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="ghost"
+                                                                    size="icon"
+                                                                    className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                                                                    title="Remove from Spellbook"
+                                                                    onClick={() => viewModel?.forgetSpell(sp.id)}
+                                                                >
+                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                </Button>
                                                             </div>
                                                         </div>
-                                                    )}
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    ))}
                                 </div>
-                            ))
+                            )}
+                        </div>
+
+                        {/* SECTION C: Fixed Always-Prepared Subclass/Species Grants */}
+                        {fixedGrantedSpells.length > 0 && (
+                            <div className="space-y-1.5 pt-2 border-t border-border/70">
+                                <h4 className="text-[11px] font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-400 flex items-center gap-1.5">
+                                    <Lock className="w-3 h-3" />
+                                    Always-Prepared Grants ({fixedGrantedSpells.length})
+                                </h4>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {fixedGrantedSpells.map((entry: any) => (
+                                        <Badge
+                                            key={entry.spell.id}
+                                            variant="secondary"
+                                            className="text-[11px] font-medium bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/20"
+                                        >
+                                            {entry.spell.name} (L{entry.spell.level})
+                                        </Badge>
+                                    ))}
+                                </div>
+                            </div>
                         )}
                     </div>
-                </div>
-            </div>
+                </SheetContent>
+            </Sheet>
         </TooltipProvider>
     );
 }
