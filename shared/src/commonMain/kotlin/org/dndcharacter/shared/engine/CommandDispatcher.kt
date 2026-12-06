@@ -155,10 +155,244 @@ internal object CommandDispatcher {
                 if (req.rollType == "feature" && req.targetId.equals("fiend-dark-ones-blessing", ignoreCase = true) && outcome.totalTempHp > 0) {
                     char = char.copy(tempHp = max(char.tempHp, outcome.totalTempHp))
                 }
+                if (req.rollType == "feature" && req.targetId.equals("warlock-fiendish-vigor", ignoreCase = true) && outcome.totalTempHp > 0) {
+                    char = char.copy(tempHp = max(char.tempHp, outcome.totalTempHp))
+                }
                 if (req.rollType == "feature" && req.targetId.equals("celestial-searing-vengeance", ignoreCase = true) && outcome.totalHealing > 0) {
                     val updatedSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
                     updatedSlots["free:searing-vengeance"] = 1
                     char = char.copy(usedSpellSlots = SpellSlotMap(updatedSlots))
+                }
+                // Clear Rogue Steady Aim & Moon Druid Moonlight Step Advantage once a weapon attack is rolled
+                if (req.rollType == "weapon_attack" && (char.activeModifiers?.any {
+                        it.sourceId.equals("steady-aim", ignoreCase = true) ||
+                            it.sourceId.equals("moonlight-step-adv", ignoreCase = true)
+                    } == true)
+                ) {
+                    val clearedAtkAdv = (char.activeModifiers ?: emptyArray()).filterNot {
+                        it.sourceId.equals("steady-aim", ignoreCase = true) ||
+                            it.sourceId.equals("moonlight-step-adv", ignoreCase = true)
+                    }.toTypedArray()
+                    char = char.copy(activeModifiers = clearedAtkAdv)
+                }
+                // 2024 PHB Druid Lv 20 Archdruid (Evergreen Wild Shape): Regain 1 Wild Shape use if rolling Initiative with 0 remaining!
+                if (req.rollType.equals("initiative", ignoreCase = true)) {
+                    val druidLvlInit = char.classes?.find { it.classId.equals("druid", ignoreCase = true) }?.level ?: 0
+                    if (druidLvlInit >= 20) {
+                        val wsTr = preSheet.trackedResources.find { it.resource.id.equals("wild-shape", ignoreCase = true) }
+                        if (wsTr != null && wsTr.used >= wsTr.max && wsTr.max > 0) {
+                            val updatedWs = (char.resources?.toList() ?: emptyList()).map { r ->
+                                if (r.resourceId.equals("wild-shape", ignoreCase = true)) r.copy(usedUses = (r.usedUses - 1).coerceAtLeast(0)) else r
+                            }
+                            char = char.copy(resources = updatedWs.toTypedArray())
+                            logEvent("resource", "Archdruid: Evergreen Wild Shape", "Rolled Initiative with 0 Wild Shape uses left → Regained 1 Wild Shape use!")
+                        }
+                    }
+                }
+                // Apply Evoker Lv 14+ Overchannel Reuse unresistable Necrotic self-damage backlash!
+                if (req.rollType == "spell") {
+                    val backlashLine = outcome.triggeredEffects.find { it.startsWith("Overchannel Backlash: Took ", ignoreCase = true) }
+                    val backlashAmt = backlashLine?.let {
+                        Regex("""Overchannel Backlash: Took (\d+) """).find(it)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    } ?: 0
+                    if (backlashAmt > 0) {
+                        val afterBacklashHp = (char.hpCurrent - backlashAmt).coerceAtLeast(0)
+                        char = char.copy(hpCurrent = afterBacklashHp)
+                        logEvent("damage", "Overchannel Backlash (-$backlashAmt HP)", "Took $backlashAmt unresistable Necrotic self-damage (HP: $afterBacklashHp/${char.hpMax})")
+                    }
+                }
+                if (req.rollType == "feature" && req.targetId.equals("warlock-fiend-hurl-through-hell", ignoreCase = true) &&
+                    outcome.triggeredEffects.any { it.contains("1 Pact Slot", ignoreCase = true) }
+                ) {
+                    char = char.copy(usedPactSlots = char.usedPactSlots + 1)
+                }
+                if (req.rollType == "feature" && req.targetId.equals("wizard-diviner-third-eye", ignoreCase = true) && outcome.isSuccess != false) {
+                    val existing = (char.activeModifiers ?: emptyArray()).any { it.sourceId.equals("the-third-eye", ignoreCase = true) }
+                    val nextMods = if (existing) {
+                        (char.activeModifiers ?: emptyArray()).filterNot { it.sourceId.equals("the-third-eye", ignoreCase = true) }
+                    } else {
+                        (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = "the-third-eye",
+                            sourceName = "The Third Eye",
+                            modifier = Modifier(type = "set", target = "darkvision", value = 120, duration = "short_rest"),
+                            expiresOn = "short_rest"
+                        )
+                    }
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId in setOf("paladin-devotion-holy-nimbus", "paladin-glory-living-legend", "paladin-ancients-elder-champion", "paladin-vengeance-avenging-angel") && outcome.isSuccess != false) {
+                    val (srcId, srcName, mod) = when (req.targetId) {
+                        "paladin-devotion-holy-nimbus" -> Triple("holy-nimbus", "Holy Nimbus", Modifier(type = "state", target = "holy_nimbus", value = 1, duration = "short_rest"))
+                        "paladin-glory-living-legend" -> Triple("living-legend", "Living Legend", Modifier(type = "state", target = "living_legend", value = 1, duration = "short_rest"))
+                        "paladin-ancients-elder-champion" -> Triple("elder-champion", "Elder Champion", Modifier(type = "state", target = "elder_champion", value = 1, duration = "short_rest"))
+                        else -> Triple("avenging-angel", "Avenging Angel", Modifier(type = "fly_speed", target = "fly_speed", value = 60, duration = "short_rest"))
+                    }
+                    val existing = (char.activeModifiers ?: emptyArray()).any { it.sourceId.equals(srcId, ignoreCase = true) }
+                    val nextMods = if (existing) {
+                        (char.activeModifiers ?: emptyArray()).filterNot { it.sourceId.equals(srcId, ignoreCase = true) }
+                    } else {
+                        (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = srcId,
+                            sourceName = srcName,
+                            modifier = mod,
+                            expiresOn = "short_rest"
+                        )
+                    }
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("druid-sea-wrath-of-the-sea", ignoreCase = true) && outcome.isSuccess != false) {
+                    if (char.activeModifiers?.none { it.sourceId.equals("wrath-of-the-sea", ignoreCase = true) } != false) {
+                        val nextMods = (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = "wrath-of-the-sea",
+                            sourceName = "Wrath of the Sea",
+                            modifier = Modifier(type = "state", target = "wrath_of_the_sea", value = 1, duration = "short_rest"),
+                            expiresOn = "short_rest"
+                        )
+                        char = char.copy(activeModifiers = nextMods.toTypedArray())
+                    }
+                }
+                if (req.rollType == "feature" && req.targetId.equals("druid-moon-moonlight-step", ignoreCase = true) && outcome.isSuccess != false) {
+                    val nextMods = (char.activeModifiers ?: emptyArray()).filterNot {
+                        it.sourceId.equals("moonlight-step-adv", ignoreCase = true)
+                    } + ActiveModifier(
+                        sourceId = "moonlight-step-adv",
+                        sourceName = "Moonlight Step (Adv)",
+                        modifier = Modifier(type = "state", target = "moonlight_step_adv", value = 1, duration = "short_rest"),
+                        expiresOn = "short_rest"
+                    )
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("druid-archdruid-nature-magician", ignoreCase = true) && outcome.isSuccess != false) {
+                    val slotsMap = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
+                    for (lvl in listOf(2, 1)) {
+                        val k = lvl.toString()
+                        if ((slotsMap[k] ?: 0) > 0) {
+                            slotsMap[k] = (slotsMap[k] ?: 0) - 1
+                            break
+                        }
+                    }
+                    char = char.copy(usedSpellSlots = SpellSlotMap(slotsMap))
+                }
+                if (req.rollType == "feature" && req.targetId.equals("monk-self-restoration", ignoreCase = true)) {
+                    val cleared = (char.conditions ?: emptyArray()).filterNot {
+                        it.conditionId.lowercase() in setOf("charmed", "frightened", "poisoned")
+                    }.toTypedArray()
+                    char = char.copy(conditions = cleared)
+                }
+                if (req.rollType == "feature" && req.targetId.equals("monk-hand-of-healing", ignoreCase = true) && outcome.isSuccess != false) {
+                    val monkLvlPt = char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: 0
+                    if (monkLvlPt >= 6) {
+                        val cleared = (char.conditions ?: emptyArray()).filterNot {
+                            it.conditionId.lowercase() in setOf("blinded", "deafened", "paralyzed", "poisoned", "stunned")
+                        }.toTypedArray()
+                        char = char.copy(conditions = cleared)
+                    }
+                }
+                if (req.rollType == "feature" && req.targetId.equals("monk-superior-defense", ignoreCase = true) && outcome.isSuccess != false) {
+                    val existing = (char.activeModifiers ?: emptyArray()).any { it.sourceId.equals("superior-defense", ignoreCase = true) }
+                    val nextMods = if (existing) {
+                        (char.activeModifiers ?: emptyArray()).filterNot { it.sourceId.equals("superior-defense", ignoreCase = true) }
+                    } else {
+                        (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = "superior-defense",
+                            sourceName = "Superior Defense",
+                            modifier = Modifier(type = "state", target = "superior_defense", value = 1, duration = "short_rest"),
+                            expiresOn = "short_rest"
+                        )
+                    }
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("rogue-steady-aim", ignoreCase = true)) {
+                    val existing = (char.activeModifiers ?: emptyArray()).any { it.sourceId.equals("steady-aim", ignoreCase = true) }
+                    val nextMods = if (existing) {
+                        (char.activeModifiers ?: emptyArray()).filterNot { it.sourceId.equals("steady-aim", ignoreCase = true) }
+                    } else {
+                        (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = "steady-aim",
+                            sourceName = "Steady Aim",
+                            modifier = Modifier(type = "state", target = "steady_aim", value = 1, duration = "short_rest"),
+                            expiresOn = "short_rest"
+                        )
+                    }
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("rogue-uncanny-dodge", ignoreCase = true)) {
+                    val existing = (char.activeModifiers ?: emptyArray()).any { it.sourceId.equals("uncanny-dodge", ignoreCase = true) }
+                    val nextMods = if (existing) {
+                        (char.activeModifiers ?: emptyArray()).filterNot { it.sourceId.equals("uncanny-dodge", ignoreCase = true) }
+                    } else {
+                        (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = "uncanny-dodge",
+                            sourceName = "Uncanny Dodge",
+                            modifier = Modifier(type = "state", target = "uncanny_dodge", value = 1, duration = "short_rest"),
+                            expiresOn = "short_rest"
+                        )
+                    }
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("sorcerer-wild-magic-surge", ignoreCase = true) &&
+                    outcome.triggeredEffects.any { it.contains("Wild Magic Surge TRIGGERED", ignoreCase = true) }
+                ) {
+                    // Recharge Tides of Chaos when a Wild Magic Surge triggers!
+                    val resList = (char.resources?.toList() ?: emptyList()).map { res ->
+                        if (res.resourceId.equals("tides-of-chaos", ignoreCase = true)) res.copy(usedUses = 0) else res
+                    }
+                    char = char.copy(resources = resList.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("sorcerer-dragon-wings", ignoreCase = true) && outcome.isSuccess != false) {
+                    val existing = (char.activeModifiers ?: emptyArray()).any { it.sourceId.equals("dragon-wings", ignoreCase = true) }
+                    val nextMods = if (existing) {
+                        (char.activeModifiers ?: emptyArray()).filterNot { it.sourceId.equals("dragon-wings", ignoreCase = true) }
+                    } else {
+                        (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = "dragon-wings",
+                            sourceName = "Dragon Wings",
+                            modifier = Modifier(type = "fly_speed", target = "fly_speed", value = 60, duration = "short_rest"),
+                            expiresOn = "short_rest"
+                        )
+                    }
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("sorcerer-trance-of-order", ignoreCase = true) && outcome.isSuccess != false) {
+                    val existing = (char.activeModifiers ?: emptyArray()).any { it.sourceId.equals("trance-of-order", ignoreCase = true) }
+                    val nextMods = if (existing) {
+                        (char.activeModifiers ?: emptyArray()).filterNot { it.sourceId.equals("trance-of-order", ignoreCase = true) }
+                    } else {
+                        (char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = "trance-of-order",
+                            sourceName = "Trance of Order",
+                            modifier = Modifier(type = "state", target = "trance_of_order", value = 1, duration = "short_rest"),
+                            expiresOn = "short_rest"
+                        )
+                    }
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("maneuver-rally", ignoreCase = true) && outcome.isSuccess != false && outcome.totalTempHp > 0) {
+                    char = char.copy(tempHp = max(char.tempHp, outcome.totalTempHp))
+                }
+                if (req.rollType == "feature" && req.targetId.equals("paladin-glory-peerless-athlete", ignoreCase = true) && outcome.isSuccess != false) {
+                    val nextMods = (char.activeModifiers ?: emptyArray()).filterNot {
+                        it.sourceId.equals("peerless-athlete", ignoreCase = true)
+                    } + ActiveModifier(
+                        sourceId = "peerless-athlete",
+                        sourceName = "Peerless Athlete",
+                        modifier = Modifier(type = "state", target = "peerless_athlete", value = 1, duration = "short_rest"),
+                        expiresOn = "short_rest"
+                    )
+                    char = char.copy(activeModifiers = nextMods.toTypedArray())
+                }
+                if (req.rollType == "feature" && req.targetId.equals("paladin-lay-on-hands-cure", ignoreCase = true) && outcome.isSuccess != false) {
+                    val palLvlCure = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.level ?: 0
+                    val curable = if (palLvlCure >= 14) {
+                        setOf("poisoned", "blinded", "charmed", "deafened", "frightened", "paralyzed", "stunned")
+                    } else {
+                        setOf("poisoned")
+                    }
+                    val cleared = (char.conditions ?: emptyArray()).filterNot { it.conditionId.lowercase() in curable }.toTypedArray()
+                    char = char.copy(conditions = cleared)
+                }
+                if (req.rollType == "feature" && req.targetId.equals("champion-heroic-warrior", ignoreCase = true)) {
+                    char = char.copy(inspiration = true)
                 }
                 if (req.rollType == "feature" && req.targetId.equals("boon-escape-artist", ignoreCase = true)) {
                     val clearedConds = (char.conditions ?: emptyArray()).filterNot {
@@ -234,7 +468,8 @@ internal object CommandDispatcher {
                         currentSlots[freeKey] = 1
                         char = char.copy(usedSpellSlots = SpellSlotMap(currentSlots))
                     }
-                } else if (outcome.consumedSlotLevel != null && outcome.consumedSlotLevel > 0) {
+                }
+                if (outcome.consumedSlotLevel != null && outcome.consumedSlotLevel > 0) {
                     val lvlKey = outcome.consumedSlotLevel.toString()
                     val currentSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
                     currentSlots[lvlKey] = (currentSlots[lvlKey] ?: 0) + 1
@@ -679,11 +914,31 @@ internal object CommandDispatcher {
                     it.sourceId.equals("shadowy-form", ignoreCase = true) ||
                         it.modifier.target.equals("shadowy_form", ignoreCase = true)
                 } == true
+                val isSuperiorDefenseActive = char.activeModifiers?.any {
+                    it.sourceId.equals("superior-defense", ignoreCase = true) ||
+                        it.modifier.target.equals("superior_defense", ignoreCase = true)
+                } == true
+                val isUncannyDodgeActive = char.activeModifiers?.any {
+                    it.sourceId.equals("uncanny-dodge", ignoreCase = true) ||
+                        it.modifier.target.equals("uncanny_dodge", ignoreCase = true)
+                } == true
                 val isIncapacitatedForAura = preSheet.activeConditions.any {
                     it.condition.id.lowercase() in setOf("incapacitated", "unconscious", "paralyzed", "stunned", "petrified")
                 }
                 val wildHeartPick = preSheet.featureChoiceSlots
                     .find { it.slotId == "subclass:barbarian-wildheart:rage:3" }?.selectedOptionId ?: "wildheart-bear"
+                val draconicElemChoice = preSheet.featureChoiceSlots
+                    .find { it.slotId == "subclass:sorcerer-draconic:element:6" }?.selectedOptionId
+                    ?.removePrefix("draconic-elem:")?.lowercase()
+                val landTerrainChoice = preSheet.featureChoiceSlots
+                    .find { it.slotId == "subclass:druid-land:terrain:3" }?.selectedOptionId?.lowercase()
+                val landTerrainResist = when (landTerrainChoice) {
+                    "land-terrain-polar" -> "cold"
+                    "land-terrain-temperate" -> "lightning"
+                    "land-terrain-tropical" -> "poison"
+                    "land-terrain-arid" -> "fire"
+                    else -> null
+                }
                 val subclassResistReason = run {
                     val classes = char.classes ?: emptyArray()
                     when {
@@ -696,14 +951,22 @@ internal object CommandDispatcher {
                             "Aura of Warding (Oath of the Ancients Lv 7+)"
                         dmgType == "psychic" && classes.any { it.classId == "sorcerer" && it.level >= 6 && it.subclassId?.contains("aberrant", ignoreCase = true) == true } ->
                             "Psychic Defenses (Aberrant Sorcerer Lv 6+)"
+                        draconicElemChoice != null && dmgType == draconicElemChoice &&
+                            classes.any { it.classId == "sorcerer" && it.level >= 6 && it.subclassId?.contains("draconic", ignoreCase = true) == true } ->
+                            "Elemental Affinity (Draconic Sorcerer Lv 6+: ${draconicElemChoice.replaceFirstChar { it.uppercase() }})"
+                        landTerrainResist != null && dmgType == landTerrainResist &&
+                            classes.any { it.classId == "druid" && it.level >= 10 && it.subclassId?.contains("land", ignoreCase = true) == true } ->
+                            "Nature's Ward (Land Druid Lv 10+: ${landTerrainResist.replaceFirstChar { it.uppercase() }})"
                         dmgType == "radiant" && classes.any { it.classId == "warlock" && it.level >= 6 && it.subclassId?.contains("celestial", ignoreCase = true) == true } ->
                             "Radiant Soul (Celestial Warlock Lv 6+)"
                         dmgType == "psychic" && classes.any { it.classId == "warlock" && it.level >= 10 && (it.subclassId?.contains("greatoldone", ignoreCase = true) == true || it.subclassId?.contains("great-old-one", ignoreCase = true) == true) } ->
                             "Thought Shield (Great Old One Warlock Lv 10+)"
                         dmgType == "psychic" && classes.any { it.classId == "fighter" && it.level >= 10 && it.subclassId?.contains("psi", ignoreCase = true) == true } ->
                             "Guarded Mind (Psi Warrior Lv 10+)"
-                        (dmgType == "cold" || dmgType == "lightning") && classes.any { it.classId == "druid" && it.level >= 10 && it.subclassId?.contains("sea", ignoreCase = true) == true } ->
+                        (dmgType == "cold" || dmgType == "lightning" || dmgType == "thunder") && classes.any { it.classId == "druid" && it.level >= 10 && it.subclassId?.contains("sea", ignoreCase = true) == true } ->
                             "Stormborn (Circle of the Sea Druid Lv 10+)"
+                        isPhysicalDmg && classes.any { it.classId == "cleric" && it.level >= 17 && it.subclassId?.contains("war", ignoreCase = true) == true } ->
+                            "Avatar of Battle (War Domain Cleric Lv 17+)"
                         isPhysicalDmg && char.proficiencies?.activeCompanionId?.startsWith("starry-", ignoreCase = true) == true &&
                             classes.any { it.classId == "druid" && it.level >= 14 && it.subclassId?.contains("stars", ignoreCase = true) == true } ->
                             "Full of Stars (Circle of the Stars Lv 14+)"
@@ -713,6 +976,8 @@ internal object CommandDispatcher {
                             "Boon of Energy Resistance (${dmgType.replaceFirstChar { it.uppercase() }})"
                         isShadowyFormActive && dmgType !in setOf("psychic", "radiant") ->
                             "Shadowy Form (Boon of the Night Spirit)"
+                        isSuperiorDefenseActive && dmgType != "force" ->
+                            "Superior Defense (Monk Lv 18+: Resist All except Force)"
                         else -> null
                     }
                 }
@@ -789,8 +1054,15 @@ internal object CommandDispatcher {
                         var dmg = afterHamDmg
                         if (resistReason != null && dmg > 0) dmg /= 2
                         if (hasExplicitVulnerability && dmg > 0) dmg *= 2
+                        if (isUncannyDodgeActive && dmg > 0) dmg /= 2
                         dmg
                     }
+                }
+                if (isUncannyDodgeActive) {
+                    val withoutUd = (char.activeModifiers ?: emptyArray()).filterNot {
+                        it.sourceId.equals("uncanny-dodge", ignoreCase = true)
+                    }.toTypedArray()
+                    char = char.copy(activeModifiers = withoutUd)
                 }
 
                 var remaining = rawDmg
@@ -925,8 +1197,11 @@ internal object CommandDispatcher {
                 }.joinToString(" • ")
 
                 // Check if concentrating on a spell -> trigger Concentration Save DC = min(30, max(10, damage / 2)) ONLY when still > 0 HP
+                // 2024 PHB Ranger Lv 13+ Relentless Hunter: Taking damage can't break Concentration on Hunter's Mark
                 val concSpell = preSheet.knownSpells.find { it.isConcentrating }
-                if (concSpell != null && rawDmg > 0 && newHp > 0 && !massiveDamageDeath) {
+                val isRelentlessHunterProtected = concSpell?.spell?.id.equals("hunters-mark", ignoreCase = true) &&
+                    (char.classes?.find { it.classId.equals("ranger", ignoreCase = true) }?.level ?: 0) >= 13
+                if (concSpell != null && rawDmg > 0 && newHp > 0 && !massiveDamageDeath && !isRelentlessHunterProtected) {
                     concDcRequired = min(30, max(10, rawDmg / 2))
                     logEvent(
                         "damage",
@@ -934,10 +1209,13 @@ internal object CommandDispatcher {
                         "HP: ${char.hpCurrent}/${char.hpMax}. ${if (extraNotes.isNotEmpty()) "$extraNotes. " else ""}Concentrating on ${concSpell.spell.name}: DC $concDcRequired CON Save required!"
                     )
                 } else {
+                    val relentlessNote = if (isRelentlessHunterProtected && rawDmg > 0 && newHp > 0 && !massiveDamageDeath) {
+                        " • Relentless Hunter (Ranger Lv 13+): Concentration on Hunter's Mark unbroken!"
+                    } else ""
                     logEvent(
                         "damage",
                         if (massiveDamageDeath) "Took $rawDmg Damage (Instant Death!)" else "Took $rawDmg Damage",
-                        "HP: ${char.hpCurrent}/${char.hpMax} (Temp HP: $newTemp)${if (extraNotes.isNotEmpty()) " • $extraNotes" else ""}"
+                        "HP: ${char.hpCurrent}/${char.hpMax} (Temp HP: $newTemp)${if (extraNotes.isNotEmpty()) " • $extraNotes" else ""}$relentlessNote"
                     )
                 }
             }
@@ -1113,18 +1391,38 @@ internal object CommandDispatcher {
                         inv.copy(currentUses = maxU)
                     } else inv
                 }.toTypedArray()
+                // 2024 PHB Ranger Lv 10+ Tireless: Decrease Exhaustion level by 1 on a Short Rest
+                val rangerLvlSr = char.classes?.find { it.classId.equals("ranger", ignoreCase = true) }?.level ?: 0
+                val nextExhSr = if (rangerLvlSr >= 10 && char.exhaustion > 0) (char.exhaustion - 1).coerceAtLeast(0) else char.exhaustion
+                // 2024 PHB Celestial Warlock Lv 10+ Celestial Resilience: Gain Warlock Level + CHA mod Temp HP on Short Rest
+                val celestialWarlockSrLvl = char.classes?.find {
+                    it.classId.equals("warlock", ignoreCase = true) && it.level >= 10 &&
+                        (it.subclassId?.contains("celestial", ignoreCase = true) == true)
+                }?.level ?: 0
+                val celestialResilienceSrTemp = if (celestialWarlockSrLvl >= 10) {
+                    val chaModSr = preSheet.abilityScores.find { it.ability == "cha" }?.modifier ?: 0
+                    (celestialWarlockSrLvl + chaModSr).coerceAtLeast(1)
+                } else 0
+                val nextTempHpSr = if (celestialResilienceSrTemp > 0) max(char.tempHp, celestialResilienceSrTemp) else char.tempHp
                 char = char.copy(
                     usedSpellSlots = SpellSlotMap(updatedUsedSlots),
                     usedPactSlots = 0,
                     resources = newResources,
                     activeModifiers = remainingActive,
                     conditions = remainingConds,
-                    inventory = rechargedInv
+                    inventory = rechargedInv,
+                    exhaustion = nextExhSr,
+                    tempHp = nextTempHpSr
                 )
+                val srExtras = buildList {
+                    if (rangerLvlSr >= 10 && nextExhSr < preSheet.character.exhaustion) add("Tireless: Exhaustion reduced to $nextExhSr")
+                    if (celestialResilienceSrTemp > 0) add("Celestial Resilience: +$celestialResilienceSrTemp Temp HP (now $nextTempHpSr)")
+                }.joinToString(" • ")
                 logEvent(
                     "rest",
                     "Completed Short Rest (2024 Rules)",
-                    "Recovered Pact Magic slots, Short Rest resources & charged gear, and +1 use of Rage / Second Wind / Wild Shape / Channel Divinity / Psionic Dice."
+                    "Recovered Pact Magic slots, Short Rest resources & charged gear, and +1 use of Rage / Second Wind / Wild Shape / Channel Divinity / Psionic Dice." +
+                        if (srExtras.isNotEmpty()) " • $srExtras" else ""
                 )
             }
 
@@ -1206,11 +1504,20 @@ internal object CommandDispatcher {
                     portentDice = rolledPortentDice,
                     portentUsedDice = if (divinerRestCls != null) emptyArray() else (char.proficiencies?.portentUsedDice ?: emptyArray())
                 )
+                // 2024 PHB Celestial Warlock Lv 10+ Celestial Resilience: Gain Warlock Level + CHA mod Temp HP on Long Rest
+                val celestialWarlockLrLvl = char.classes?.find {
+                    it.classId.equals("warlock", ignoreCase = true) && it.level >= 10 &&
+                        (it.subclassId?.contains("celestial", ignoreCase = true) == true)
+                }?.level ?: 0
+                val postRestTempHp = if (celestialWarlockLrLvl >= 10) {
+                    val chaModLr = preSheet.abilityScores.find { it.ability == "cha" }?.modifier ?: 0
+                    (celestialWarlockLrLvl + chaModLr).coerceAtLeast(1)
+                } else 0
                 val restedDraft = char.copy(
                     classes = resetClasses,
                     spells = clearedSpells,
                     proficiencies = clearedRestProfs,
-                    tempHp = 0,
+                    tempHp = postRestTempHp,
                     hitDiceMax = totalLvlForHd,
                     hitDiceCurrent = totalLvlForHd,
                     deathSaveSuccess = 0,
@@ -1245,6 +1552,40 @@ internal object CommandDispatcher {
                 if (resId == "rage" && hasHeavyArmorEquipped(char.inventory)) {
                     logEvent("resource", "Cannot Rage in Heavy Armor", "2024 PHB: You cannot enter Rage while wearing Heavy Armor.")
                     return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                }
+                // 2024 PHB Sorcerer Lv 7+ Sorcery Incarnate: If Innate Sorcery has 0 charges left, spend 2 Sorcery Points to activate it!
+                if (resId == "innate-sorcery" && tracked.used >= tracked.max) {
+                    val sorcLvlSi = char.classes?.find { it.classId.equals("sorcerer", ignoreCase = true) }?.level ?: 0
+                    val spTracked = preSheet.trackedResources.find { it.resource.id.equals("sorcery-points", ignoreCase = true) }
+                    val spAvail = spTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: 0
+                    if (sorcLvlSi >= 7 && spAvail >= 2) {
+                        val spList = (char.resources?.toList() ?: emptyList()).toMutableList()
+                        val spIdx = spList.indexOfFirst { it.resourceId.equals("sorcery-points", ignoreCase = true) }
+                        if (spIdx >= 0) {
+                            spList[spIdx] = spList[spIdx].copy(usedUses = spList[spIdx].usedUses + 2)
+                        } else {
+                            spList.add(CharacterResource(characterId = char.id, resourceId = "sorcery-points", usedUses = 2))
+                        }
+                        val nextMods = (char.activeModifiers ?: emptyArray()).toMutableList()
+                        if (nextMods.none { it.sourceId == "innate-sorcery" }) {
+                            nextMods.add(
+                                ActiveModifier(
+                                    sourceId = "innate-sorcery",
+                                    sourceName = "Innate Sorcery",
+                                    modifier = Modifier(type = "bonus", target = "spell_save_dc", value = 1, duration = "manual_disable"),
+                                    expiresOn = "manual_disable"
+                                )
+                            )
+                        }
+                        char = char.copy(resources = spList.toTypedArray(), activeModifiers = nextMods.toTypedArray())
+                        val apothNote = if (sorcLvlSi >= 20) " • Arcane Apotheosis: 1 free Metamagic/turn!" else ""
+                        logEvent(
+                            "resource",
+                            "Sorcery Incarnate: Activated Innate Sorcery (2 SP)",
+                            "Spent 2 Sorcery Points → Active: +1 Sorcerer Spell Save DC & Advantage on Sorcerer Spell Attacks!$apothNote"
+                        )
+                        return EngineResult(char, GameEngine.resolve(char, catalog), emittedEvents.toTypedArray())
+                    }
                 }
                 if (tracked.used < tracked.max) {
                     val currentList = (char.resources?.toList() ?: emptyList()).toMutableList()
@@ -1388,14 +1729,51 @@ internal object CommandDispatcher {
                             extraEffectSummary = "Restored all Focus/Ki Points & healed +$healed HP ($newHp/${char.hpMax} HP)!"
                         }
                         "lay-on-hands" -> {
-                            newHp = (char.hpCurrent + spendAmount).coerceAtMost(char.hpMax)
-                            extraEffectSummary = "Restored +$spendAmount HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
+                            val cureTarget = command.textValue?.trim()?.lowercase()?.takeIf { it.startsWith("cure:") }
+                                ?.removePrefix("cure:")
+                            if (cureTarget != null) {
+                                val palLvlLoh = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.level ?: 0
+                                val curableSet = if (palLvlLoh >= 14) {
+                                    setOf("poisoned", "blinded", "charmed", "deafened", "frightened", "paralyzed", "stunned")
+                                } else {
+                                    setOf("poisoned")
+                                }
+                                if (cureTarget in curableSet && spendAmount >= 5) {
+                                    val filteredConds = (char.conditions ?: emptyArray()).filterNot {
+                                        it.conditionId.equals(cureTarget, ignoreCase = true)
+                                    }.toTypedArray()
+                                    char = char.copy(conditions = filteredConds)
+                                    val label = cureTarget.replaceFirstChar { it.uppercase() }
+                                    extraEffectSummary = "Cured $label condition ($spendAmount Lay on Hands pts) • $extraEffectSummary"
+                                } else {
+                                    extraEffectSummary = "Need 5 Lay on Hands pts (and Lv 14+ Restoring Touch for non-Poisoned conditions) • $extraEffectSummary"
+                                }
+                            } else {
+                                newHp = (char.hpCurrent + spendAmount).coerceAtMost(char.hpMax)
+                                extraEffectSummary = "Restored +$spendAmount HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
+                            }
                         }
                         "magical-cunning" -> {
+                            val warlockMcCls = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }
+                            val warlockMcLvl = warlockMcCls?.level ?: 0
                             val maxPact = preSheet.spellSlots.pactSlots.coerceAtLeast(1)
-                            val rec = ceil(maxPact / 2.0).toInt().coerceAtLeast(1)
-                            newUsedPact = (char.usedPactSlots - rec).coerceAtLeast(0)
-                            extraEffectSummary = "Recovered $rec Pact Magic Slot(s)!"
+                            // 2024 PHB Warlock Lv 20 Eldritch Master: Magical Cunning restores ALL expended Pact Magic slots!
+                            val rec = if (warlockMcLvl >= 20) maxPact else ceil(maxPact / 2.0).toInt().coerceAtLeast(1)
+                            newUsedPact = if (warlockMcLvl >= 20) 0 else (char.usedPactSlots - rec).coerceAtLeast(0)
+                            val baseNote = if (warlockMcLvl >= 20) {
+                                "Eldritch Master (Lv 20): Recovered all Pact Magic Slots!"
+                            } else {
+                                "Recovered $rec Pact Magic Slot(s)!"
+                            }
+                            // 2024 PHB Celestial Warlock Lv 10+ Celestial Resilience also triggers on Magical Cunning!
+                            if (warlockMcLvl >= 10 && warlockMcCls?.subclassId?.contains("celestial", ignoreCase = true) == true) {
+                                val chaModMc = preSheet.abilityScores.find { it.ability == "cha" }?.modifier ?: 0
+                                val celTemp = (warlockMcLvl + chaModMc).coerceAtLeast(1)
+                                newTempHp = max(newTempHp, celTemp)
+                                extraEffectSummary = "$baseNote • Celestial Resilience: +$celTemp Temp HP (now $newTempHp)!"
+                            } else {
+                                extraEffectSummary = baseNote
+                            }
                         }
                         "sorcerous-restoration" -> {
                             // 2024 PHB Sorcerer Lv 5+: Regain expended Sorcery Points up to floor(Sorcerer level / 2)
@@ -1552,7 +1930,9 @@ internal object CommandDispatcher {
                                     )
                                 )
                             }
-                            extraEffectSummary = "Active: +1 Sorcerer Spell Save DC & Advantage on Sorcerer Spell Attacks!"
+                            val sorcLvlIs = char.classes?.find { it.classId.equals("sorcerer", ignoreCase = true) }?.level ?: 0
+                            val apothSuffix = if (sorcLvlIs >= 20) " • Arcane Apotheosis: 1 free Metamagic/turn!" else ""
+                            extraEffectSummary = "Active: +1 Sorcerer Spell Save DC & Advantage on Sorcerer Spell Attacks!$apothSuffix"
                         }
                         "celestial-revelation" -> {
                             if (activeMods.none { it.sourceId.equals("celestial-revelation", ignoreCase = true) }) {
@@ -2112,6 +2492,16 @@ internal object CommandDispatcher {
                 if (!exists && condId.equals("raging", ignoreCase = true) && hasHeavyArmorEquipped(char.inventory)) {
                     logEvent("condition", "Cannot Rage in Heavy Armor", "2024 PHB: You cannot enter Rage while wearing Heavy Armor.")
                     return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                }
+
+                // 2024 PHB Condition Immunity Enforcement (Aura of Courage, Aura of Devotion, Mindless Rage, Nature's Ward, Beguiling Defenses, Heroism)
+                if (!exists) {
+                    val immunitySource = CombatRules.resolveConditionImmunities(char)[condId.lowercase()]
+                    if (immunitySource != null) {
+                        val condDisplayName = ruleCond?.name ?: condId.replaceFirstChar { it.uppercase() }
+                        logEvent("condition", "Immune to $condDisplayName", "$immunitySource grants Immunity to the $condDisplayName condition.")
+                        return EngineResult(char, preSheet, emittedEvents.toTypedArray())
+                    }
                 }
 
                 val updated = if (exists) {
@@ -2839,10 +3229,19 @@ internal object CommandDispatcher {
                 }
 
                 // Optionally spend 1 Wild Shape charge when entering a new Wild Shape OR Starry Form (default true)
+                // 2024 PHB Circle of Stars Lv 10+ Twinkling Constellations: Switching between Starry Form constellations is FREE!
                 var updatedResources = char.resources
                 var spentChargeNote = ""
-                val shouldSpendCharge = (isWildShape || isStarryForm) && !wasAlreadyThisForm && (command.boolValue != false)
-                if (shouldSpendCharge) {
+                val wasStarryForm = preSheet.activeCompanion?.id?.startsWith("starry-", ignoreCase = true) == true
+                val isStarsDruid10Plus = char.classes?.any {
+                    it.classId.equals("druid", ignoreCase = true) && it.level >= 10 &&
+                        (it.subclassId?.contains("stars", ignoreCase = true) == true)
+                } == true
+                val isFreeConstellationSwitch = isStarryForm && wasStarryForm && !wasAlreadyThisForm && isStarsDruid10Plus
+                val shouldSpendCharge = (isWildShape || isStarryForm) && !wasAlreadyThisForm && !isFreeConstellationSwitch && (command.boolValue != false)
+                if (isFreeConstellationSwitch) {
+                    spentChargeNote = " • Twinkling Constellations (Lv 10+): Free constellation switch!"
+                } else if (shouldSpendCharge) {
                     val wsTracked = preSheet.trackedResources.find {
                         it.resource.id.equals("wild-shape", ignoreCase = true) ||
                             it.resource.name.contains("wild shape", ignoreCase = true)
@@ -2876,7 +3275,7 @@ internal object CommandDispatcher {
                         logEvent(
                             "resource",
                             "Summoned ${matchedForm.category}: ${matchedForm.customName ?: matchedForm.name}",
-                            "HP ${matchedForm.maxHp} • AC ${matchedForm.armorClass} • ${matchedForm.attackName} (+${matchedForm.attackBonus}, ${matchedForm.damageDice}+${matchedForm.damageBonus})"
+                            "HP ${matchedForm.maxHp} • AC ${matchedForm.armorClass} • ${matchedForm.attackName} (+${matchedForm.attackBonus}, ${matchedForm.damageDice}+${matchedForm.damageBonus})$spentChargeNote"
                         )
                     }
                 } else {

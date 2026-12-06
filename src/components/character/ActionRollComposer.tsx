@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
     Dialog,
     DialogContent,
@@ -19,12 +19,19 @@ import {
     Zap,
     Target,
     ShieldAlert,
-    CheckCircle2,
-    XCircle,
     Flame,
-    Hand
+    Hand,
+    RotateCcw
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+    BONUS_ACTION_SMITE_IDS,
+    computeExpectedPhysicalDiceGroups,
+    getCritThreshold,
+    getDamageTypeBadgeClass,
+    PhysicalDiceGroup
+} from "./rollComposerDice";
+import { RollOutcomeBreakdown } from "./RollOutcomeBreakdown";
 
 export interface RollRequestPayload {
     rollType: string;
@@ -91,9 +98,9 @@ export function ActionRollComposer({
     const [portentDieIndex, setPortentDieIndex] = useState<number | null>(null);
     const [consumeAmmo, setConsumeAmmo] = useState(false);
     const [targetAcOrDc, setTargetAcOrDc] = useState<string>("");
-    const [physD20First, setPhysD20First] = useState<string>("15");
-    const [physD20Second, setPhysD20Second] = useState<string>("12");
-    const [physDamageRaw, setPhysDamageRaw] = useState<string>("6");
+    const [physD20First, setPhysD20First] = useState<string>("");
+    const [physD20Second, setPhysD20Second] = useState<string>("");
+    const [physGroupValues, setPhysGroupValues] = useState<Record<string, string[]>>({});
     const [customDiceFormula, setCustomDiceFormula] = useState<string>("1d20");
     const [submitting, setSubmitting] = useState(false);
 
@@ -148,6 +155,9 @@ export function ActionRollComposer({
             setCustomDiceFormula(initialRequest.targetId);
         }
         setTargetAcOrDc(initialRequest.targetAcOrDc != null ? String(initialRequest.targetAcOrDc) : "");
+        setPhysD20First("");
+        setPhysD20Second("");
+        setPhysGroupValues({});
     }, [initialRequest, matchedAction?.id, matchedSkill?.key, matchedSave?.ability, matchingGrantSlot?.slotId]);
 
     useEffect(() => {
@@ -156,14 +166,93 @@ export function ActionRollComposer({
         }
     }, [concentrationRequiredDc]);
 
-    if (!initialRequest && !concentrationRequiredDc) return null;
-
     const effectiveRollType = concentrationRequiredDc && !initialRequest
         ? "concentration_save"
         : (initialRequest?.rollType || "skill");
     const effectiveTargetId = concentrationRequiredDc && !initialRequest
         ? "con"
         : (initialRequest?.targetId || "perception");
+
+    const needsD20 =
+        effectiveRollType === "skill" ||
+        effectiveRollType === "ability_check" ||
+        effectiveRollType === "saving_throw" ||
+        effectiveRollType === "concentration_save" ||
+        effectiveRollType === "initiative" ||
+        effectiveRollType === "death_save" ||
+        effectiveRollType === "weapon_attack" ||
+        ((effectiveRollType === "spell" || effectiveRollType === "concentration" || effectiveRollType === "feature") &&
+            matchedAction?.toHitBonus != null);
+
+    const critThreshold = getCritThreshold(sheet);
+    const portentDiceList: number[] = Array.isArray(sheet?.character?.proficiencies?.portentDice)
+        ? sheet.character.proficiencies.portentDice
+        : [];
+    const activePortentVal =
+        portentDieIndex !== null && portentDiceList[portentDieIndex] != null
+            ? portentDiceList[portentDieIndex]
+            : null;
+    const parsedD20A = physD20First.trim() !== "" ? Math.max(1, Math.min(20, parseInt(physD20First, 10))) : null;
+    const parsedD20B = physD20Second.trim() !== "" ? Math.max(1, Math.min(20, parseInt(physD20Second, 10))) : null;
+    const validD20A = parsedD20A != null && !isNaN(parsedD20A) ? parsedD20A : null;
+    const validD20B = parsedD20B != null && !isNaN(parsedD20B) ? parsedD20B : null;
+    const effectiveLiveD20 =
+        activePortentVal != null
+            ? activePortentVal
+            : advantageMode === "ADVANTAGE"
+              ? validD20A != null && validD20B != null
+                  ? Math.max(validD20A, validD20B)
+                  : (validD20A ?? validD20B)
+              : advantageMode === "DISADVANTAGE"
+                ? validD20A != null && validD20B != null
+                    ? Math.min(validD20A, validD20B)
+                    : (validD20A ?? validD20B)
+                : validD20A;
+
+    const canCritRoll =
+        effectiveRollType === "weapon_attack" ||
+        effectiveRollType === "companion_attack" ||
+        ((effectiveRollType === "spell" || effectiveRollType === "concentration") &&
+            matchedAction?.toHitBonus != null);
+    const isLiveCrit = Boolean(canCritRoll && effectiveLiveD20 != null && effectiveLiveD20 >= critThreshold);
+
+    const physicalDiceGroups: PhysicalDiceGroup[] = useMemo(
+        () =>
+            computeExpectedPhysicalDiceGroups({
+                rollType: effectiveRollType,
+                targetId: effectiveTargetId,
+                matchedAction,
+                sheet,
+                selectedRiderIds,
+                useVersatile,
+                slotLevel,
+                smiteSlotLevel,
+                smiteVsUndeadOrFiend,
+                cunningStrikeIds,
+                customDiceFormula,
+                isLiveCrit,
+                addSpellModToDmg,
+                transmutedElement
+            }),
+        [
+            effectiveRollType,
+            effectiveTargetId,
+            matchedAction,
+            sheet,
+            selectedRiderIds,
+            useVersatile,
+            slotLevel,
+            smiteSlotLevel,
+            smiteVsUndeadOrFiend,
+            cunningStrikeIds,
+            customDiceFormula,
+            isLiveCrit,
+            addSpellModToDmg,
+            transmutedElement
+        ]
+    );
+
+    if (!initialRequest && !concentrationRequiredDc) return null;
 
     const title =
         initialRequest?.label ||
@@ -173,9 +262,56 @@ export function ActionRollComposer({
         (effectiveRollType === "concentration_save" ? `Concentration CON Save (DC ${concentrationRequiredDc})` : null) ||
         (effectiveRollType === "initiative" ? "Initiative Roll" : `${effectiveTargetId.toUpperCase()} Roll`);
 
+    const rollDie = (sides: number) => Math.floor(Math.random() * sides) + 1;
+
+    const setGroupDieValue = (groupKey: string, idx: number, value: string, count: number) => {
+        setPhysGroupValues((prev) => {
+            const current = prev[groupKey] ? [...prev[groupKey]] : Array(count).fill("");
+            while (current.length < count) current.push("");
+            current[idx] = value;
+            return { ...prev, [groupKey]: current };
+        });
+    };
+
+    const rollGroupDice = (group: PhysicalDiceGroup) => {
+        const rolled = Array.from({ length: group.count }, () => String(rollDie(group.sides)));
+        setPhysGroupValues((prev) => ({ ...prev, [group.key]: rolled }));
+    };
+
+    const rollAllEmptyPhysicalDice = () => {
+        if (needsD20 && activePortentVal == null) {
+            if (validD20A == null) setPhysD20First(String(rollDie(20)));
+            if (advantageMode !== "NORMAL" && validD20B == null) setPhysD20Second(String(rollDie(20)));
+        }
+        setPhysGroupValues((prev) => {
+            const next = { ...prev };
+            for (const g of physicalDiceGroups) {
+                const arr = prev[g.key] ? [...prev[g.key]] : Array(g.count).fill("");
+                while (arr.length < g.count) arr.push("");
+                for (let i = 0; i < g.count; i++) {
+                    const parsed = parseInt(arr[i], 10);
+                    if (!arr[i] || isNaN(parsed) || parsed < 1) {
+                        arr[i] = String(rollDie(g.sides));
+                    }
+                }
+                next[g.key] = arr.slice(0, g.count);
+            }
+            return next;
+        });
+    };
+
+    const clearPhysicalDice = () => {
+        setPhysD20First("");
+        setPhysD20Second("");
+        setPhysGroupValues({});
+    };
+
     const toggleRider = (id: string) => {
         setSelectedRiderIds((prev) => {
             if (prev.includes(id)) {
+                if (id === "rider-divine-smite" || id === "spell-divine-smite") {
+                    setUseFreeCast(false);
+                }
                 return prev.filter((x) => x !== id);
             }
             let next = [...prev];
@@ -183,6 +319,14 @@ export function ActionRollComposer({
                 next = next.filter((x) => x !== "rider-reckless");
             } else if (id === "rider-reckless") {
                 next = next.filter((x) => x !== "rider-brutal-strike");
+            }
+            // 2024 PHB: Only 1 Bonus Action Smite/Strike spell may be cast per attack
+            if (BONUS_ACTION_SMITE_IDS.has(id)) {
+                next = next.filter((x) => !BONUS_ACTION_SMITE_IDS.has(x));
+                if (id !== "rider-divine-smite" && id !== "spell-divine-smite") {
+                    setUseFreeCast(false);
+                }
+                setSmiteSlotLevel(null);
             }
             return [...next, id];
         });
@@ -193,21 +337,61 @@ export function ActionRollComposer({
         setSubmitting(true);
         try {
             const d20List: number[] = [];
-            if (modeToUse === "PHYSICAL") {
-                const r1 = Math.max(1, Math.min(20, parseInt(physD20First) || 10));
+            if (modeToUse === "PHYSICAL" && needsD20) {
+                const r1 = validD20A ?? rollDie(20);
+                if (validD20A == null) setPhysD20First(String(r1));
                 d20List.push(r1);
                 if (advantageMode !== "NORMAL") {
-                    const r2 = Math.max(1, Math.min(20, parseInt(physD20Second) || 10));
+                    const r2 = validD20B ?? rollDie(20);
+                    if (validD20B == null) setPhysD20Second(String(r2));
                     d20List.push(r2);
                 }
             }
-            const dmgList: number[] =
-                modeToUse === "PHYSICAL"
-                    ? physDamageRaw
-                          .split(",")
-                          .map((s) => parseInt(s.trim()))
-                          .filter((n) => !isNaN(n) && n >= 1)
-                    : [];
+            const dmgList: number[] = [];
+            if (modeToUse === "PHYSICAL" && physicalDiceGroups.length > 0) {
+                // Recompute groups if d20 was blank & just rolled a crit so every slot aligns 1:1
+                const submittedD20 =
+                    activePortentVal != null
+                        ? activePortentVal
+                        : d20List.length >= 2
+                          ? advantageMode === "DISADVANTAGE"
+                              ? Math.min(d20List[0], d20List[1])
+                              : Math.max(d20List[0], d20List[1])
+                          : d20List[0] ?? null;
+                const submittedCrit = Boolean(canCritRoll && submittedD20 != null && submittedD20 >= critThreshold);
+                const resolvedGroups =
+                    submittedCrit === isLiveCrit
+                        ? physicalDiceGroups
+                        : computeExpectedPhysicalDiceGroups({
+                              rollType: effectiveRollType,
+                              targetId: effectiveTargetId,
+                              matchedAction,
+                              sheet,
+                              selectedRiderIds,
+                              useVersatile,
+                              slotLevel,
+                              smiteSlotLevel,
+                              smiteVsUndeadOrFiend,
+                              cunningStrikeIds,
+                              customDiceFormula,
+                              isLiveCrit: submittedCrit,
+                              addSpellModToDmg,
+                              transmutedElement
+                          });
+
+                for (const g of resolvedGroups) {
+                    const existing = physGroupValues[g.key] || [];
+                    for (let i = 0; i < g.count; i++) {
+                        const rawStr = (existing[i] ?? "").trim();
+                        const parsed = parseInt(rawStr, 10);
+                        if (rawStr !== "" && !isNaN(parsed) && parsed >= 1) {
+                            dmgList.push(Math.max(1, Math.min(g.sides, parsed)));
+                        } else {
+                            dmgList.push(rollDie(g.sides));
+                        }
+                    }
+                }
+            }
 
             const parsedTarget =
                 targetAcOrDc.trim() !== ""
@@ -258,18 +442,8 @@ export function ActionRollComposer({
         }
     }
 
-    const needsD20 =
-        effectiveRollType === "skill" ||
-        effectiveRollType === "ability_check" ||
-        effectiveRollType === "saving_throw" ||
-        effectiveRollType === "concentration_save" ||
-        effectiveRollType === "initiative" ||
-        effectiveRollType === "death_save" ||
-        effectiveRollType === "weapon_attack" ||
-        ((effectiveRollType === "spell" || effectiveRollType === "concentration" || effectiveRollType === "feature") &&
-            matchedAction?.toHitBonus != null);
-
     const hasDamageOrHealing =
+        physicalDiceGroups.length > 0 ||
         effectiveRollType === "weapon_attack" ||
         effectiveRollType === "hit_die" ||
         effectiveRollType === "custom_dice" ||
@@ -922,87 +1096,294 @@ export function ActionRollComposer({
                             </div>
                         </div>
 
-                        {diceMode === "PHYSICAL" && (needsD20 || hasDamageOrHealing) && (
-                            <div
-                                className={cn(
-                                    "grid grid-cols-1 gap-3 items-end pt-2 border-t border-border animate-in fade-in duration-150",
-                                    needsD20 && hasDamageOrHealing && "sm:grid-cols-2"
-                                )}
-                            >
+                        {diceMode === "PHYSICAL" && (needsD20 || physicalDiceGroups.length > 0) && (
+                            <div className="space-y-3 pt-2.5 border-t border-border animate-in fade-in duration-150">
+                                {/* Quick helper bar */}
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <span className="text-[10px] text-muted-foreground">
+                                        Enter tabletop rolls below — leave any blank to auto-roll that die.
+                                    </span>
+                                    <div className="flex items-center gap-1">
+                                        <button
+                                            type="button"
+                                            onClick={rollAllEmptyPhysicalDice}
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-background hover:border-amber-500/50 text-[10px] font-semibold text-foreground transition-colors"
+                                            title="Roll digital values for any blank dice boxes"
+                                        >
+                                            <Dices className="w-3 h-3 text-amber-500" />
+                                            Fill Blank
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={clearPhysicalDice}
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-background hover:border-destructive/50 text-[10px] font-semibold text-muted-foreground hover:text-foreground transition-colors"
+                                            title="Clear all entered dice"
+                                        >
+                                            <RotateCcw className="w-2.5 h-2.5" />
+                                            Clear
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Physical d20 Input Box(es) with live To Hit / Crit Preview */}
                                 {needsD20 && (
-                                    <div className="space-y-1.5">
-                                        <Label className="block text-[10px] leading-none text-amber-700 dark:text-amber-400 font-semibold">
-                                            Physical d20 (1–20)
-                                        </Label>
-                                        {portentDieIndex !== null &&
-                                        Array.isArray(sheet?.character?.proficiencies?.portentDice) &&
-                                        sheet.character.proficiencies.portentDice[portentDieIndex] != null ? (
+                                    <div className="p-2.5 rounded-lg bg-background/80 border border-border space-y-2">
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                <Label className="text-[11px] font-bold text-foreground">
+                                                    {effectiveRollType === "weapon_attack" || matchedAction?.toHitBonus != null
+                                                        ? "Attack Roll"
+                                                        : "Check / Save"}
+                                                </Label>
+                                                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-muted text-muted-foreground border border-border">
+                                                    {advantageMode === "NORMAL" ? "1d20" : "2d20"}
+                                                </span>
+                                                {matchedAction?.toHitBonus != null && (
+                                                    <span className="text-[10px] font-mono text-muted-foreground">
+                                                        {matchedAction.toHitBonus >= 0
+                                                            ? `+${matchedAction.toHitBonus}`
+                                                            : matchedAction.toHitBonus}
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            <div className="flex items-center gap-1.5">
+                                                {effectiveLiveD20 != null && (
+                                                    <span
+                                                        className={cn(
+                                                            "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border",
+                                                            isLiveCrit
+                                                                ? "bg-amber-500/20 border-amber-500/60 text-amber-700 dark:text-amber-300"
+                                                                : effectiveLiveD20 === 1 && canCritRoll
+                                                                  ? "bg-destructive/15 border-destructive/50 text-destructive"
+                                                                  : "bg-muted border-border text-foreground"
+                                                        )}
+                                                    >
+                                                        {isLiveCrit
+                                                            ? `CRIT! (d20=${effectiveLiveD20})`
+                                                            : effectiveLiveD20 === 1 && canCritRoll
+                                                              ? "NAT 1 (Miss)"
+                                                              : matchedAction?.toHitBonus != null
+                                                                ? `To Hit: ${effectiveLiveD20 + matchedAction.toHitBonus}`
+                                                                : `d20 = ${effectiveLiveD20}`}
+                                                    </span>
+                                                )}
+                                                {activePortentVal == null && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setPhysD20First(String(rollDie(20)));
+                                                            if (advantageMode !== "NORMAL") {
+                                                                setPhysD20Second(String(rollDie(20)));
+                                                            }
+                                                        }}
+                                                        className="p-1 rounded border border-border bg-muted/60 hover:border-amber-500/50 text-amber-600 dark:text-amber-400 transition-colors"
+                                                        title="Roll physical d20"
+                                                    >
+                                                        <Dices className="w-3.5 h-3.5" />
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {activePortentVal != null ? (
                                             <div className="h-9 px-3 rounded-md bg-violet-500/15 border border-violet-500/40 text-violet-900 dark:text-violet-200 font-mono text-xs flex items-center justify-between">
                                                 <span>
-                                                    Portent Die ={" "}
-                                                    <strong className="font-bold">
-                                                        {sheet.character.proficiencies.portentDice[portentDieIndex]}
-                                                    </strong>
+                                                    Portent Die = <strong className="font-bold">{activePortentVal}</strong>
                                                 </span>
                                                 <span className="text-[10px] opacity-80">d20 replaced</span>
                                             </div>
                                         ) : (
-                                            <div className="flex gap-2">
-                                                <Input
-                                                    type="number"
-                                                    inputMode="numeric"
-                                                    min={1}
-                                                    max={20}
-                                                    value={physD20First}
-                                                    onFocus={(e) => e.currentTarget.select()}
-                                                    onChange={(e) => setPhysD20First(e.target.value)}
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === "Enter") handleRoll("PHYSICAL");
-                                                    }}
-                                                    className="h-9 bg-background border-amber-500/45 text-foreground font-mono text-base sm:text-sm"
-                                                    placeholder="d20 #1"
-                                                />
-                                                {advantageMode !== "NORMAL" && (
+                                            <div className="flex items-center gap-2">
+                                                <div className="relative flex-1 max-w-[110px]">
                                                     <Input
                                                         type="number"
                                                         inputMode="numeric"
                                                         min={1}
                                                         max={20}
-                                                        value={physD20Second}
+                                                        value={physD20First}
                                                         onFocus={(e) => e.currentTarget.select()}
-                                                        onChange={(e) => setPhysD20Second(e.target.value)}
+                                                        onChange={(e) => setPhysD20First(e.target.value)}
                                                         onKeyDown={(e) => {
                                                             if (e.key === "Enter") handleRoll("PHYSICAL");
                                                         }}
-                                                        className="h-9 bg-background border-amber-500/45 text-foreground font-mono text-base sm:text-sm"
-                                                        placeholder="d20 #2"
+                                                        className={cn(
+                                                            "h-9 bg-background text-center font-mono text-base sm:text-sm font-bold pr-8",
+                                                            advantageMode !== "NORMAL" &&
+                                                                validD20A != null &&
+                                                                validD20B != null &&
+                                                                ((advantageMode === "ADVANTAGE" && validD20A >= validD20B) ||
+                                                                    (advantageMode === "DISADVANTAGE" && validD20A <= validD20B))
+                                                                ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                                                                : "border-amber-500/45"
+                                                        )}
+                                                        placeholder="d20"
                                                     />
+                                                    <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-mono text-muted-foreground">
+                                                        d20
+                                                    </span>
+                                                </div>
+                                                {advantageMode !== "NORMAL" && (
+                                                    <div className="relative flex-1 max-w-[110px]">
+                                                        <Input
+                                                            type="number"
+                                                            inputMode="numeric"
+                                                            min={1}
+                                                            max={20}
+                                                            value={physD20Second}
+                                                            onFocus={(e) => e.currentTarget.select()}
+                                                            onChange={(e) => setPhysD20Second(e.target.value)}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === "Enter") handleRoll("PHYSICAL");
+                                                            }}
+                                                            className={cn(
+                                                                "h-9 bg-background text-center font-mono text-base sm:text-sm font-bold pr-8",
+                                                                validD20A != null &&
+                                                                    validD20B != null &&
+                                                                    ((advantageMode === "ADVANTAGE" && validD20B > validD20A) ||
+                                                                        (advantageMode === "DISADVANTAGE" && validD20B < validD20A))
+                                                                    ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                                                                    : "border-amber-500/45"
+                                                            )}
+                                                            placeholder="d20 #2"
+                                                        />
+                                                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-mono text-muted-foreground">
+                                                            d20
+                                                        </span>
+                                                    </div>
                                                 )}
                                             </div>
                                         )}
                                     </div>
                                 )}
 
-                                {hasDamageOrHealing && (
-                                    <div className="space-y-1.5">
-                                        <Label
-                                            className="block text-[10px] leading-none text-amber-700 dark:text-amber-400 font-semibold"
-                                            title="Enter comma-separated physical damage or healing dice values (e.g. 6, 4, 5)"
-                                        >
-                                            {effectiveRollType === "hit_die"
-                                                ? "Physical Hit Die Roll"
-                                                : "Damage / Heal Dice (comma-sep.)"}
-                                        </Label>
-                                        <Input
-                                            value={physDamageRaw}
-                                            onFocus={(e) => e.currentTarget.select()}
-                                            onChange={(e) => setPhysDamageRaw(e.target.value)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === "Enter") handleRoll("PHYSICAL");
-                                            }}
-                                            className="h-9 bg-background border-amber-500/45 text-foreground font-mono text-base sm:text-sm"
-                                            placeholder={effectiveRollType === "hit_die" ? "e.g. 4" : "e.g. 6, 4, 5"}
-                                        />
+                                {/* Dynamic Per-Source, Per-Die Physical Inputs */}
+                                {physicalDiceGroups.length > 0 && (
+                                    <div className="space-y-2">
+                                        {physicalDiceGroups.map((group) => {
+                                            const vals = physGroupValues[group.key] || [];
+                                            const flat = group.flatBonus ?? 0;
+                                            let filledCount = 0;
+                                            let groupDiceSum = 0;
+                                            for (let i = 0; i < group.count; i++) {
+                                                const n = parseInt((vals[i] ?? "").trim(), 10);
+                                                if (!isNaN(n) && n >= 1) {
+                                                    filledCount++;
+                                                    const clamped = Math.max(1, Math.min(group.sides, n));
+                                                    groupDiceSum +=
+                                                        group.applyGwfMin3 && (clamped === 1 || clamped === 2)
+                                                            ? 3
+                                                            : clamped;
+                                                }
+                                            }
+                                            const groupSubtotal =
+                                                filledCount > 0 ? Math.max(0, groupDiceSum + flat) : null;
+
+                                            return (
+                                                <div
+                                                    key={group.key}
+                                                    className="p-2.5 rounded-lg bg-background/80 border border-border space-y-2"
+                                                >
+                                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                                            <span className="font-semibold text-[11px] text-foreground truncate">
+                                                                {group.label}
+                                                            </span>
+                                                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-muted text-foreground border border-border">
+                                                                {group.count}d{group.sides}
+                                                                {flat !== 0 ? (flat > 0 ? `+${flat}` : `${flat}`) : ""}
+                                                            </span>
+                                                            {group.isCritDoubled && (
+                                                                <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-amber-500 text-slate-950">
+                                                                    CRIT ×2
+                                                                </span>
+                                                            )}
+                                                            {group.damageType && (
+                                                                <span
+                                                                    className={cn(
+                                                                        "text-[9px] font-semibold px-1.5 py-0.2 rounded border capitalize",
+                                                                        getDamageTypeBadgeClass(group.damageType)
+                                                                    )}
+                                                                >
+                                                                    {group.damageType.replace("_", " ")}
+                                                                </span>
+                                                            )}
+                                                            {group.note && (
+                                                                <span className="text-[9px] text-amber-700 dark:text-amber-300 font-medium">
+                                                                    • {group.note}
+                                                                </span>
+                                                            )}
+                                                        </div>
+
+                                                        <div className="flex items-center gap-1.5 shrink-0">
+                                                            {groupSubtotal != null && (
+                                                                <span className="text-[10px] font-mono font-bold text-foreground">
+                                                                    = {groupSubtotal}
+                                                                </span>
+                                                            )}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => rollGroupDice(group)}
+                                                                className="p-1 rounded border border-border bg-muted/60 hover:border-amber-500/50 text-amber-600 dark:text-amber-400 transition-colors"
+                                                                title={`Roll ${group.count}d${group.sides} for ${group.label}`}
+                                                            >
+                                                                <Dices className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        {Array.from({ length: group.count }).map((_, dieIdx) => {
+                                                            const rawVal = vals[dieIdx] ?? "";
+                                                            const numVal = parseInt(rawVal.trim(), 10);
+                                                            const gwfUpgraded =
+                                                                group.applyGwfMin3 && (numVal === 1 || numVal === 2);
+                                                            return (
+                                                                <div key={dieIdx} className="flex flex-col items-center gap-0.5">
+                                                                    <Input
+                                                                        type="number"
+                                                                        inputMode="numeric"
+                                                                        min={1}
+                                                                        max={group.sides}
+                                                                        value={rawVal}
+                                                                        onFocus={(e) => e.currentTarget.select()}
+                                                                        onChange={(e) =>
+                                                                            setGroupDieValue(
+                                                                                group.key,
+                                                                                dieIdx,
+                                                                                e.target.value,
+                                                                                group.count
+                                                                            )
+                                                                        }
+                                                                        onKeyDown={(e) => {
+                                                                            if (e.key === "Enter") handleRoll("PHYSICAL");
+                                                                        }}
+                                                                        placeholder={`d${group.sides}`}
+                                                                        aria-label={`${group.label} die ${dieIdx + 1} (d${group.sides})`}
+                                                                        className={cn(
+                                                                            "h-8 w-14 px-1.5 text-center font-mono text-sm font-bold bg-background",
+                                                                            gwfUpgraded
+                                                                                ? "border-amber-500 text-amber-700 dark:text-amber-300"
+                                                                                : "border-amber-500/45 text-foreground"
+                                                                        )}
+                                                                    />
+                                                                    {gwfUpgraded && (
+                                                                        <span className="text-[9px] font-mono font-bold text-amber-600 dark:text-amber-400 leading-none">
+                                                                            →3
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            );
+                                                        })}
+                                                        {flat !== 0 && (
+                                                            <span className="px-1.5 text-xs font-mono font-bold text-muted-foreground">
+                                                                {flat > 0 ? `+ ${flat}` : `- ${Math.abs(flat)}`}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
                                     </div>
                                 )}
                             </div>
@@ -1046,11 +1427,11 @@ export function ActionRollComposer({
                         </div>
                     </div>
 
-                    {/* Latest Roll Outcome Display */}
+                    {/* Latest Roll Outcome Display (Structured Breakdown) */}
                     {lastRollOutcome && (
                         <div
                             className={cn(
-                                "p-3.5 rounded-xl border space-y-2.5 animate-in fade-in slide-in-from-bottom-2 duration-200",
+                                "p-3.5 rounded-xl border animate-in fade-in slide-in-from-bottom-2 duration-200",
                                 lastRollOutcome.isCriticalHit
                                     ? "bg-amber-500/15 border-amber-500/50 text-foreground"
                                     : lastRollOutcome.isCriticalFail
@@ -1058,101 +1439,7 @@ export function ActionRollComposer({
                                       : "bg-muted/60 border-border text-foreground"
                             )}
                         >
-                            <div className="flex items-start justify-between gap-2">
-                                <div>
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <span className="font-display font-bold text-sm">{lastRollOutcome.title}</span>
-                                        {lastRollOutcome.isCriticalHit && (
-                                            <Badge className="bg-amber-500 text-slate-950 font-black text-[10px]">
-                                                CRITICAL HIT!
-                                            </Badge>
-                                        )}
-                                        {lastRollOutcome.isCriticalFail && (
-                                            <Badge className="bg-destructive text-white font-black text-[10px]">
-                                                CRITICAL FAIL!
-                                            </Badge>
-                                        )}
-                                        {lastRollOutcome.isSuccess === true && (
-                                            <Badge className="bg-emerald-600 text-white text-[10px] gap-1">
-                                                <CheckCircle2 className="w-3 h-3" /> HIT / PASS
-                                            </Badge>
-                                        )}
-                                        {lastRollOutcome.isSuccess === false && (
-                                            <Badge className="bg-rose-700 text-white text-[10px] gap-1">
-                                                <XCircle className="w-3 h-3" /> MISS / FAIL
-                                            </Badge>
-                                        )}
-                                    </div>
-                                    <div className="text-[11px] text-muted-foreground font-mono mt-1">
-                                        {lastRollOutcome.detailedFormula || lastRollOutcome.summary}
-                                    </div>
-                                </div>
-
-                                <div className="text-right shrink-0">
-                                    {lastRollOutcome.totalD20Result != null && (
-                                        <div>
-                                            <div className="text-[9px] uppercase text-muted-foreground">d20 Total</div>
-                                            <div className="font-display text-2xl font-bold tabular-nums text-foreground leading-none">
-                                                {lastRollOutcome.totalD20Result}
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {lastRollOutcome.triggeredEffects && lastRollOutcome.triggeredEffects.length > 0 && (
-                                <div className="pt-2 border-t border-border space-y-1">
-                                    <div className="text-[10px] font-bold uppercase text-primary flex items-center gap-1">
-                                        <Sparkles className="w-3 h-3" />
-                                        Triggered Effects
-                                    </div>
-                                    <div className="space-y-1">
-                                        {lastRollOutcome.triggeredEffects.map((eff: string, idx: number) => (
-                                            <div
-                                                key={idx}
-                                                className="text-[11px] px-2 py-1 rounded bg-primary/10 border border-primary/20 text-foreground"
-                                            >
-                                                ⚡ {eff}
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-
-                            {lastRollOutcome.damageParts && lastRollOutcome.damageParts.length > 0 && (
-                                <div className="pt-2 border-t border-border space-y-1">
-                                    <div className="flex items-center justify-between text-xs font-bold">
-                                        <span className="text-muted-foreground uppercase text-[10px]">Damage Breakdown</span>
-                                        <span className="font-display text-base font-bold text-amber-700 dark:text-amber-400">
-                                            {lastRollOutcome.totalDamage} Total Damage
-                                        </span>
-                                    </div>
-                                    {lastRollOutcome.damageParts.map((part: any, i: number) => (
-                                        <div key={i} className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
-                                            <span>
-                                                {part.source} ({part.diceFormula})
-                                                {part.rolledValues?.length > 0 && ` [${part.rolledValues.join(", ")}]`}
-                                            </span>
-                                            <span className="font-bold text-foreground">
-                                                {part.subtotal} <span className="text-muted-foreground text-[10px]">{part.damageType}</span>
-                                            </span>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-
-                            {lastRollOutcome.totalHealing > 0 && (
-                                <div className="pt-2 border-t border-border flex items-center justify-between text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                                    <span>Healing Applied</span>
-                                    <span className="font-display text-base font-bold">+{lastRollOutcome.totalHealing} HP</span>
-                                </div>
-                            )}
-                            {lastRollOutcome.totalTempHp > 0 && (
-                                <div className="pt-2 border-t border-border flex items-center justify-between text-xs font-bold text-sky-700 dark:text-sky-400">
-                                    <span>Temporary HP Granted</span>
-                                    <span className="font-display text-base font-bold">+{lastRollOutcome.totalTempHp} Temp HP</span>
-                                </div>
-                            )}
+                            <RollOutcomeBreakdown outcome={lastRollOutcome} />
                         </div>
                     )}
                 </div>

@@ -218,6 +218,11 @@ object RollResolver {
         val selectedRiders = sheet.availableRiders.filter { request.selectedRiderIds.contains(it.id) }
         val triggeredEffects = mutableListOf<String>()
 
+        // 2024 PHB Clockwork Sorcery Lv 14+ Trance of Order: Treat d20 rolls of 9 or lower as 10 on all D20 Tests
+        val isTranceOfOrderActive = char.activeModifiers?.any {
+            it.sourceId.equals("trance-of-order", ignoreCase = true) ||
+                it.modifier.target.equals("trance_of_order", ignoreCase = true)
+        } == true
         // 2024 PHB Diviner Wizard Portent: Replace a d20 roll with a stored Portent die (bypasses Advantage/Disadvantage)
         val activePortentVal: Int? = request.portentDieIndex?.let { idx ->
             char.proficiencies?.portentDice?.getOrNull(idx)?.coerceIn(1, 20)
@@ -236,7 +241,12 @@ object RollResolver {
                 triggeredEffects?.add("Portent (Diviner Wizard): Replaced d20 roll with pre-rolled Portent die [$activePortentVal]!")
                 return Pair(arrayOf(activePortentVal), activePortentVal)
             }
-            return RollResolver.rollD20(advantageMode, diceMode, physicalD20, hasHalflingLucky, triggeredEffects, overrideNatural20)
+            val (rolls, chosen) = RollResolver.rollD20(advantageMode, diceMode, physicalD20, hasHalflingLucky, triggeredEffects, overrideNatural20)
+            if (isTranceOfOrderActive && chosen <= 9) {
+                triggeredEffects?.add("Trance of Order (Clockwork Sorcerer Lv 14+): d20 roll of $chosen treated as 10!")
+                return Pair(rolls, 10)
+            }
+            return Pair(rolls, chosen)
         }
 
         // Detect character traits, feats, and class features for causal triggers
@@ -379,6 +389,10 @@ object RollResolver {
             return Pair(condAdv, condDisadv)
         }
 
+        val isStarryDragonActive = char.proficiencies?.activeCompanionId.equals("starry-dragon", ignoreCase = true)
+        val hasIndomitableMight = (char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0) >= 18
+        val effectiveStrScore = sheet.abilityScores.find { it.ability.equals("str", ignoreCase = true) }?.effectiveValue ?: char.str
+
         when (rollTypeLower) {
             "skill" -> {
                 val skill = sheet.skills.find {
@@ -399,14 +413,25 @@ object RollResolver {
                 val adv = combineAdvantage(request.advantageMode, skill?.advantageState, riderAdvMode, if (hasForesight) "ADVANTAGE" else "NORMAL")
                 val (d20Rolls, rawChosenD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
 
-                val chosenD20 = if (hasReliableTalent && (skill?.isProficient == true || skill?.isExpertise == true) && rawChosenD20 <= 9) {
-                    triggeredEffects.add("Reliable Talent (Rogue Lv 7+): Proficient d20 roll of $rawChosenD20 treated as 10!")
-                    10
-                } else {
-                    rawChosenD20
+                val chosenD20 = when {
+                    hasReliableTalent && (skill?.isProficient == true || skill?.isExpertise == true) && rawChosenD20 <= 9 -> {
+                        triggeredEffects.add("Reliable Talent (Rogue Lv 7+): Proficient d20 roll of $rawChosenD20 treated as 10!")
+                        10
+                    }
+                    isStarryDragonActive && skill?.ability?.lowercase() in setOf("int", "wis") && rawChosenD20 <= 9 -> {
+                        triggeredEffects.add("Starry Form — Dragon: ${skill?.ability?.uppercase()} check d20 roll of $rawChosenD20 treated as 10!")
+                        10
+                    }
+                    else -> rawChosenD20
                 }
 
-                val total = chosenD20 + mod + riderD20Bonus
+                val rawTotal = chosenD20 + mod + riderD20Bonus
+                val total = if (hasIndomitableMight && skill?.ability.equals("str", ignoreCase = true) && rawTotal < effectiveStrScore) {
+                    triggeredEffects.add("Indomitable Might (Barbarian Lv 18+): Replaced STR check total ($rawTotal) with Strength score ($effectiveStrScore)!")
+                    effectiveStrScore
+                } else {
+                    rawTotal
+                }
                 val success = request.targetAcOrDc?.let { total >= it }
                 val riderSuffix = if (riderD20Strings.isNotEmpty()) " + " + riderD20Strings.joinToString(" + ") else ""
                 val formula = "d20($chosenD20) ${if (mod >= 0) "+ $mod" else "- ${-mod}"}$riderSuffix = $total"
@@ -466,6 +491,9 @@ object RollResolver {
                     if (char.raceId.startsWith("gnome", ignoreCase = true) && targetAb in listOf("int", "wis", "cha")) {
                         triggeredEffects.add("Gnomish Cunning (Species Trait): Automatic Advantage on ${targetAb.uppercase()} Saving Throw!")
                     }
+                    if (targetAb == "dex" && (char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0) >= 2 && !isIncapacitated) {
+                        triggeredEffects.add("Danger Sense (Barbarian Lv 2+): Automatic Advantage on DEX Saving Throw!")
+                    }
                 }
                 val paladinLvl = char.classes?.find { it.classId == "paladin" }?.level ?: 0
                 if (paladinLvl >= 6 && !isIncapacitated) {
@@ -473,8 +501,20 @@ object RollResolver {
                     triggeredEffects.add("Aura of Protection (Paladin Lv 6+): +$chaMod bonus included in Saving Throw!")
                 }
 
-                val (d20Rolls, chosenD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
-                val total = if (save?.autoFail == true) 0 else (chosenD20 + mod + riderD20Bonus)
+                val (d20Rolls, rawSaveD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
+                val chosenD20 = if (isConc && isStarryDragonActive && rawSaveD20 <= 9) {
+                    triggeredEffects.add("Starry Form — Dragon: Concentration save d20 roll of $rawSaveD20 treated as 10!")
+                    10
+                } else {
+                    rawSaveD20
+                }
+                val rawSaveTotal = if (save?.autoFail == true) 0 else (chosenD20 + mod + riderD20Bonus)
+                val total = if (save?.autoFail != true && !isConc && hasIndomitableMight && targetAb == "str" && rawSaveTotal < effectiveStrScore) {
+                    triggeredEffects.add("Indomitable Might (Barbarian Lv 18+): Replaced STR save total ($rawSaveTotal) with Strength score ($effectiveStrScore)!")
+                    effectiveStrScore
+                } else {
+                    rawSaveTotal
+                }
                 val dc = request.targetAcOrDc ?: (if (isConc) 10 else null)
                 var success = if (save?.autoFail == true) false else dc?.let { total >= it }
                 // Batch 6: Mage Slayer Guarded Mind (1/SR auto-succeed failed INT, WIS, or CHA saving throw)
@@ -540,6 +580,9 @@ object RollResolver {
                 val hasRemarkableAthlete = char.classes?.any {
                     it.classId.equals("fighter", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("champion", ignoreCase = true) == true)
                 } == true
+                val hasAssassinateInit = char.classes?.any {
+                    it.classId.equals("rogue", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("assassin", ignoreCase = true) == true)
+                } == true
                 val initAdvSource = if (isInit) {
                     when {
                         hasForesight -> {
@@ -552,6 +595,10 @@ object RollResolver {
                         }
                         hasRemarkableAthlete -> {
                             triggeredEffects.add("Remarkable Athlete (Champion Fighter Lv 3+): Advantage on Initiative roll!")
+                            "ADVANTAGE"
+                        }
+                        hasAssassinateInit -> {
+                            triggeredEffects.add("Assassinate (Assassin Rogue Lv 3+): Advantage on Initiative roll!")
                             "ADVANTAGE"
                         }
                         isInvisible -> {
@@ -580,8 +627,20 @@ object RollResolver {
                     triggeredEffects.add("Initiative Advantage & Disadvantage cancel out to a straight roll!")
                 }
                 val title = if (isInit) "Initiative Roll" else "${ab.uppercase()} Ability Check"
-                val (d20Rolls, chosenD20) = rollD20(checkAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
-                val total = chosenD20 + mod + riderD20Bonus
+                val (d20Rolls, rawCheckD20) = rollD20(checkAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
+                val chosenD20 = if (!isInit && isStarryDragonActive && ab in setOf("int", "wis") && rawCheckD20 <= 9) {
+                    triggeredEffects.add("Starry Form — Dragon: ${ab.uppercase()} check d20 roll of $rawCheckD20 treated as 10!")
+                    10
+                } else {
+                    rawCheckD20
+                }
+                val rawCheckTotal = chosenD20 + mod + riderD20Bonus
+                val total = if (!isInit && hasIndomitableMight && ab == "str" && rawCheckTotal < effectiveStrScore) {
+                    triggeredEffects.add("Indomitable Might (Barbarian Lv 18+): Replaced STR check total ($rawCheckTotal) with Strength score ($effectiveStrScore)!")
+                    effectiveStrScore
+                } else {
+                    rawCheckTotal
+                }
                 val success = request.targetAcOrDc?.let { total >= it }
                 val riderSuffix = if (riderD20Strings.isNotEmpty()) " + " + riderD20Strings.joinToString(" + ") else ""
                 val formula = "d20($chosenD20) ${if (mod >= 0) "+ $mod" else "- ${-mod}"}$riderSuffix = $total"
@@ -629,8 +688,27 @@ object RollResolver {
                     triggeredEffects.add("Armor Proficiency Penalty: Disadvantage on $attackAbil attack roll while wearing non-proficient armor!")
                     "DISADVANTAGE"
                 } else "NORMAL"
+                val hasSteadyAim = char.activeModifiers?.any {
+                    it.sourceId.equals("steady-aim", ignoreCase = true) ||
+                        it.modifier.target.equals("steady_aim", ignoreCase = true)
+                } == true
+                val hasMoonlightStepAdv = char.activeModifiers?.any {
+                    it.sourceId.equals("moonlight-step-adv", ignoreCase = true) ||
+                        it.modifier.target.equals("moonlight_step_adv", ignoreCase = true)
+                } == true
+                val steadyAimAdv = when {
+                    hasSteadyAim -> {
+                        triggeredEffects.add("Steady Aim (Rogue Lv 3+): Automatic Advantage on attack roll!")
+                        "ADVANTAGE"
+                    }
+                    hasMoonlightStepAdv -> {
+                        triggeredEffects.add("Moonlight Step (Moon Druid Lv 10+): Automatic Advantage on attack roll!")
+                        "ADVANTAGE"
+                    }
+                    else -> "NORMAL"
+                }
                 val (condAtkAdv, condAtkDisadv) = resolveAttackConditionAdvDisadv()
-                val weaponAdv = combineAdvantage(request.advantageMode, armorDisadv, riderAdvMode, condAtkAdv, condAtkDisadv)
+                val weaponAdv = combineAdvantage(request.advantageMode, armorDisadv, riderAdvMode, steadyAimAdv, condAtkAdv, condAtkDisadv)
 
                 // 2024 PHB Monk Flurry of Blows (Lv 2+: 2 Strikes; Lv 10+ Heightened Focus: 3 Strikes; costs 1 Focus Point)
                 if (request.targetId.equals("monk-flurry-of-blows", ignoreCase = true)) {
@@ -861,16 +939,23 @@ object RollResolver {
                         return Pair(mapped, upgraded)
                     }
 
-                    val (baseRolls, gwfUpgradedCount) = if (hasSavageAttacker && !isUnarmed && request.diceMode.equals("SIMULATED", ignoreCase = true)) {
-                        val (rollA, gwfA) = applyGwfToRoll(rollDice(baseSpec, critDiceForBase, request.diceMode, physicalQueue))
-                        val (rollB, gwfB) = applyGwfToRoll(rollDice(baseSpec, critDiceForBase, request.diceMode, physicalQueue))
+                    fun formatGwfDice(raw: IntArray, mapped: IntArray): String =
+                        raw.indices.joinToString("+") { i ->
+                            if (raw[i] != mapped[i]) "${raw[i]}→${mapped[i]}" else "${mapped[i]}"
+                        }
+
+                    val (baseRolls, gwfUpgradedCount, gwfDetailSuffix) = if (hasSavageAttacker && !isUnarmed && request.diceMode.equals("SIMULATED", ignoreCase = true)) {
+                        val rawA = rollDice(baseSpec, critDiceForBase, request.diceMode, physicalQueue)
+                        val (rollA, gwfA) = applyGwfToRoll(rawA)
+                        val rawB = rollDice(baseSpec, critDiceForBase, request.diceMode, physicalQueue)
+                        val (rollB, gwfB) = applyGwfToRoll(rawB)
                         val keepA = rollA.sum() >= rollB.sum()
                         val chosen = if (keepA) rollA else rollB
-                        val chosenGwf = if (keepA) gwfA else gwfB
+                        val totalGwf = gwfA + gwfB
                         triggeredEffects.add(
-                            "Savage Attacker (Feat): Rolled [${rollA.joinToString("+")}] vs [${rollB.joinToString("+")}] → kept higher [${chosen.joinToString("+")}]!"
+                            "Savage Attacker (Feat): Rolled [${formatGwfDice(rawA, rollA)}] vs [${formatGwfDice(rawB, rollB)}] → kept higher [${chosen.joinToString("+")}]!"
                         )
-                        Pair(chosen.toTypedArray(), chosenGwf)
+                        Triple(chosen.toTypedArray(), totalGwf, if (totalGwf > 0) " across Savage Attacker rolls" else "")
                     } else {
                         val raw = rollDice(
                             baseSpec,
@@ -882,11 +967,12 @@ object RollResolver {
                             rerollSourceLabel = "Tavern Brawler (Feat)"
                         )
                         val (mapped, upgraded) = applyGwfToRoll(raw)
-                        Pair(mapped.toTypedArray(), upgraded)
+                        val detail = if (upgraded > 0) " ([${formatGwfDice(raw, mapped)}])" else ""
+                        Triple(mapped.toTypedArray(), upgraded, detail)
                     }
 
                     if (gwfUpgradedCount > 0) {
-                        triggeredEffects.add("Great Weapon Fighting (Fighting Style): Upgraded $gwfUpgradedCount die roll(s) of 1 or 2 to 3!")
+                        triggeredEffects.add("Great Weapon Fighting (Fighting Style): Upgraded $gwfUpgradedCount die roll(s) of 1 or 2 to 3$gwfDetailSuffix!")
                     }
 
                     // Strip Dueling (+2) when swinging a Versatile weapon Two-Handed
@@ -1001,6 +1087,7 @@ object RollResolver {
                     }
 
                     val breakdownStr = action?.breakdown ?: ""
+                    var appliedBonusActionSmite = false
                     for (rider in selectedRiders) {
                         // Avoid double-counting auto-applied weapon damage modifiers
                         if (rider.id == "rider-rage" && breakdownStr.contains("Rage (+")) continue
@@ -1057,6 +1144,13 @@ object RollResolver {
                                 "spell-banishing-smite", "spell-ensnaring-strike", "spell-hail-of-thorns",
                                 "spell-lightning-arrow"
                             )
+                            if (isSmiteOrStrikeSpellRider) {
+                                if (appliedBonusActionSmite) {
+                                    triggeredEffects.add("2024 PHB: Only 1 Bonus Action Smite/Strike spell can be cast per attack (skipped ${rider.name}).")
+                                    continue
+                                }
+                                appliedBonusActionSmite = true
+                            }
                             val baseSmiteSlot = rider.consumesSlotLevel ?: 1
                             val effSmiteSlot = if (isSmiteOrStrikeSpellRider) {
                                 (request.smiteSlotLevel ?: baseSmiteSlot).coerceAtLeast(baseSmiteSlot)
@@ -1079,7 +1173,18 @@ object RollResolver {
                                     for (csId in request.cunningStrikeIds.map { it.lowercase() }.distinct()) {
                                         if (appliedCunningNames.size >= maxEffects) break
                                         val entry: Triple<Int, Int, Pair<String, String>>? = when (csId) {
-                                            "cunning-poison" -> Triple(1, 5, "Poison" to "CON Save DC $csDc or Poisoned for 1 min (save ends each turn)")
+                                            "cunning-poison" -> {
+                                                val isAssassin13Plus = char.classes?.any {
+                                                    it.classId.equals("rogue", ignoreCase = true) && it.level >= 13 &&
+                                                        (it.subclassId?.contains("assassin", ignoreCase = true) == true)
+                                                } == true
+                                                val envenomText = if (isAssassin13Plus) {
+                                                    "CON Save DC $csDc or Poisoned for 1 min + Envenom Weapons (+2d6 Poison damage ignoring Poison Resistance)"
+                                                } else {
+                                                    "CON Save DC $csDc or Poisoned for 1 min (save ends each turn)"
+                                                }
+                                                Triple(1, 5, "Poison" to envenomText)
+                                            }
                                             "cunning-trip" -> Triple(1, 5, "Trip" to "DEX Save DC $csDc or knocked Prone (Large or smaller)")
                                             "cunning-withdraw" -> Triple(1, 5, "Withdraw" to "Move up to half your Speed without provoking Opportunity Attacks")
                                             "devious-daze" -> Triple(2, 14, "Daze" to "CON Save DC $csDc or on next turn can only Move, take an Action, OR take a Bonus Action")
@@ -1257,7 +1362,11 @@ object RollResolver {
                     consumedD20Resources.add("starry-form")
                     triggeredEffects.add("Star Map (Circle of the Stars): Cast Guiding Bolt without expending a Spell Slot (1 Star Map charge spent)!")
                 }
-                val usedFreeCast = usedGrantFreeCast || usedStarMapFreeCast
+                val isAtWillInvocationSpell = !isItemSpell && knownSpell?.source.equals("invocation_at_will", ignoreCase = true)
+                if (isAtWillInvocationSpell) {
+                    triggeredEffects.add("Eldritch Invocation (At-Will): Cast ${spell?.name ?: request.targetId} without expending a Spell Slot!")
+                }
+                val usedFreeCast = usedGrantFreeCast || usedStarMapFreeCast || isAtWillInvocationSpell
                 val castSlotLevel = when {
                     baseLevel <= 0 -> 0
                     isWandMagicMissiles -> (request.slotLevel ?: 1).coerceIn(1, 7)
@@ -1635,21 +1744,29 @@ object RollResolver {
                     val upcastFlatOnce = if (upcastSteps > 0) (mech?.upcast?.bonusFlat ?: 0) * upcastSteps else 0
                     var upcastDiceApplied = false
 
-                    // Batch 5b: Evoker Lv 14+ Overchannel (maximize Lv 1–5 Wizard spell damage dice, 1/LR)
+                    // Batch 5b + Batch 4: Evoker Lv 14+ Overchannel (1st use/LR free; 2nd+ reuse deals (1+reuse)*slotLevel d12 unresistable Necrotic backlash!)
                     val wantsOverchannel = selectedRiders.any { it.id.equals("rider-overchannel", ignoreCase = true) }
                     val isEvoker14Plus = char.classes?.any {
                         it.classId.equals("wizard", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("evoker", ignoreCase = true) == true)
                     } == true
                     val overchannelTracked = sheet.trackedResources.find { it.resource.id.equals("overchannel", ignoreCase = true) }
-                    val overchannelAvail = overchannelTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: 0
+                    val priorOverchannelUses = overchannelTracked?.used ?: 0
                     val isWizardSpellOrUnscoped = spell?.classes?.isEmpty() != false || spell.classes.any { it.equals("wizard", ignoreCase = true) }
                     val applyOverchannel = wantsOverchannel && isEvoker14Plus && baseLevel in 1..5 && castSlotLevel in 1..5 &&
-                        isWizardSpellOrUnscoped && overchannelAvail >= 1 && !isMissedAttack && effectiveDamageList.isNotEmpty()
+                        isWizardSpellOrUnscoped && !isMissedAttack && effectiveDamageList.isNotEmpty()
                     if (applyOverchannel) {
                         consumedD20Resources.add("overchannel")
-                        triggeredEffects.add("Overchannel (Evoker Lv 14+): Maximized all spell damage dice!")
+                        if (priorOverchannelUses == 0) {
+                            triggeredEffects.add("Overchannel (Evoker Lv 14+): Maximized all spell damage dice!")
+                        } else {
+                            val backlashCount = (priorOverchannelUses + 1) * castSlotLevel
+                            val backlashRolls = rollDice(DiceSpec(backlashCount, 12), isCritical = false, request.diceMode, physicalQueue)
+                            val backlashDmg = backlashRolls.sum()
+                            triggeredEffects.add("Overchannel (Evoker Lv 14+): Maximized all spell damage dice!")
+                            triggeredEffects.add("Overchannel Backlash: Took $backlashDmg unresistable Necrotic self-damage (${backlashCount}d12 [${backlashRolls.joinToString("+")}])!")
+                        }
                     } else if (wantsOverchannel && !isMissedAttack) {
-                        triggeredEffects.add("Overchannel unavailable (requires Evoker Lv 14+, Level 1–5 Wizard damage spell, and 1 remaining use).")
+                        triggeredEffects.add("Overchannel unavailable (requires Evoker Lv 14+ and Level 1–5 Wizard damage spell).")
                     }
 
                     effectiveDamageList.forEachIndexed { idx, dmgPart ->
@@ -2005,6 +2122,24 @@ object RollResolver {
                         }
                     } else emptyArray()
                     totalHealing = max(1, rolled.sum() + flat)
+                    // 2024 PHB Circle of Stars Druid (Starry Form: Chalice): Casting a healing spell using a spell slot restores an extra 1d8 + WIS (2d8 + WIS at Lv 10+)
+                    val isStarryChaliceActive = char.proficiencies?.activeCompanionId.equals("starry-chalice", ignoreCase = true)
+                    if (isStarryChaliceActive && baseLevel > 0 && !usedFreeCast && !isItemSpell && !request.isRitualCast) {
+                        val druidLvlChalice = char.classes?.find { it.classId.equals("druid", ignoreCase = true) }?.level ?: 0
+                        val chaliceCount = if (druidLvlChalice >= 10) 2 else 1
+                        val wisModChalice = sheet.abilityScores.find { it.ability.equals("wis", ignoreCase = true) }?.modifier ?: 0
+                        val chaliceRolled = rollDice(
+                            DiceSpec(chaliceCount, 8),
+                            isCritical = false,
+                            request.diceMode,
+                            physicalQueue
+                        )
+                        val chaliceHeal = max(1, chaliceRolled.sum() + wisModChalice)
+                        totalHealing += chaliceHeal
+                        triggeredEffects.add(
+                            "Starry Form — Chalice (${chaliceCount}d8 + WIS): Bonus healing +$chaliceHeal HP [${chaliceRolled.joinToString("+")}] ${if (wisModChalice >= 0) "+ $wisModChalice" else "- ${-wisModChalice}"}!"
+                        )
+                    }
                     if (char.feats?.any { it.id.equals("boon-fortitude", ignoreCase = true) } == true) {
                         val bfConBonus = max(1, sheet.abilityScores.find { it.ability.equals("con", ignoreCase = true) }?.modifier ?: 0)
                         totalHealing += bfConBonus
@@ -2511,6 +2646,283 @@ object RollResolver {
                 val consumedResources = mutableListOf<String>()
                 if (request.targetId == "species-breath-weapon") consumedResources.add("breath-weapon")
                 if (request.targetId == "species-healing-hands") consumedResources.add("healing-hands")
+                fun requireFeatureResource(resId: String, amount: Int, label: String): RollOutcome? {
+                    val tr = sheet.trackedResources.find { it.resource.id.equals(resId, ignoreCase = true) }
+                    val avail = tr?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
+                    if (avail < amount) {
+                        triggeredEffects.add("Insufficient $label ($avail remaining, $amount required) for $title!")
+                        return RollOutcome(
+                            rollType = "feature",
+                            targetId = request.targetId,
+                            title = title,
+                            diceMode = request.diceMode,
+                            advantageMode = effectiveAdvantage,
+                            isSuccess = false,
+                            triggeredEffects = triggeredEffects.toTypedArray(),
+                            detailedFormula = "$avail/$amount $label remaining",
+                            summary = "$title failed: insufficient $label ($avail remaining, $amount required)."
+                        )
+                    }
+                    repeat(amount) { consumedResources.add(resId) }
+                    return null
+                }
+
+                if (request.targetId in setOf("cleric-divine-spark", "cleric-turn-undead", "cleric-life-preserve-life")) {
+                    requireFeatureResource("channel-divinity-cleric", 1, "Channel Divinity")?.let { return it }
+                    when (request.targetId) {
+                        "cleric-divine-spark" -> triggeredEffects.add("Divine Spark (1 Channel Divinity): Apply rolled total as Healing OR Necrotic/Radiant damage (CON Save half)!")
+                        "cleric-turn-undead" -> triggeredEffects.add("Turn Undead (1 Channel Divinity): Undead failing WIS Save are Frightened & Incapacitated (and take Sear Undead Radiant damage at Lv 5+)!")
+                        "cleric-life-preserve-life" -> {
+                            val clericLvlPl = char.classes?.find { it.classId.equals("cleric", ignoreCase = true) }?.level ?: char.level
+                            totalHealing = clericLvlPl * 5
+                            triggeredEffects.add("Preserve Life (Life Cleric, 1 Channel Divinity): Restores up to $totalHealing HP pool (5 × Cleric Lv) among Bloodied allies within 30 ft.!")
+                        }
+                    }
+                }
+                if (request.targetId == "cleric-divine-intervention") {
+                    requireFeatureResource("divine-intervention", 1, "Divine Intervention")?.let { return it }
+                    triggeredEffects.add("Divine Intervention (Cleric Lv 10+, 1/LR): Cast any Cleric spell of Level 5 or lower without a spell slot or Material components!")
+                }
+                if (request.targetId in setOf("paladin-divine-sense", "paladin-abjure-foes", "paladin-ancients-natures-wrath", "paladin-glory-peerless-athlete")) {
+                    requireFeatureResource("channel-divinity-paladin", 1, "Channel Divinity")?.let { return it }
+                    when (request.targetId) {
+                        "paladin-divine-sense" -> triggeredEffects.add("Divine Sense (1 Channel Divinity): Detect Celestials, Fiends, and Undead within 60 ft. for 10 minutes!")
+                        "paladin-abjure-foes" -> triggeredEffects.add("Abjure Foes (1 Channel Divinity): Targets failing WIS Save are Frightened and limited to 1 Move/Action/BA per turn!")
+                        "paladin-ancients-natures-wrath" -> triggeredEffects.add("Nature's Wrath (1 Channel Divinity): Creatures within 15 ft. failing STR Save are Restrained!")
+                        "paladin-glory-peerless-athlete" -> triggeredEffects.add("Peerless Athlete (1 Channel Divinity): Activated 1-hour Advantage on Athletics & Acrobatics checks (+10 ft. jump)!")
+                    }
+                }
+                if (request.targetId == "paladin-lay-on-hands-cure") {
+                    requireFeatureResource("lay-on-hands", 5, "Lay on Hands")?.let { return it }
+                    val palLvlCure = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.level ?: 0
+                    triggeredEffects.add(
+                        if (palLvlCure >= 14) "Lay on Hands — Restoring Touch (5 pts): Cleared Poisoned/Blinded/Charmed/Deafened/Frightened/Paralyzed/Stunned!"
+                        else "Lay on Hands (5 pts): Cleared the Poisoned condition!"
+                    )
+                }
+
+                if (request.targetId == "warlock-fiend-hurl-through-hell") {
+                    val hthTracked = sheet.trackedResources.find { it.resource.id.equals("hurl-through-hell", ignoreCase = true) }
+                    if (hthTracked != null && hthTracked.used < hthTracked.max) {
+                        consumedResources.add("hurl-through-hell")
+                        triggeredEffects.add("Hurl Through Hell (Fiend Lv 14+, 1/LR): CHA Save or banished through the Lower Planes taking 8d10 Psychic damage!")
+                    } else {
+                        val pactAvail = (sheet.spellSlots.pactSlots - char.usedPactSlots).coerceAtLeast(0)
+                        if (pactAvail >= 1) {
+                            triggeredEffects.add("Hurl Through Hell (Fiend Lv 14+, 1 Pact Slot): Expended 1 Pact Magic slot → CHA Save vs 8d10 Psychic damage!")
+                        } else {
+                            requireFeatureResource("hurl-through-hell", 1, "Hurl Through Hell (or Pact Slot)")?.let { return it }
+                        }
+                    }
+                }
+                if (request.targetId == "warlock-archfey-beguiling-reaction") {
+                    triggeredEffects.add("Beguiling Defenses (Archfey Lv 10+, Reaction): WIS Save vs 2d10 Psychic damage!")
+                }
+                if (request.targetId == "wizard-abjurer-projected-ward") {
+                    triggeredEffects.add("Projected Ward (Abjurer Lv 6+, Reaction): Projected Arcane Ward to absorb ally damage within 30 ft.!")
+                }
+                if (request.targetId == "wizard-diviner-third-eye") {
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals("the-third-eye", ignoreCase = true) } == true
+                    if (!wasOn) {
+                        requireFeatureResource("the-third-eye", 1, "The Third Eye")?.let { return it }
+                        triggeredEffects.add("The Third Eye (Diviner Lv 10+, 1/SR): Activated 120 ft. Darkvision (or Greater Comprehension / See Invisibility) until next Rest!")
+                    } else {
+                        triggeredEffects.add("The Third Eye: Ended.")
+                    }
+                }
+                if (request.targetId == "wizard-illusionist-illusory-reality") {
+                    triggeredEffects.add("Illusory Reality (Illusionist Lv 14+, Bonus Action): Made one inanimate nonmagical Illusion object real for 1 minute!")
+                }
+
+                if (request.targetId in setOf("paladin-devotion-holy-nimbus", "paladin-glory-living-legend", "paladin-ancients-elder-champion", "paladin-vengeance-avenging-angel")) {
+                    val modSrc = when (request.targetId) {
+                        "paladin-devotion-holy-nimbus" -> "holy-nimbus"
+                        "paladin-glory-living-legend" -> "living-legend"
+                        "paladin-ancients-elder-champion" -> "elder-champion"
+                        else -> "avenging-angel"
+                    }
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals(modSrc, ignoreCase = true) } == true
+                    if (!wasOn) {
+                        requireFeatureResource("paladin-capstone", 1, "Paladin Lv 20 Capstone")?.let { return it }
+                        when (request.targetId) {
+                            "paladin-devotion-holy-nimbus" -> triggeredEffects.add("Holy Nimbus (Devotion Lv 20): Activated 30 ft. bright sunlight aura (PB+CHA Radiant/turn & Adv on saves vs Fiends/Undead)!")
+                            "paladin-glory-living-legend" -> triggeredEffects.add("Living Legend (Glory Lv 20): Activated 10-min Advantage on all CHA checks, 1/turn Miss→Hit, and Reaction Save Reroll!")
+                            "paladin-ancients-elder-champion" -> {
+                                totalHealing = 10
+                                triggeredEffects.add("Elder Champion (Ancients Lv 20): Activated! Regained +10 HP, 1-Action Paladin spells are Bonus Actions, and enemies have Save Disadvantage!")
+                            }
+                            "paladin-vengeance-avenging-angel" -> triggeredEffects.add("Avenging Angel (Vengeance Lv 20): Sprouted wings (60 ft. Fly Speed) & 30 ft. Frighten Aura!")
+                        }
+                    } else {
+                        triggeredEffects.add("$title: Ended.")
+                    }
+                }
+                if (request.targetId == "druid-sea-wrath-of-the-sea") {
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals("wrath-of-the-sea", ignoreCase = true) } == true
+                    if (!wasOn) {
+                        requireFeatureResource("wild-shape", 1, "Wild Shape")?.let { return it }
+                        triggeredEffects.add("Wrath of the Sea (1 Wild Shape): Activated 10-minute oceanic emanation (grants Stormborn Fly Speed at Druid Lv 10+)!")
+                    } else {
+                        triggeredEffects.add("Wrath of the Sea (Bonus Action Lash): Target makes CON Save or takes Cold damage & pushed 15 ft.!")
+                    }
+                }
+                if (request.targetId == "druid-moon-moonlight-step") {
+                    requireFeatureResource("moonlight-step", 1, "Moonlight Step")?.let { return it }
+                    triggeredEffects.add("Moonlight Step (Moon Druid Lv 10+): Teleported 30 ft. and queued Advantage on your next attack roll!")
+                }
+                if (request.targetId == "druid-archdruid-nature-magician") {
+                    requireFeatureResource("nature-magician", 1, "Nature Magician")?.let { return it }
+                    requireFeatureResource("wild-shape", 1, "Wild Shape")?.let { return it }
+                    triggeredEffects.add("Nature Magician (Archdruid Lv 20): Converted 1 Wild Shape use to recover an expended Level 1–2 Spell Slot!")
+                }
+
+                if (request.targetId == "sorcerer-wild-magic-surge") {
+                    val tidesTracked = sheet.trackedResources.find { it.resource.id.equals("tides-of-chaos", ignoreCase = true) }
+                    val tidesExpended = tidesTracked != null && tidesTracked.used > 0
+                    val checkRoll = if (request.diceMode.equals("PHYSICAL", ignoreCase = true) && request.physicalD20Rolls.isNotEmpty()) {
+                        request.physicalD20Rolls[0].coerceIn(1, 20)
+                    } else {
+                        Random.nextInt(1, 21)
+                    }
+                    // 2024 PHB: Wild Magic Surge triggers on a 20 on 1d20 (or automatically if Tides of Chaos is expended)
+                    val surgeTriggered = tidesExpended || checkRoll == 20
+                    if (surgeTriggered) {
+                        val d100 = if (request.diceMode.equals("PHYSICAL", ignoreCase = true) && physicalQueue.isNotEmpty()) {
+                            physicalQueue.removeAt(0).coerceIn(1, 100)
+                        } else {
+                            Random.nextInt(1, 101)
+                        }
+                        val surgeDesc = when (d100) {
+                            in 1..4 -> "Roll on Wild Magic Surge table at start of each turn for 1 minute"
+                            in 5..8 -> "A creature within 30 ft. becomes a potted plant or spectral butterfly appears"
+                            in 9..12 -> "Cast Magic Missile as a 5th-level spell"
+                            in 13..16 -> "Height changes randomly by 1d10 inches"
+                            in 17..20 -> "Cast Confusion centered on yourself"
+                            in 21..24 -> "Regain 5 HP at the start of each turn for 1 minute"
+                            in 25..28 -> "Grow a beard of feathers until you sneeze"
+                            in 29..32 -> "Cast Grease centered on yourself"
+                            in 33..36 -> "Creatures have Disadvantage on saving throws against your next spell this minute"
+                            in 37..40 -> "Skin turns vibrant blue (Remove Curse ends)"
+                            in 41..44 -> "Third eye appears on forehead (Advantage on Perception for 1 min)"
+                            in 45..48 -> "Spells with 1 Action casting time become 1 Bonus Action for 1 minute"
+                            in 49..52 -> "Teleport up to 60 ft. to an unoccupied space you can see"
+                            in 53..56 -> "Transported to Astral Plane until end of next turn"
+                            in 57..60 -> "Maximize damage of your next damaging spell within 1 minute"
+                            in 61..64 -> "Age changes by 1d10 years"
+                            in 65..68 -> "1d6 Flumphs appear within 60 ft. for 1 minute"
+                            in 69..72 -> "Regain 2d10 Hit Points"
+                            in 73..76 -> "Turn into a potted plant until start of next turn"
+                            in 77..80 -> "For 1 minute, teleport up to 20 ft. as a Bonus Action each turn"
+                            in 81..84 -> "Cast Levitate on yourself"
+                            in 85..88 -> "Unicorn appears within 5 ft. for 1 minute"
+                            in 89..92 -> "Can't speak for 1 minute; pink bubbles float out instead"
+                            in 93..96 -> "Spectral shield floats nearby (+2 AC & Magic Missile immunity for 1 min)"
+                            else -> "Regain all expended Sorcery Points!"
+                        }
+                        triggeredEffects.add(
+                            "Wild Magic Surge TRIGGERED (${if (tidesExpended) "Tides of Chaos Auto-Surge" else "d20 = 20"})! Rolled d100 = $d100: $surgeDesc" +
+                                if (tidesExpended) " • Recharged Tides of Chaos!" else ""
+                        )
+                    } else {
+                        triggeredEffects.add("Wild Magic Surge Check: Rolled d20 = $checkRoll (Surge triggers on 20 or when Tides of Chaos is expended) — No Surge.")
+                    }
+                }
+                if (request.targetId == "sorcerer-bend-luck") {
+                    requireFeatureResource("sorcery-points", 1, "Sorcery Points")?.let { return it }
+                    triggeredEffects.add("Bend Luck (Wild Magic Lv 6+, 1 Sorcery Point): Apply rolled 1d4 as a bonus or penalty to another creature's D20 Test!")
+                }
+                if (request.targetId == "sorcerer-dragon-wings") {
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals("dragon-wings", ignoreCase = true) } == true
+                    if (!wasOn) {
+                        val dwTracked = sheet.trackedResources.find { it.resource.id.equals("dragon-wings", ignoreCase = true) }
+                        if (dwTracked != null && dwTracked.used < dwTracked.max) {
+                            consumedResources.add("dragon-wings")
+                            triggeredEffects.add("Dragon Wings (Draconic Lv 14+, 1/LR): Sprouted wings gaining 60 ft. Fly Speed for 1 hour!")
+                        } else {
+                            requireFeatureResource("sorcery-points", 3, "Sorcery Points")?.let { return it }
+                            triggeredEffects.add("Dragon Wings (Draconic Lv 14+, 3 Sorcery Points): Sprouted wings gaining 60 ft. Fly Speed for 1 hour!")
+                        }
+                    } else {
+                        triggeredEffects.add("Dragon Wings: Dismissed.")
+                    }
+                }
+                if (request.targetId == "sorcerer-trance-of-order") {
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals("trance-of-order", ignoreCase = true) } == true
+                    if (!wasOn) {
+                        val toTracked = sheet.trackedResources.find { it.resource.id.equals("trance-of-order", ignoreCase = true) }
+                        if (toTracked != null && toTracked.used < toTracked.max) {
+                            consumedResources.add("trance-of-order")
+                            triggeredEffects.add("Trance of Order (Clockwork Lv 14+, 1/LR): Activated 1-minute d20 floor (1..9 → 10) & anti-Advantage!")
+                        } else {
+                            requireFeatureResource("sorcery-points", 5, "Sorcery Points")?.let { return it }
+                            triggeredEffects.add("Trance of Order (Clockwork Lv 14+, 5 Sorcery Points): Activated 1-minute d20 floor (1..9 → 10) & anti-Advantage!")
+                        }
+                    } else {
+                        triggeredEffects.add("Trance of Order: Ended.")
+                    }
+                }
+
+                if (request.targetId == "monk-slow-fall") {
+                    val monkLvlSf = char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: char.level
+                    val red = monkLvlSf * 5
+                    triggeredEffects.add("Slow Fall (Monk Lv $monkLvlSf, Reaction): Reduced incoming falling damage by $red HP!")
+                }
+                if (request.targetId == "monk-self-restoration") {
+                    triggeredEffects.add("Self-Restoration (Monk Lv 10+, 0 Focus): Removed Charmed, Frightened, and Poisoned conditions!")
+                }
+                if (request.targetId == "monk-superior-defense") {
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals("superior-defense", ignoreCase = true) } == true
+                    if (!wasOn) {
+                        requireFeatureResource("ki-points", 3, "Focus Points")?.let { return it }
+                        triggeredEffects.add("Superior Defense (Monk Lv 18+, 3 Focus): Activated 1-minute Resistance to all damage except Force!")
+                    } else {
+                        triggeredEffects.add("Superior Defense: Ended.")
+                    }
+                }
+                if (request.targetId == "monk-hand-of-healing") {
+                    requireFeatureResource("ki-points", 1, "Focus Points")?.let { return it }
+                    val monkLvlHh = char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: 3
+                    triggeredEffects.add(
+                        if (monkLvlHh >= 6) "Hand of Healing + Physician's Touch (1 Focus): Restored HP & cleared Blinded/Deafened/Paralyzed/Poisoned/Stunned!"
+                        else "Hand of Healing (Mercy Monk, 1 Focus): Restored HP!"
+                    )
+                }
+                if (request.targetId == "monk-elemental-burst") {
+                    requireFeatureResource("ki-points", 2, "Focus Points")?.let { return it }
+                    triggeredEffects.add("Elemental Burst (Warrior of the Elements, 2 Focus): 20 ft. sphere within 120 ft. — DEX Save (half damage)!")
+                }
+                if (request.targetId == "monk-quivering-palm") {
+                    requireFeatureResource("ki-points", 4, "Focus Points")?.let { return it }
+                    triggeredEffects.add("Quivering Palm (Open Hand Lv 17+, 4 Focus): CON Save vs 10d12 Force damage (half on save)!")
+                }
+                if (request.targetId == "rogue-cunning-action") {
+                    triggeredEffects.add("Cunning Action (Rogue Lv 2+, Bonus Action): Took Dash, Disengage, or Hide!")
+                }
+                if (request.targetId == "rogue-steady-aim") {
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals("steady-aim", ignoreCase = true) } == true
+                    triggeredEffects.add(
+                        if (wasOn) "Steady Aim: Cancelled."
+                        else "Steady Aim (Rogue Lv 3+, Bonus Action): Speed 0 this turn → Advantage on your next attack roll!"
+                    )
+                }
+                if (request.targetId == "rogue-uncanny-dodge") {
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals("uncanny-dodge", ignoreCase = true) } == true
+                    triggeredEffects.add(
+                        if (wasOn) "Uncanny Dodge: Cancelled."
+                        else "Uncanny Dodge (Rogue Lv 5+, Reaction): Halving the next incoming attack damage!"
+                    )
+                }
+                if (request.targetId in setOf("maneuver-parry", "maneuver-rally", "maneuver-evasive-footwork", "maneuver-bait-and-switch", "maneuver-commanders-strike")) {
+                    requireFeatureResource("superiority-dice", 1, "Superiority Dice")?.let { return it }
+                    when (request.targetId) {
+                        "maneuver-parry" -> triggeredEffects.add("Maneuver — Parry (1 Superiority Die): Reduced incoming melee damage by rolled Superiority Die + DEX!")
+                        "maneuver-rally" -> triggeredEffects.add("Maneuver — Rally (1 Superiority Die): Granted rolled Superiority Die + ½ Fighter Lv Temporary HP to ally/self!")
+                        "maneuver-evasive-footwork" -> triggeredEffects.add("Maneuver — Evasive Footwork (1 Superiority Die): Disengaged & added rolled Superiority Die to AC until next turn!")
+                        "maneuver-bait-and-switch" -> triggeredEffects.add("Maneuver — Bait and Switch (1 Superiority Die): Swapped spaces with adjacent ally & added rolled Superiority Die to AC!")
+                        "maneuver-commanders-strike" -> triggeredEffects.add("Maneuver — Commander's Strike (1 Superiority Die): Ally makes a Reaction weapon attack adding rolled Superiority Die to damage!")
+                    }
+                }
+
                 if (request.targetId == "monk-deflect-redirect" || request.targetId == "shadow-arts-darkness") {
                     val kiTracked = sheet.trackedResources.find { it.resource.id.equals("ki-points", ignoreCase = true) }
                     val kiAvail = kiTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
@@ -2590,6 +3002,13 @@ object RollResolver {
                     totalHealing = max(1, char.hpMax / 2)
                     triggeredEffects.add("Searing Vengeance (Celestial Lv 14+, 1/LR): Regained +$totalHealing HP (½ Max HP), stood up, and unleashed Radiant AoE (Blinding enemies within 30 ft.)!")
                 }
+                if (request.targetId == "warlock-fiendish-vigor") {
+                    totalTempHp = 12
+                    triggeredEffects.add("Fiendish Vigor (Eldritch Invocation, At-Will): Cast False Life for maximum roll → Granted 12 Temporary HP!")
+                }
+                if (request.targetId == "champion-heroic-warrior") {
+                    triggeredEffects.add("Heroic Warrior (Champion Lv 10+): Granted yourself Heroic Inspiration at the start of your turn!")
+                }
                 if (request.targetId == "champion-survivor-heal") {
                     val bloodiedCap = char.hpMax / 2
                     if (char.hpCurrent in 1..bloodiedCap) {
@@ -2658,9 +3077,11 @@ object RollResolver {
                         val flat = action.damageBonus
                         val sub = max(1, rolled.sum() + flat)
                         val dType = action.damageType ?: "fire"
-                        if (request.targetId == "world-tree-vitality") {
+                        if (request.targetId == "world-tree-vitality" || request.targetId == "maneuver-rally") {
                             totalTempHp = sub
-                            triggeredEffects.add("Vitality of the Tree (World Tree Barbarian): Rolled ${spec.count}d${spec.sides} [${rolled.joinToString("+")}] → Granted +$sub Temporary HP to an ally within 10 ft.!")
+                            if (request.targetId == "world-tree-vitality") {
+                                triggeredEffects.add("Vitality of the Tree (World Tree Barbarian): Rolled ${spec.count}d${spec.sides} [${rolled.joinToString("+")}] → Granted +$sub Temporary HP to an ally within 10 ft.!")
+                            }
                         } else {
                             damageParts.add(
                                 DamageBreakdownPart(

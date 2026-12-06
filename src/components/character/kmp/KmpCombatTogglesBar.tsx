@@ -3,7 +3,7 @@
 import React from "react";
 import { useKmpCharacter } from "@/components/character/kmp/KmpCharacterProvider";
 import { cn } from "@/lib/utils";
-import { Flame, Lock, Sparkles, X, Zap } from "lucide-react";
+import { Flame, Sparkles, X, Zap } from "lucide-react";
 
 export interface KmpCombatTogglesBarProps {
     activeRiderIds: string[];
@@ -189,6 +189,33 @@ export function KmpCombatTogglesBar({
             dotClass: "bg-amber-500",
             isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "celestial-revelation")
         },
+        {
+            resourceId: "large-form",
+            sourceId: "large-form",
+            label: "Large Form",
+            onlyWhenActive: false,
+            activeClass: "bg-orange-500/15 border-orange-500/40 text-orange-800 dark:text-orange-300",
+            dotClass: "bg-orange-500",
+            isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "large-form")
+        },
+        {
+            resourceId: "draconic-flight",
+            sourceId: "draconic-flight",
+            label: "Draconic Flight",
+            onlyWhenActive: false,
+            activeClass: "bg-sky-500/15 border-sky-500/40 text-sky-800 dark:text-sky-300",
+            dotClass: "bg-sky-500",
+            isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "draconic-flight")
+        },
+        {
+            resourceId: "stonecunning",
+            sourceId: "stonecunning",
+            label: "Stonecunning",
+            onlyWhenActive: false,
+            activeClass: "bg-stone-500/15 border-stone-500/40 text-stone-800 dark:text-stone-300",
+            dotClass: "bg-stone-500",
+            isActive: activeModifiers.some((m: any) => String(m.sourceId).toLowerCase() === "stonecunning")
+        },
         ...(paladinSub.includes("devotion")
             ? [
                   {
@@ -299,17 +326,33 @@ export function KmpCombatTogglesBar({
                                 </button>
                             </span>
                         ) : (
-                            <span
+                            <button
                                 key={st.sourceId}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-dashed border-border bg-background/60 text-[11px] text-muted-foreground select-none"
-                                title={`Activate ${st.label} in Resources below (${st.remUses}/${st.maxUses} remaining)`}
+                                type="button"
+                                disabled={!st.resourceId || st.remUses <= 0}
+                                onClick={() => {
+                                    if (st.resourceId && st.remUses > 0) {
+                                        viewModel?.useResource(st.resourceId);
+                                    }
+                                }}
+                                className={cn(
+                                    "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-all select-none",
+                                    st.resourceId && st.remUses > 0
+                                        ? "border-dashed border-border bg-background/80 text-foreground hover:border-primary/60 hover:bg-primary/5 cursor-pointer"
+                                        : "border-dashed border-border bg-background/40 text-muted-foreground opacity-50 cursor-not-allowed"
+                                )}
+                                title={
+                                    st.remUses > 0
+                                        ? `Click to activate ${st.label} (spends 1 use; ${st.remUses}/${st.maxUses} remaining)`
+                                        : `No uses remaining for ${st.label} (0/${st.maxUses})`
+                                }
                             >
-                                <Lock className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                                <Zap className="w-2.5 h-2.5 text-amber-500 shrink-0" />
                                 <span>{st.label}</span>
                                 <span className="text-[10px] font-mono tabular-nums opacity-75">
                                     {st.remUses}/{st.maxUses}
                                 </span>
-                            </span>
+                            </button>
                         )
                     )}
                 </div>

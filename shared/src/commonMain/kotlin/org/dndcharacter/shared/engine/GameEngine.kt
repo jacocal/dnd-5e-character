@@ -46,7 +46,32 @@ object GameEngine {
      */
     fun resolve(rawCharacter: Character, catalog: RulesCatalog): ResolvedCharacterSheet {
         val totalLevel = (rawCharacter.classes?.sumOf { it.level } ?: rawCharacter.level).coerceAtLeast(1)
-        val char = SpellcastingRules.syncAutoGrantedSpells(rawCharacter.copy(level = totalLevel), catalog)
+        // Synthesize Origin Feats granted via Warlock "Lessons of the First Ones" invocation before resolving spells/stats/resources
+        val lessonsOriginFeatIds = rawCharacter.proficiencies?.featureChoices?.entries
+            ?.filter { it.key.startsWith("warlock:lessons-origin-feat:") && it.value.startsWith("lessons-feat:") }
+            ?.map { it.value.removePrefix("lessons-feat:").lowercase() }
+            ?: emptyList()
+        val withLessonsFeats = if (lessonsOriginFeatIds.isNotEmpty()) {
+            val existingFeats = (rawCharacter.feats?.toList() ?: emptyList()).toMutableList()
+            val existingIdsLower = existingFeats.map { it.id.lowercase() }.toMutableSet()
+            lessonsOriginFeatIds.forEach { fid ->
+                if (fid in setOf("magic-initiate", "skilled") || existingIdsLower.add(fid)) {
+                    val ruleFeat = catalog.feats.find { it.id.equals(fid, ignoreCase = true) }
+                    existingFeats.add(
+                        CharacterFeat(
+                            id = fid,
+                            name = ruleFeat?.name ?: fid.split("-").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } },
+                            description = ruleFeat?.description ?: "Origin Feat granted by Lessons of the First Ones.",
+                            modifiers = ruleFeat?.modifiers ?: emptyArray()
+                        )
+                    )
+                }
+            }
+            rawCharacter.copy(level = totalLevel, feats = existingFeats.toTypedArray())
+        } else {
+            rawCharacter.copy(level = totalLevel)
+        }
+        val char = SpellcastingRules.syncAutoGrantedSpells(withLessonsFeats, catalog)
         val itemMap = catalog.items.associateBy { it.id }
         val spellMap = catalog.spells.associateBy { it.id }
         val conditionMap = catalog.conditions.associateBy { it.id }
@@ -271,6 +296,8 @@ object GameEngine {
         val isChampionFighter3Plus = char.classes?.any {
             it.classId.equals("fighter", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("champion", ignoreCase = true) == true)
         } == true
+        val isBarbarian3Plus = (char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0) >= 3
+        val primalKnowledgeSkills = setOf("acrobatics", "intimidation", "perception", "stealth", "survival")
         val featSkillProfKeys = activeChosenFeatureIds
             .filter { it.startsWith("feat-skill-prof:") }
             .map { it.removePrefix("feat-skill-prof:").lowercase() }
@@ -284,8 +311,13 @@ object GameEngine {
             .map { it.removePrefix("feat-skill-upgrade:").lowercase() }
             .toSet()
 
-        val skills = SKILLS_META.map { (name, key, ability) ->
-            val abilityMod = effModMap[ability] ?: 0
+        val skills = SKILLS_META.map { (name, key, baseAbility) ->
+            val baseAbilityMod = effModMap[baseAbility] ?: 0
+            val strSkillMod = effModMap["str"] ?: 0
+            // 2024 PHB Barbarian Lv 3+ Primal Knowledge: While Raging, can make Acrobatics/Intimidation/Perception/Stealth/Survival checks as Strength checks
+            val usesPrimalStr = isBarbarian3Plus && isRaging && key in primalKnowledgeSkills && strSkillMod > baseAbilityMod
+            val ability = if (usesPrimalStr) "str" else baseAbility
+            val abilityMod = if (usesPrimalStr) strSkillMod else baseAbilityMod
             val skillVal = char.proficiencies?.skills?.entries?.find {
                 it.key.equals(name, ignoreCase = true) || it.key.equals(key, ignoreCase = true)
             }?.value
@@ -337,8 +369,16 @@ object GameEngine {
             val hasDisadv = isPoisoned || isFrightened || (key == "stealth" && stealthDisadvFromArmor) ||
                 (hasArmorPenalty && (ability == "str" || ability == "dex")) ||
                 (hasReduceStrDisadv && ability == "str")
+            val hasPeerlessAthleteAdv = (key == "athletics" || key == "acrobatics") && char.activeModifiers?.any {
+                it.sourceId.equals("peerless-athlete", ignoreCase = true) ||
+                    it.modifier.target.equals("peerless_athlete", ignoreCase = true)
+            } == true
+            val hasLivingLegendChaAdv = ability == "cha" && char.activeModifiers?.any {
+                it.sourceId.equals("living-legend", ignoreCase = true) ||
+                    it.modifier.target.equals("living_legend", ignoreCase = true)
+            } == true
             val hasAdv = (isRaging && ability == "str") || (isChampionFighter3Plus && key == "athletics") ||
-                hasForesightBuff || (hasEnlargeStrAdv && ability == "str")
+                hasForesightBuff || (hasEnlargeStrAdv && ability == "str") || hasPeerlessAthleteAdv || hasLivingLegendChaAdv
             val advState = when {
                 hasAdv && hasDisadv -> "NORMAL"
                 hasDisadv -> "DISADVANTAGE"
@@ -397,6 +437,7 @@ object GameEngine {
         val isMoonDruid6Plus = char.classes?.any {
             it.classId.equals("druid", ignoreCase = true) && it.level >= 6 && (it.subclassId?.contains("moon", ignoreCase = true) == true)
         } == true
+        val barbarianLvlForSaves = char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0
 
         val savingThrows = listOf("str", "dex", "con", "int", "wis", "cha").map { ab ->
             val abilityMod = effModMap[ab] ?: 0
@@ -430,7 +471,9 @@ object GameEngine {
                 it.modifier.target.equals("reduce_str_disadv", ignoreCase = true)
             } == true
             val hasSaveDisadv = (isRestrained && ab == "dex") || (hasArmorPenalty && (ab == "str" || ab == "dex")) || hasReduceSaveDisadv
-            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha")) || hasBuffSaveAdv || hasEnlargeSaveAdv || hasPatientDefenseAdv
+            // 2024 PHB Barbarian Lv 2+ Danger Sense: Advantage on DEX saving throws unless Incapacitated
+            val hasDangerSenseAdv = ab == "dex" && barbarianLvlForSaves >= 2 && !isIncapacitated
+            val hasSaveAdv = (isRaging && ab == "str") || (hasGnomishCunning && ab in listOf("int", "wis", "cha")) || hasDangerSenseAdv || hasBuffSaveAdv || hasEnlargeSaveAdv || hasPatientDefenseAdv
             val advState = when {
                 hasSaveAdv && hasSaveDisadv -> "NORMAL"
                 hasSaveDisadv -> "DISADVANTAGE"
@@ -555,7 +598,7 @@ object GameEngine {
             }
         }.sortedWith(compareBy({ it.level }, { it.name })).toTypedArray()
 
-        val spellGrantSlots = SpellcastingRules.buildSpellGrantSlots(char, catalog, pb)
+        val spellGrantSlots = SpellcastingRules.buildSpellGrantSlots(char, catalog, pb, activeChosenFeatureIds)
         // Only count non-granted class cantrips & non-always-prepared leveled spells against class preparation caps!
         val knownCantripsCount = knownSpells.count {
             it.spell.level == 0 && !it.alwaysPrepared && !it.source.startsWith("choice:") && !it.source.endsWith("_fixed")
@@ -946,6 +989,210 @@ object GameEngine {
                 )
             )
         }
+        // Batch 4 Synthetic High-Tier Capstone Resources (Paladin Lv 20 Capstone, Moon Druid Moonlight Step, Archdruid Nature Magician, Fiend Hurl Through Hell, Diviner Third Eye)
+        val palClsCap = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }
+        if ((palClsCap?.level ?: 0) >= 20 && !palClsCap?.subclassId.isNullOrBlank() && addedResourceIds.add("paladin-capstone")) {
+            val used = existingResourceUsage["paladin-capstone"]?.usedUses ?: 0
+            val capName = when {
+                palClsCap!!.subclassId!!.contains("devotion", ignoreCase = true) -> "Holy Nimbus (Paladin Lv 20)"
+                palClsCap.subclassId!!.contains("glory", ignoreCase = true) -> "Living Legend (Paladin Lv 20)"
+                palClsCap.subclassId!!.contains("ancients", ignoreCase = true) -> "Elder Champion (Paladin Lv 20)"
+                palClsCap.subclassId!!.contains("vengeance", ignoreCase = true) -> "Avenging Angel (Paladin Lv 20)"
+                else -> "Sacred Oath Capstone (Paladin Lv 20)"
+            }
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "paladin-capstone",
+                        sourceType = "subclass",
+                        sourceId = palClsCap.subclassId!!,
+                        name = capName,
+                        description = "2024 PHB Paladin Lv 20 Capstone (1/Long Rest, or expend a 5th-level Spell Slot to restore).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 20
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isMoonDruid10PlusRes = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("moon", ignoreCase = true) == true)
+        } == true
+        if (isMoonDruid10PlusRes && addedResourceIds.add("moonlight-step")) {
+            val used = existingResourceUsage["moonlight-step"]?.usedUses ?: 0
+            val wisMax = max(1, effModMap["wis"] ?: 1)
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "moonlight-step",
+                        sourceType = "subclass",
+                        sourceId = "druid-moon",
+                        name = "Moonlight Step (30 ft. Teleport + Adv)",
+                        description = "2024 PHB Moon Druid Lv 10+: Bonus Action teleport 30 ft. + Advantage on next attack roll (WIS mod/Long Rest, or spend a Level 2+ slot).",
+                        maxFormula = "wis_mod",
+                        rechargeOn = "long",
+                        unlockLevel = 10
+                    ),
+                    used = used,
+                    max = wisMax
+                )
+            )
+        }
+        val druidLvlCap = char.classes?.find { it.classId.equals("druid", ignoreCase = true) }?.level ?: 0
+        if (druidLvlCap >= 20 && addedResourceIds.add("nature-magician")) {
+            val used = existingResourceUsage["nature-magician"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "nature-magician",
+                        sourceType = "class",
+                        sourceId = "druid",
+                        name = "Nature Magician (Archdruid Lv 20)",
+                        description = "2024 PHB Archdruid: Convert Wild Shape uses into a Spell Slot of level 2 × uses converted (1/Long Rest).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 20
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isFiendWarlock14Plus = char.classes?.any {
+            it.classId.equals("warlock", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("fiend", ignoreCase = true) == true)
+        } == true
+        if (isFiendWarlock14Plus && addedResourceIds.add("hurl-through-hell")) {
+            val used = existingResourceUsage["hurl-through-hell"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "hurl-through-hell",
+                        sourceType = "subclass",
+                        sourceId = "warlock-fiend",
+                        name = "Hurl Through Hell (8d10 Psychic)",
+                        description = "2024 PHB Fiend Warlock Lv 14+: On hit, CHA Save vs 8d10 Psychic damage & banishment until end of next turn (1/Long Rest, or spend 1 Pact Slot).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 14
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isDiviner10Plus = char.classes?.any {
+            it.classId.equals("wizard", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("diviner", ignoreCase = true) == true)
+        } == true
+        if (isDiviner10Plus && addedResourceIds.add("the-third-eye")) {
+            val used = existingResourceUsage["the-third-eye"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "the-third-eye",
+                        sourceType = "subclass",
+                        sourceId = "wizard-diviner",
+                        name = "The Third Eye (Diviner Lv 10+)",
+                        description = "2024 PHB Diviner Lv 10+: Bonus Action — gain 120 ft. Darkvision, Greater Comprehension, or See Invisibility until next Rest (1/Short or Long Rest).",
+                        maxFormula = "1",
+                        rechargeOn = "short",
+                        unlockLevel = 10
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+
+        // Batch 3 Synthetic Class/Subclass Tracked Resources (Cleric Lv 10 Divine Intervention, Wild Magic Tides of Chaos, Draconic Lv 14 Dragon Wings, Clockwork Lv 14 Trance of Order)
+        val clericLvlForSyn = char.classes?.find { it.classId.equals("cleric", ignoreCase = true) }?.level ?: 0
+        if (clericLvlForSyn >= 10 && addedResourceIds.add("divine-intervention")) {
+            val used = existingResourceUsage["divine-intervention"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "divine-intervention",
+                        sourceType = "class",
+                        sourceId = "cleric",
+                        name = "Divine Intervention",
+                        description = "2024 PHB Cleric Lv 10+: 1/Long Rest Magic Action — cast any Cleric spell of Level 5 or lower (not a Reaction) without expending a Spell Slot or Material components.",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 10
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isWildMagicSorc = char.classes?.any {
+            it.classId.equals("sorcerer", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("wild", ignoreCase = true) == true)
+        } == true
+        if (isWildMagicSorc && addedResourceIds.add("tides-of-chaos")) {
+            val used = existingResourceUsage["tides-of-chaos"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "tides-of-chaos",
+                        sourceType = "subclass",
+                        sourceId = "sorcerer-wild",
+                        name = "Tides of Chaos",
+                        description = "2024 PHB Wild Magic Lv 3+: Gain Advantage on one D20 Test (1/Long Rest, or immediately recharged when you trigger a Wild Magic Surge).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 3
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isDraconicSorc14Plus = char.classes?.any {
+            it.classId.equals("sorcerer", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("draconic", ignoreCase = true) == true)
+        } == true
+        if (isDraconicSorc14Plus && addedResourceIds.add("dragon-wings")) {
+            val used = existingResourceUsage["dragon-wings"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "dragon-wings",
+                        sourceType = "subclass",
+                        sourceId = "sorcerer-draconic",
+                        name = "Dragon Wings (60 ft. Fly)",
+                        description = "2024 PHB Draconic Sorcery Lv 14+: Bonus Action for 1 hour — sprout dragon wings with 60 ft. Fly Speed (1/Long Rest, or spend 3 Sorcery Points).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 14
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        val isClockworkSorc14Plus = char.classes?.any {
+            it.classId.equals("sorcerer", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("clockwork", ignoreCase = true) == true)
+        } == true
+        if (isClockworkSorc14Plus && addedResourceIds.add("trance-of-order")) {
+            val used = existingResourceUsage["trance-of-order"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "trance-of-order",
+                        sourceType = "subclass",
+                        sourceId = "sorcerer-clockwork",
+                        name = "Trance of Order (Min-10 d20)",
+                        description = "2024 PHB Clockwork Sorcery Lv 14+: Bonus Action for 1 min — treat d20 rolls of 9 or lower as 10 on all D20 Tests, and attacks against you can't benefit from Advantage (1/Long Rest, or spend 5 Sorcery Points).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 14
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+
         // Batch 7 Synthetic Species Active Resources (Goliath Large Form Lv 5+, Dragonborn Draconic Flight Lv 5+, Dwarf Stonecunning)
         val raceIdLowerForRes = char.raceId.lowercase()
         val traitIdsLowerForRes = (char.traits?.map { it.id.lowercase() } ?: emptyList()).toSet()
@@ -1161,6 +1408,86 @@ object GameEngine {
         val effectiveAcSource = wsAcResult?.source ?: acResult.source
         val effectiveAcBreakdown = wsAcResult?.breakdown ?: acResult.breakdown
 
+        // 2024 PHB Special Movement Speeds (Climb, Swim, Fly), Senses (Blindsight, Truesight), & Condition Immunities
+        val rangerLvlForMobility = char.classes?.find { it.classId.equals("ranger", ignoreCase = true) }?.level ?: 0
+        val isThief3Plus = char.classes?.any {
+            it.classId.equals("rogue", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("thief", ignoreCase = true) == true)
+        } == true
+        val isSeaDruid6Plus = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 6 && (it.subclassId?.contains("sea", ignoreCase = true) == true)
+        } == true
+        val isSeaDruid10Plus = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("sea", ignoreCase = true) == true)
+        } == true
+        val isStarsDruid10Plus = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("stars", ignoreCase = true) == true)
+        } == true
+        val activeCompIdLower = char.proficiencies?.activeCompanionId?.lowercase() ?: ""
+        val activeModsList = char.activeModifiers ?: emptyArray()
+        val isDraconicFlightActive = activeModsList.any { it.sourceId.equals("draconic-flight", ignoreCase = true) }
+        val isWrathOfSeaActive = activeModsList.any { it.sourceId.equals("wrath-of-the-sea", ignoreCase = true) }
+        val isFlySpellActive = activeModsList.any { it.sourceId.equals("fly", ignoreCase = true) } ||
+            knownSpells.any { it.isConcentrating && it.spell.id.equals("fly", ignoreCase = true) }
+        val activeClimbModMax = activeModsList
+            .filter { it.modifier.type.equals("climb_speed", ignoreCase = true) }
+            .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: speed } ?: 0
+        val activeSwimModMax = activeModsList
+            .filter { it.modifier.type.equals("swim_speed", ignoreCase = true) }
+            .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: speed } ?: 0
+        val activeFlyModMax = activeModsList
+            .filter { it.modifier.type.equals("fly_speed", ignoreCase = true) }
+            .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: speed } ?: 0
+
+        val hasWildHeartPanther = activeChosenFeatureIds.contains("wildheart-aspect-panther")
+        val hasWildHeartSalmon = activeChosenFeatureIds.contains("wildheart-aspect-salmon")
+        val hasWildHeartFalcon = activeChosenFeatureIds.contains("wildheart-power-falcon")
+
+        val climbSpeed = if (speed == 0) 0 else maxOf(
+            0,
+            if (rangerLvlForMobility >= 6 && effectiveNoHeavyArmor) speed else 0,
+            if (isThief3Plus) speed else 0,
+            if (hasWildHeartPanther) speed else 0,
+            activeClimbModMax
+        )
+        val swimSpeed = if (speed == 0) 0 else maxOf(
+            0,
+            if (rangerLvlForMobility >= 6 && effectiveNoHeavyArmor) speed else 0,
+            if (isSeaDruid6Plus) speed else 0,
+            if (hasWildHeartSalmon) speed else 0,
+            activeSwimModMax
+        )
+        val flySpeed = if (speed == 0) 0 else maxOf(
+            0,
+            if (isDraconicFlightActive) speed else 0,
+            if (isSeaDruid10Plus && isWrathOfSeaActive) speed else 0,
+            if (isStarsDruid10Plus && activeCompIdLower == "starry-dragon") 20 else 0,
+            if (hasWildHeartFalcon && isRaging && !conditionContext.isWearingArmor) speed else 0,
+            if (isFlySpellActive) 60 else 0,
+            activeFlyModMax
+        )
+        val hasBlindFighting = charFeatIds.contains("skulker") ||
+            charFeatIds.contains("fighting-style-blind-fighting") ||
+            activeChosenFeatureIds.contains("fs-blind-fighting")
+        val activeBlindsightMod = activeModsList
+            .filter { it.modifier.type.equals("blindsight", ignoreCase = true) }
+            .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: 0 } ?: 0
+        val blindsight = maxOf(
+            0,
+            if (rangerLvlForMobility >= 18) 30 else 0, // 2024 PHB Ranger Lv 18 Feral Senses
+            if (hasBlindFighting) 10 else 0,
+            activeBlindsightMod
+        )
+        val activeTruesightMod = activeModsList
+            .filter { it.modifier.type.equals("truesight", ignoreCase = true) }
+            .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: 0 } ?: 0
+        val truesight = maxOf(
+            0,
+            if (charFeatIds.contains("boon-truesight")) 60 else 0,
+            if (activeChosenFeatureIds.contains("inv-witch-sight")) 30 else 0,
+            activeTruesightMod
+        )
+        val conditionImmunities = CombatRules.resolveConditionImmunities(char).keys.toTypedArray()
+
         val combatStats = ResolvedCombatStats(
             armorClass = effectiveAcValue,
             armorClassBreakdown = effectiveAcBreakdown,
@@ -1171,6 +1498,12 @@ object GameEngine {
             passivePerception = passivePerception,
             extraAttacks = maxExtraAttacks,
             darkvision = darkvision,
+            climbSpeed = climbSpeed,
+            swimSpeed = swimSpeed,
+            flySpeed = flySpeed,
+            blindsight = blindsight,
+            truesight = truesight,
+            conditionImmunities = conditionImmunities,
             currentWeight = currentWeight,
             maxCarryWeight = maxCarryWeight
         )

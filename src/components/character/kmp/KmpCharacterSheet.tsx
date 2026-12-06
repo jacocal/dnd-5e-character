@@ -15,6 +15,7 @@ import { KmpTurnCheatSheet } from "@/components/character/kmp/KmpTurnCheatSheet"
 import { KmpResourceList } from "@/components/character/kmp/KmpResourceList";
 import { KmpSkillsPanel } from "@/components/character/kmp/KmpSkillsPanel";
 import { ActionRollComposer } from "@/components/character/ActionRollComposer";
+import { RollOutcomeBreakdown } from "@/components/character/RollOutcomeBreakdown";
 import { EventLogPanel } from "@/components/character/EventLogPanel";
 import { CoPilotSidebar } from "@/components/copilot/CoPilotSidebar";
 
@@ -759,10 +760,10 @@ function KmpPageContent({ characterId }: { characterId: number }) {
 
             {/* Sleek Floating Roll Result Toast with Direct Activity Log Drawer Trigger */}
             {toastRollOutcome && !composerOpen && (
-                <div className="fixed bottom-20 lg:bottom-5 right-3 sm:right-5 left-3 sm:left-auto z-50 sm:w-full sm:max-w-sm animate-in fade-in slide-in-from-bottom-3 duration-200">
+                <div className="fixed bottom-20 lg:bottom-5 right-3 sm:right-5 left-3 sm:left-auto z-50 sm:w-full sm:max-w-md animate-in fade-in slide-in-from-bottom-3 duration-200">
                     <div
                         className={cn(
-                            "p-3.5 rounded-2xl border shadow-2xl backdrop-blur-md space-y-2.5",
+                            "p-3.5 rounded-2xl border shadow-2xl backdrop-blur-md space-y-2.5 max-h-[65dvh] overflow-y-auto",
                             toastRollOutcome.isCriticalHit
                                 ? "bg-amber-950/95 border-amber-400 text-amber-100"
                                 : toastRollOutcome.isCriticalFail
@@ -770,58 +771,10 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                                   : "bg-slate-950/95 border-slate-700 text-slate-100"
                         )}
                     >
-                        <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                    <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                    <span className="font-semibold text-sm truncate">{toastRollOutcome.title}</span>
-                                    {toastRollOutcome.isCriticalHit && (
-                                        <Badge className="bg-amber-500 text-slate-950 font-black text-[9px] h-4 px-1.5">
-                                            CRIT!
-                                        </Badge>
-                                    )}
-                                    {toastRollOutcome.isCriticalFail && (
-                                        <Badge className="bg-red-600 text-white font-black text-[9px] h-4 px-1.5">
-                                            NAT 1!
-                                        </Badge>
-                                    )}
-                                </div>
-                                <div className="text-[11px] font-mono text-slate-300 mt-1 break-words">
-                                    {toastRollOutcome.detailedFormula || toastRollOutcome.summary}
-                                </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                                <div className="text-right">
-                                    <div className="text-[8px] uppercase text-slate-400 font-bold">
-                                        {toastRollOutcome.totalTempHp > 0 && toastRollOutcome.totalD20Result == null
-                                            ? "Temp HP"
-                                            : toastRollOutcome.totalHealing > 0 && toastRollOutcome.totalD20Result == null
-                                              ? "Healed"
-                                              : toastRollOutcome.totalDamage > 0 &&
-                                                  toastRollOutcome.totalD20Result == null
-                                                ? "Damage"
-                                                : "Total"}
-                                    </div>
-                                    <div
-                                        className={cn(
-                                            "text-2xl font-black font-mono leading-none tabular-nums",
-                                            toastRollOutcome.totalTempHp > 0 && toastRollOutcome.totalD20Result == null
-                                                ? "text-cyan-400"
-                                                : toastRollOutcome.totalHealing > 0 &&
-                                                    toastRollOutcome.totalD20Result == null
-                                                  ? "text-emerald-400"
-                                                  : "text-white"
-                                        )}
-                                    >
-                                        {toastRollOutcome.totalD20Result ??
-                                            (toastRollOutcome.totalTempHp > 0
-                                                ? `+${toastRollOutcome.totalTempHp}`
-                                                : toastRollOutcome.totalHealing > 0
-                                                  ? `+${toastRollOutcome.totalHealing}`
-                                                  : toastRollOutcome.totalDamage)}
-                                    </div>
-                                </div>
+                        <RollOutcomeBreakdown
+                            outcome={toastRollOutcome}
+                            compact
+                            closeButton={
                                 <button
                                     type="button"
                                     onClick={dismissToastRoll}
@@ -829,21 +782,8 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                                 >
                                     <X className="w-4 h-4" />
                                 </button>
-                            </div>
-                        </div>
-
-                        {toastRollOutcome.triggeredEffects && toastRollOutcome.triggeredEffects.length > 0 && (
-                            <div className="space-y-1 pt-1.5 border-t border-slate-800/80">
-                                {toastRollOutcome.triggeredEffects.slice(0, 2).map((eff: string, idx: number) => (
-                                    <div
-                                        key={idx}
-                                        className="text-[10px] px-2 py-0.5 rounded bg-indigo-950/70 border border-indigo-500/30 text-indigo-200"
-                                    >
-                                        ⚡ {eff}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
+                            }
+                        />
 
                         <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/80">
                             <div className="flex items-center gap-1.5">

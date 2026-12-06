@@ -51,10 +51,19 @@ internal object SpellcastingRules {
             }
         }
 
-        // 1. Subclass & Core Class Fixed Always-Prepared Spells (Domain / Oath / Patron / Ranger Favored Enemy / Paladin Smite / Stars Druid / GOO Warlock)
+        // 1. Subclass & Core Class Fixed Always-Prepared Spells (Domain / Oath / Patron / Ranger Favored Enemy / Druid Druidic / Bard Words of Creation / Stars / Shadow / Elements / Wild Heart / GOO / Illusionist)
         char.classes?.forEach { cls ->
             if (cls.classId.equals("ranger", ignoreCase = true) && cls.level >= 1) {
                 ensureFixedSpellGranted("hunters-mark", "class_fixed")
+            }
+            // 2024 PHB Druid Lv 1+ Druidic: Speak with Animals is always prepared
+            if (cls.classId.equals("druid", ignoreCase = true) && cls.level >= 1) {
+                ensureFixedSpellGranted("speak-with-animals", "class_fixed")
+            }
+            // 2024 PHB Bard Lv 20 Words of Creation: Power Word Heal & Power Word Kill always prepared
+            if (cls.classId.equals("bard", ignoreCase = true) && cls.level >= 20) {
+                ensureFixedSpellGranted("power-word-heal", "class_fixed")
+                ensureFixedSpellGranted("power-word-kill", "class_fixed")
             }
             if (!cls.subclassId.isNullOrBlank()) {
                 val subclass = catalog.subclasses.find { it.id == cls.subclassId }
@@ -63,6 +72,60 @@ internal object SpellcastingRules {
                     if (cls.level >= unlockLvl) {
                         spellIds.forEach { ensureFixedSpellGranted(it, "subclass_fixed") }
                     }
+                }
+                // Wild Heart Barbarian (Lv 3+ Animal Speaker, Lv 10+ Nature Speaker)
+                if (cls.classId.equals("barbarian", ignoreCase = true) && cls.subclassId!!.contains("wildheart", ignoreCase = true)) {
+                    if (cls.level >= 3) {
+                        ensureFixedSpellGranted("speak-with-animals", "subclass_fixed")
+                        ensureFixedSpellGranted("beast-sense", "subclass_fixed")
+                    }
+                    if (cls.level >= 10) {
+                        ensureFixedSpellGranted("commune-with-nature", "subclass_fixed")
+                    }
+                }
+                // Warrior of Shadow Monk (Lv 3+ Shadow Arts): Always knows Minor Illusion
+                if (cls.classId.equals("monk", ignoreCase = true) && cls.level >= 3 && cls.subclassId!!.contains("shadow", ignoreCase = true)) {
+                    ensureFixedSpellGranted("minor-illusion", "subclass_fixed")
+                }
+                // Warrior of the Elements Monk (Lv 3+ Manipulate Elements): Always knows Elementalism
+                if (cls.classId.equals("monk", ignoreCase = true) && cls.level >= 3 && cls.subclassId!!.contains("elements", ignoreCase = true)) {
+                    ensureFixedSpellGranted("elementalism", "subclass_fixed")
+                }
+                // Circle of the Land Druid (2024 PHB): Dynamic Terrain Spells (Arid / Polar / Temperate / Tropical), swappable on Long Rest
+                if (cls.classId.equals("druid", ignoreCase = true) && cls.level >= 3 && cls.subclassId!!.contains("land", ignoreCase = true)) {
+                    val terrainChoice = char.proficiencies?.featureChoices?.get("subclass:druid-land:terrain:3")
+                        ?.lowercase() ?: "land-terrain-arid"
+                    val terrainSpells = buildList {
+                        when (terrainChoice) {
+                            "land-terrain-polar" -> {
+                                addAll(listOf("ray-of-frost", "fog-cloud", "hold-person"))
+                                if (cls.level >= 5) add("sleet-storm")
+                                if (cls.level >= 7) add("ice-storm")
+                                if (cls.level >= 9) add("cone-of-cold")
+                            }
+                            "land-terrain-temperate" -> {
+                                addAll(listOf("shocking-grasp", "misty-step", "sleep"))
+                                if (cls.level >= 5) add("lightning-bolt")
+                                if (cls.level >= 7) add("freedom-of-movement")
+                                if (cls.level >= 9) add("tree-stride")
+                            }
+                            "land-terrain-tropical" -> {
+                                addAll(listOf("acid-splash", "ray-of-sickness", "web"))
+                                if (cls.level >= 5) add("stinking-cloud")
+                                if (cls.level >= 7) add("polymorph")
+                                if (cls.level >= 9) add("insect-plague")
+                            }
+                            else -> { // land-terrain-arid
+                                addAll(listOf("fire-bolt", "blur", "burning-hands"))
+                                if (cls.level >= 5) add("fireball")
+                                if (cls.level >= 7) add("blight")
+                                if (cls.level >= 9) add("wall-of-stone")
+                            }
+                        }
+                    }
+                    val terrainSet = terrainSpells.toSet()
+                    currentSpells.removeAll { it.source == "subclass_land_terrain" && it.spellId !in terrainSet }
+                    terrainSpells.forEach { ensureFixedSpellGranted(it, "subclass_land_terrain") }
                 }
                 // Circle of Stars Druid (Lv 3+): Star Map always prepares Guidance & Guiding Bolt
                 if (cls.classId.equals("druid", ignoreCase = true) && cls.level >= 3 && cls.subclassId!!.contains("stars", ignoreCase = true)) {
@@ -166,6 +229,18 @@ internal object SpellcastingRules {
 
         // 3. Feat & Class Bound Free-Cast Grants + Legacy Magic Initiate Migration
         val charFeatIdsLower = (char.feats?.map { it.id.lowercase() } ?: emptyList())
+        // Warlock At-Will Invocations (2024 PHB Lv 2+): Mask of Many Faces (Disguise Self) & Misty Visions (Silent Image)
+        val chosenFeatureValues = char.proficiencies?.featureChoices?.values?.toSet() ?: emptySet()
+        val warlockInvLvl = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }?.level ?: 0
+        val wantsDisguiseSelf = warlockInvLvl >= 2 && chosenFeatureValues.contains("inv-mask-of-many-faces")
+        val wantsSilentImage = warlockInvLvl >= 2 && chosenFeatureValues.contains("inv-misty-visions")
+        currentSpells.removeAll {
+            it.source == "invocation_at_will" &&
+                ((it.spellId == "disguise-self" && !wantsDisguiseSelf) || (it.spellId == "silent-image" && !wantsSilentImage))
+        }
+        if (wantsDisguiseSelf) ensureFixedSpellGranted("disguise-self", "invocation_at_will")
+        if (wantsSilentImage) ensureFixedSpellGranted("silent-image", "invocation_at_will")
+
         // Paladin Lv 2+ (2024 PHB): Paladin's Smite always prepares Divine Smite + 1/LR Free Cast
         if (char.classes?.any { it.classId.equals("paladin", ignoreCase = true) && it.level >= 2 } == true) {
             ensureBoundChoiceSpell("divine-smite", "class:paladin:smite:divine-smite")
@@ -173,6 +248,18 @@ internal object SpellcastingRules {
         // Paladin Lv 5+ (2024 PHB): Faithful Steed always prepares Find Steed + 1/LR Free Cast
         if (char.classes?.any { it.classId.equals("paladin", ignoreCase = true) && it.level >= 5 } == true) {
             ensureBoundChoiceSpell("find-steed", "class:paladin:steed:find-steed")
+        }
+        // Warlock Lv 9+ (2024 PHB): Contact Patron always prepares Contact Other Plane + 1/LR Free Cast
+        if (char.classes?.any { it.classId.equals("warlock", ignoreCase = true) && it.level >= 9 } == true) {
+            ensureBoundChoiceSpell("contact-other-plane", "class:warlock:contact-patron:contact-other-plane")
+        }
+        // Psi Warrior Fighter Lv 18+ (2024 PHB): Telekinetic Master grants Telekinesis + 1/LR Free Cast
+        if (char.classes?.any {
+                it.classId.equals("fighter", ignoreCase = true) && it.level >= 18 &&
+                    (it.subclassId?.contains("psi", ignoreCase = true) == true)
+            } == true
+        ) {
+            ensureBoundChoiceSpell("telekinesis", "subclass:fighter-psi-warrior:telekinetic-master:telekinesis")
         }
         // Illusionist Wizard Lv 6+ (2024 PHB): Phantasmal Creatures always prepares Summon Beast & Summon Fey + 1/LR Free Cast each!
         if (char.classes?.any {
@@ -293,7 +380,12 @@ internal object SpellcastingRules {
         )
     }
 
-    fun buildSpellGrantSlots(char: Character, catalog: RulesCatalog, pb: Int): Array<SpellGrantSlot> {
+    fun buildSpellGrantSlots(
+        char: Character,
+        catalog: RulesCatalog,
+        pb: Int,
+        activeChosenFeatureIds: Set<String> = emptySet()
+    ): Array<SpellGrantSlot> {
         val slots = mutableListOf<SpellGrantSlot>()
         val bg = catalog.backgrounds.find { it.id == char.backgroundId } ?: char.background
         val currentSpells = char.spells ?: emptyArray()
@@ -415,8 +507,19 @@ internal object SpellcastingRules {
             }
         }
 
-        // 2b. Warlock Mystic Arcanum (2024 PHB: 1/Long Rest 6th/7th/8th/9th level Warlock spell at Lv 11/13/15/17)
+        // 2b. Warlock Contact Patron (Lv 9+) & Mystic Arcanum (2024 PHB: 1/Long Rest 6th/7th/8th/9th level Warlock spell at Lv 11/13/15/17)
         val warlockLvl = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }?.level ?: 0
+        if (warlockLvl >= 9) {
+            addChoiceSlot(
+                slotId = "class:warlock:contact-patron:contact-other-plane",
+                sourceType = "class",
+                sourceId = "warlock",
+                sourceName = "Contact Patron — Contact Other Plane (1/LR Free Cast)",
+                spellClassFilter = "fixed:contact-other-plane",
+                spellLevel = 5,
+                grantsFreeCast = true
+            )
+        }
         val arcanumUnlocks = listOf(11 to 6, 13 to 7, 15 to 8, 17 to 9)
         for ((reqLvl, spLvl) in arcanumUnlocks) {
             if (warlockLvl >= reqLvl) {
@@ -432,8 +535,54 @@ internal object SpellcastingRules {
             }
         }
 
-        // 2c. Wizard Memorize Spell (Lv 5+), Spell Mastery (Lv 18+), Signature Spells (Lv 20)
-        val wizardLvl = char.classes?.find { it.classId.equals("wizard", ignoreCase = true) }?.level ?: 0
+        // 2c. Wizard School Savant (Lv 3–17), Memorize Spell (Lv 5+), Spell Mastery (Lv 18+), Signature Spells (Lv 20)
+        val wizardCls = char.classes?.find { it.classId.equals("wizard", ignoreCase = true) }
+        val wizardLvl = wizardCls?.level ?: 0
+        val savantSchool = wizardCls?.subclassId?.lowercase()?.let { subId ->
+            when {
+                subId.contains("abjur") -> "abjuration" to "Abjurer Savant"
+                subId.contains("divin") -> "divination" to "Diviner Savant"
+                subId.contains("evok") -> "evocation" to "Evoker Savant"
+                subId.contains("illus") -> "illusion" to "Illusionist Savant"
+                else -> null
+            }
+        }
+        if (wizardLvl >= 3 && savantSchool != null) {
+            val (schoolKey, savantLabel) = savantSchool
+            val schoolTitle = schoolKey.replaceFirstChar { it.uppercase() }
+            addChoiceSlot(
+                slotId = "subclass:wizard-savant:3:1",
+                sourceType = "subclass",
+                sourceId = wizardCls.subclassId ?: "wizard",
+                sourceName = "$savantLabel (Lv 3) — Free $schoolTitle Spell #1 (≤ Lv 2)",
+                spellClassFilter = "wizard:school:$schoolKey:maxlevel:2",
+                spellLevel = -1,
+                grantsFreeCast = false
+            )
+            addChoiceSlot(
+                slotId = "subclass:wizard-savant:3:2",
+                sourceType = "subclass",
+                sourceId = wizardCls.subclassId ?: "wizard",
+                sourceName = "$savantLabel (Lv 3) — Free $schoolTitle Spell #2 (≤ Lv 2)",
+                spellClassFilter = "wizard:school:$schoolKey:maxlevel:2",
+                spellLevel = -1,
+                grantsFreeCast = false
+            )
+            val savantMilestones = listOf(5 to 3, 7 to 4, 9 to 5, 11 to 6, 13 to 7, 15 to 8, 17 to 9)
+            for ((reqLvl, maxSpLvl) in savantMilestones) {
+                if (wizardLvl >= reqLvl) {
+                    addChoiceSlot(
+                        slotId = "subclass:wizard-savant:$reqLvl:1",
+                        sourceType = "subclass",
+                        sourceId = wizardCls.subclassId ?: "wizard",
+                        sourceName = "$savantLabel (Lv $reqLvl) — Free $schoolTitle Spell (≤ Lv $maxSpLvl)",
+                        spellClassFilter = "wizard:school:$schoolKey:maxlevel:$maxSpLvl",
+                        spellLevel = -1,
+                        grantsFreeCast = false
+                    )
+                }
+            }
+        }
         if (wizardLvl >= 5) {
             val maxWizSpellLvl = ((wizardLvl + 1) / 2).coerceIn(1, 9)
             addChoiceSlot(
@@ -555,9 +704,65 @@ internal object SpellcastingRules {
                 grantsFreeCast = true
             )
         }
+        val psiWarrior18PlusSlot = char.classes?.any {
+            it.classId.equals("fighter", ignoreCase = true) && it.level >= 18 &&
+                (it.subclassId?.contains("psi", ignoreCase = true) == true)
+        } == true
+        if (psiWarrior18PlusSlot) {
+            addChoiceSlot(
+                slotId = "subclass:fighter-psi-warrior:telekinetic-master:telekinesis",
+                sourceType = "subclass",
+                sourceId = "fighter-psi-warrior",
+                sourceName = "Telekinetic Master — Telekinesis (1/LR Free Cast)",
+                spellClassFilter = "fixed:telekinesis",
+                spellLevel = 5,
+                grantsFreeCast = true
+            )
+        }
 
-        // 2d. Paladin Lv 2+ Paladin's Smite & Lv 5+ Faithful Steed (2024 PHB: Always Prepared + 1/LR Free Cast)
+        // 2d. Paladin Lv 2+ Paladin's Smite, Blessed Warrior, & Lv 5+ Faithful Steed; Ranger Druidic Warrior
         val paladinLvlForSmite = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.level ?: 0
+        if (paladinLvlForSmite >= 2 && activeChosenFeatureIds.contains("fs-blessed-warrior")) {
+            addChoiceSlot(
+                slotId = "class:paladin:blessed-warrior:cantrip:1",
+                sourceType = "class",
+                sourceId = "paladin",
+                sourceName = "Blessed Warrior — Cleric Cantrip 1",
+                spellClassFilter = "cleric",
+                spellLevel = 0,
+                grantsFreeCast = false
+            )
+            addChoiceSlot(
+                slotId = "class:paladin:blessed-warrior:cantrip:2",
+                sourceType = "class",
+                sourceId = "paladin",
+                sourceName = "Blessed Warrior — Cleric Cantrip 2",
+                spellClassFilter = "cleric",
+                spellLevel = 0,
+                grantsFreeCast = false
+            )
+        }
+        val rangerLvlForDw = char.classes?.find { it.classId.equals("ranger", ignoreCase = true) }?.level ?: 0
+        if (rangerLvlForDw >= 2 && activeChosenFeatureIds.contains("fs-druidic-warrior")) {
+            addChoiceSlot(
+                slotId = "class:ranger:druidic-warrior:cantrip:1",
+                sourceType = "class",
+                sourceId = "ranger",
+                sourceName = "Druidic Warrior — Druid Cantrip 1",
+                spellClassFilter = "druid",
+                spellLevel = 0,
+                grantsFreeCast = false
+            )
+            addChoiceSlot(
+                slotId = "class:ranger:druidic-warrior:cantrip:2",
+                sourceType = "class",
+                sourceId = "ranger",
+                sourceName = "Druidic Warrior — Druid Cantrip 2",
+                spellClassFilter = "druid",
+                spellLevel = 0,
+                grantsFreeCast = false
+            )
+        }
         if (paladinLvlForSmite >= 2) {
             addChoiceSlot(
                 slotId = "class:paladin:smite:divine-smite",

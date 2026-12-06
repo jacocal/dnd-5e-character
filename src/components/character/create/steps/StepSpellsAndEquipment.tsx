@@ -165,8 +165,19 @@ export default function StepSpellsAndEquipment({
 
     const getMatchingSpellsForGrantSlot = (slot: PreviewResolvedSheet["spellGrantSlots"][number]) => {
         const rawFilter = (slot.spellClassFilter || "").toLowerCase();
+        const classSchoolMaxMatch = rawFilter.match(/^([a-z,]+):school:([a-z,]+):maxlevel:(\d+)$/);
         return catalog.spells
             .filter((sp) => {
+                if (classSchoolMaxMatch) {
+                    const allowedClasses = classSchoolMaxMatch[1].split(",").map((c) => c.trim()).filter(Boolean);
+                    const allowedSchools = classSchoolMaxMatch[2].split(",").map((s) => s.trim()).filter(Boolean);
+                    const maxL = parseInt(classSchoolMaxMatch[3], 10) || 9;
+                    if (sp.level < 1 || sp.level > maxL) return false;
+                    const classOk = allowedClasses.includes("any") || sp.classes.some((c) => allowedClasses.includes(c.toLowerCase()));
+                    const spSchool = sp.school.toLowerCase();
+                    const schoolOk = allowedSchools.some((sch) => spSchool === sch || spSchool.startsWith(sch) || sch.startsWith(spSchool));
+                    return classOk && schoolOk;
+                }
                 // Level filter
                 if (rawFilter.includes(":anylvl:")) {
                     const maxL = parseInt(rawFilter.split(":anylvl:")[1] || "1", 10);

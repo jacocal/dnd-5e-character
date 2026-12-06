@@ -227,10 +227,29 @@ export function KmpAttacksList() {
         });
     };
 
+    const BONUS_ACTION_SMITE_IDS = new Set([
+        "rider-divine-smite",
+        "spell-divine-smite",
+        "spell-searing-smite",
+        "spell-thunderous-smite",
+        "spell-wrathful-smite",
+        "spell-shining-smite",
+        "spell-blinding-smite",
+        "spell-staggering-smite",
+        "spell-banishing-smite",
+        "spell-ensnaring-strike",
+        "spell-hail-of-thorns",
+        "spell-lightning-arrow"
+    ]);
+
     const handleToggleArmedRider = (riderId: string) => {
-        setArmedResourceRiderIds((prev) =>
-            prev.includes(riderId) ? prev.filter((id) => id !== riderId) : [...prev, riderId]
-        );
+        setArmedResourceRiderIds((prev) => {
+            if (prev.includes(riderId)) return prev.filter((id) => id !== riderId);
+            const next = BONUS_ACTION_SMITE_IDS.has(riderId)
+                ? prev.filter((id) => !BONUS_ACTION_SMITE_IDS.has(id))
+                : prev;
+            return [...next, riderId];
+        });
     };
 
     const toggleExpanded = (id: string) => {

@@ -113,6 +113,123 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
             out.push({ type: t, source: "Full of Stars (Starry Form)" });
         }
     }
+    const isAberrant6Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "sorcerer" &&
+            (c.level ?? 0) >= 6 &&
+            String(c.subclassId || "").toLowerCase().includes("aberrant")
+    );
+    if (isAberrant6Plus) {
+        out.push({ type: "psychic", source: "Psychic Defenses" });
+    }
+    const isDraconic6Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "sorcerer" &&
+            (c.level ?? 0) >= 6 &&
+            String(c.subclassId || "").toLowerCase().includes("draconic")
+    );
+    if (isDraconic6Plus) {
+        const dracRaw = String(
+            character?.proficiencies?.featureChoices?.["subclass:sorcerer-draconic:element:6"] || "draconic-elem:fire"
+        );
+        const dracType = dracRaw.replace(/^draconic-elem:/i, "").toLowerCase();
+        if (dracType) {
+            out.push({ type: dracType, source: "Elemental Affinity" });
+        }
+    }
+    const isLandDruid10Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "druid" &&
+            (c.level ?? 0) >= 10 &&
+            String(c.subclassId || "").toLowerCase().includes("land")
+    );
+    if (isLandDruid10Plus) {
+        const landRaw = String(
+            character?.proficiencies?.featureChoices?.["subclass:druid-land:terrain:3"] || "land-terrain-arid"
+        ).toLowerCase();
+        const landResMap: Record<string, string> = {
+            "land-terrain-arid": "fire",
+            "land-terrain-polar": "cold",
+            "land-terrain-temperate": "lightning",
+            "land-terrain-tropical": "poison"
+        };
+        const landType = landResMap[landRaw];
+        if (landType) {
+            out.push({ type: landType, source: "Nature's Ward" });
+        }
+    }
+    const isCelestial6Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "warlock" &&
+            (c.level ?? 0) >= 6 &&
+            String(c.subclassId || "").toLowerCase().includes("celestial")
+    );
+    if (isCelestial6Plus) {
+        out.push({ type: "radiant", source: "Radiant Soul" });
+    }
+    const isFiend10Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "warlock" &&
+            (c.level ?? 0) >= 10 &&
+            String(c.subclassId || "").toLowerCase().includes("fiend")
+    );
+    if (isFiend10Plus) {
+        const fiendRaw = String(character?.proficiencies?.featureChoices?.["subclass:warlock-fiend:resilience:10"] || "");
+        const fiendType = fiendRaw.replace(/^fiend-res:/i, "").toLowerCase();
+        if (fiendType) {
+            out.push({ type: fiendType, source: "Fiendish Resilience" });
+        }
+    }
+    const isGoo10Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "warlock" &&
+            (c.level ?? 0) >= 10 &&
+            (String(c.subclassId || "").toLowerCase().includes("greatoldone") ||
+                String(c.subclassId || "").toLowerCase().includes("great-old-one"))
+    );
+    if (isGoo10Plus) {
+        out.push({ type: "psychic", source: "Thought Shield" });
+    }
+    const isPsiWarrior10Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "fighter" &&
+            (c.level ?? 0) >= 10 &&
+            String(c.subclassId || "").toLowerCase().includes("psi")
+    );
+    if (isPsiWarrior10Plus) {
+        out.push({ type: "psychic", source: "Guarded Mind" });
+    }
+    const isSeaDruid10Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "druid" &&
+            (c.level ?? 0) >= 10 &&
+            String(c.subclassId || "").toLowerCase().includes("sea")
+    );
+    if (isSeaDruid10Plus) {
+        for (const t of ["cold", "lightning", "thunder"]) {
+            out.push({ type: t, source: "Stormborn" });
+        }
+    }
+    const isWarCleric17Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "cleric" &&
+            (c.level ?? 0) >= 17 &&
+            String(c.subclassId || "").toLowerCase().includes("war")
+    );
+    if (isWarCleric17Plus) {
+        for (const t of ["bludgeoning", "piercing", "slashing"]) {
+            out.push({ type: t, source: "Avatar of Battle" });
+        }
+    }
+    const isAbjurer14Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "wizard" &&
+            (c.level ?? 0) >= 14 &&
+            String(c.subclassId || "").toLowerCase().includes("abjur")
+    );
+    if (isAbjurer14Plus) {
+        out.push({ type: "spell damage", source: "Spell Resistance (Abjurer Lv 14+)" });
+    }
     const featIdsLower = (character?.feats || []).map((f: any) => String(f?.id || "").toLowerCase());
     if (featIdsLower.includes("boon-energy-resistance")) {
         const fc = character?.proficiencies?.featureChoices || {};
@@ -126,6 +243,12 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
     );
     if (isShadowyFormActive) {
         out.push({ type: "all (except psychic & radiant)", source: "Shadowy Form (Night Spirit)" });
+    }
+    const isSuperiorDefenseActive = (character?.activeModifiers || []).some(
+        (am: any) => String(am?.sourceId || "").toLowerCase() === "superior-defense"
+    );
+    if (isSuperiorDefenseActive) {
+        out.push({ type: "all (except force)", source: "Superior Defense (Monk Lv 18+)" });
     }
     const equippedInv = character?.inventory || [];
     for (const inv of equippedInv) {
@@ -200,12 +323,16 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
 
     const autoResistances = getAutomaticResistances(character, state?.resolvedConditions || []);
     const autoImmunities = getAutomaticImmunities(character);
+    const conditionImmunities: string[] = Array.isArray(combatStats?.conditionImmunities)
+        ? combatStats.conditionImmunities
+        : [];
     const customResistances: string[] = Array.isArray(character.resistances) ? character.resistances : [];
     const customImmunities: string[] = Array.isArray(character.immunities) ? character.immunities : [];
     const customVulnerabilities: string[] = Array.isArray(character.vulnerabilities) ? character.vulnerabilities : [];
     const hasAnyDefenses =
         autoResistances.length > 0 ||
         autoImmunities.length > 0 ||
+        conditionImmunities.length > 0 ||
         customResistances.length > 0 ||
         customImmunities.length > 0 ||
         customVulnerabilities.length > 0;
@@ -216,23 +343,15 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
     const passiveInsight = skills.find((s: any) => s.key === "insight")?.passive ?? 10;
     const passiveInvestigation = skills.find((s: any) => s.key === "investigation")?.passive ?? 10;
     const darkvision = combatStats?.darkvision ?? 0;
+    const climbSpeed = combatStats?.climbSpeed ?? 0;
+    const swimSpeed = combatStats?.swimSpeed ?? 0;
+    const flySpeed = combatStats?.flySpeed ?? 0;
+    const blindsight = combatStats?.blindsight ?? 0;
+    const truesight = combatStats?.truesight ?? 0;
     const extraAttacks = combatStats?.extraAttacks ?? 1;
 
-    const hasTruesight = (character?.feats || []).some(
-        (f: any) => String(f?.id || "").toLowerCase() === "boon-truesight"
-    );
-    const hasBlindsight =
-        (character?.feats || []).some((f: any) =>
-            ["skulker", "fighting-style-blind-fighting"].includes(String(f?.id || "").toLowerCase())
-        ) ||
-        Object.values(character?.proficiencies?.featureChoices || {}).some(
-            (v: any) => String(v || "").toLowerCase() === "fs-blind-fighting"
-        );
     const hasTremorsense = (character?.activeModifiers || []).some(
         (am: any) => String(am?.sourceId || "").toLowerCase() === "stonecunning"
-    );
-    const hasFlySpeed = (character?.activeModifiers || []).some(
-        (am: any) => String(am?.sourceId || "").toLowerCase() === "draconic-flight"
     );
 
     const showDefenseEditor = editingDefenses || editMode;
@@ -430,7 +549,7 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                     </div>
 
                     {/* Special Senses & Movement Chips */}
-                    {(darkvision > 0 || hasTruesight || hasBlindsight || hasTremorsense || hasFlySpeed) && (
+                    {(darkvision > 0 || truesight > 0 || blindsight > 0 || hasTremorsense || climbSpeed > 0 || swimSpeed > 0 || flySpeed > 0) && (
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
                             {darkvision > 0 && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-muted/60 border border-border/80 text-[10px] font-medium text-muted-foreground">
@@ -440,14 +559,14 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                                     </strong>
                                 </span>
                             )}
-                            {hasTruesight && (
+                            {truesight > 0 && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/25 text-[10px] font-semibold text-purple-700 dark:text-purple-300">
-                                    <Eye className="w-3 h-3" /> Truesight 60 ft
+                                    <Eye className="w-3 h-3" /> Truesight {truesight} ft
                                 </span>
                             )}
-                            {hasBlindsight && (
+                            {blindsight > 0 && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-                                    <Eye className="w-3 h-3" /> Blindsight 10 ft
+                                    <Eye className="w-3 h-3" /> Blindsight {blindsight} ft
                                 </span>
                             )}
                             {hasTremorsense && (
@@ -455,9 +574,19 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                                     <Eye className="w-3 h-3" /> Tremorsense 60 ft
                                 </span>
                             )}
-                            {hasFlySpeed && (
+                            {climbSpeed > 0 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-500/10 border border-stone-500/25 text-[10px] font-semibold text-stone-700 dark:text-stone-300">
+                                    Climb {climbSpeed} ft
+                                </span>
+                            )}
+                            {swimSpeed > 0 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-500/25 text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
+                                    Swim {swimSpeed} ft
+                                </span>
+                            )}
+                            {flySpeed > 0 && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                                    Fly {speed} ft
+                                    Fly {flySpeed} ft
                                 </span>
                             )}
                         </div>
@@ -508,6 +637,16 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                                     >
                                         <span className="text-[9px] uppercase opacity-75">Imm</span>
                                         {im.type}
+                                    </span>
+                                ))}
+                                {conditionImmunities.map((cond) => (
+                                    <span
+                                        key={`cond-imm-${cond}`}
+                                        title={`Automatic Condition Immunity (${cond})`}
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold capitalize bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/25"
+                                    >
+                                        <span className="text-[9px] uppercase opacity-75">Cond Imm</span>
+                                        {cond}
                                     </span>
                                 ))}
                                 {customResistances.map((t) => (

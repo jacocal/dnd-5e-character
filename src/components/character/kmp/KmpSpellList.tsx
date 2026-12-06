@@ -692,12 +692,40 @@ export function KmpSpellList() {
                                         const isEditing = editingGrantSlotId === slot.slotId || !boundSpell;
                                         const rawFilter = (slot.spellClassFilter || "any").trim().toLowerCase();
                                         const isFixedGrant = rawFilter.startsWith("fixed:");
+                                        const classSchoolMaxMatch = rawFilter.match(/^([a-z,]+):school:([a-z,]+):maxlevel:(\d+)$/);
                                         const maxLevelMatch = rawFilter.match(/^([a-z,]+):(maxlevel|anylvl):(\d+)$/);
 
                                         const eligibleChoices = allCatalogSpells
                                             .filter((sp: any) => {
                                                 if (isFixedGrant) {
                                                     return sp.id === rawFilter.slice("fixed:".length);
+                                                }
+                                                if (classSchoolMaxMatch) {
+                                                    const allowedClasses = classSchoolMaxMatch[1]
+                                                        .split(",")
+                                                        .map((c: string) => c.trim())
+                                                        .filter(Boolean);
+                                                    const allowedSchools = classSchoolMaxMatch[2]
+                                                        .split(",")
+                                                        .map((s: string) => s.trim())
+                                                        .filter(Boolean);
+                                                    const maxLvl = parseInt(classSchoolMaxMatch[3], 10) || 9;
+                                                    if (sp.level < 1 || sp.level > maxLvl) return false;
+                                                    const classOk =
+                                                        allowedClasses.includes("any") ||
+                                                        (sp.classes || []).some((c: string) =>
+                                                            allowedClasses.includes(c.toLowerCase())
+                                                        );
+                                                    if (!classOk) return false;
+                                                    const spSchool = (sp.school || "").toLowerCase();
+                                                    const spFull = getSchoolName(sp.school || "").toLowerCase();
+                                                    return allowedSchools.some(
+                                                        (sch: string) =>
+                                                            spSchool === sch ||
+                                                            spFull === sch ||
+                                                            spFull.startsWith(sch) ||
+                                                            sch.startsWith(spSchool)
+                                                    );
                                                 }
                                                 if (maxLevelMatch) {
                                                     const allowedClasses = maxLevelMatch[1]

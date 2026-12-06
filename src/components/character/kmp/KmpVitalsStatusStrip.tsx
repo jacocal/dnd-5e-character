@@ -113,6 +113,9 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
     const acBreakdown: string = combatStats?.armorClassBreakdown || `AC ${ac}`;
     const initiative: number = combatStats?.initiative ?? 0;
     const speed: number = combatStats?.speed ?? 30;
+    const climbSpeed: number = combatStats?.climbSpeed ?? 0;
+    const swimSpeed: number = combatStats?.swimSpeed ?? 0;
+    const flySpeed: number = combatStats?.flySpeed ?? 0;
     const inspiration: boolean = !!character.inspiration;
     const exhaustion: number = character.exhaustion ?? 0;
     const deathSaveSuccess: number = character.deathSaveSuccess ?? 0;
@@ -895,16 +898,26 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
                                 </span>
                             </button>
 
-                            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-muted/50 border border-border">
+                            <div
+                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-muted/50 border border-border"
+                                title={[
+                                    `Walk ${speed} ft`,
+                                    climbSpeed > 0 ? `Climb ${climbSpeed} ft` : null,
+                                    swimSpeed > 0 ? `Swim ${swimSpeed} ft` : null,
+                                    flySpeed > 0 ? `Fly ${flySpeed} ft` : null
+                                ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                            >
                                 <Footprints className="w-3.5 h-3.5 text-muted-foreground" />
                                 <span className="font-display text-base font-bold tabular-nums text-foreground leading-none">
                                     {speed}
                                 </span>
                                 <span className="text-[10px] text-muted-foreground">ft</span>
-                                {isDraconicFlightActive && (
+                                {(flySpeed > 0 || isDraconicFlightActive) && (
                                     <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
                                         <Wind className="w-3 h-3" />
-                                        Fly
+                                        Fly {flySpeed > 0 ? flySpeed : speed}
                                     </span>
                                 )}
                             </div>

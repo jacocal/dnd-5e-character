@@ -17,6 +17,12 @@ data class ResolvedCombatStats(
     val passivePerception: Int = 10,
     val extraAttacks: Int = 1,
     val darkvision: Int = 0,
+    val climbSpeed: Int = 0,
+    val swimSpeed: Int = 0,
+    val flySpeed: Int = 0,
+    val blindsight: Int = 0,
+    val truesight: Int = 0,
+    val conditionImmunities: Array<String> = emptyArray(),
     val currentWeight: Double = 0.0,
     val maxCarryWeight: Double = 150.0
 )

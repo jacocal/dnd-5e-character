@@ -972,6 +972,10 @@
         {
           "name": "Extra Attack",
           "description": "Attack twice."
+        },
+        {
+          "name": "Tactical Shift",
+          "description": "Whenever you activate Second Wind with a Bonus Action, you can move up to half your Speed without provoking Opportunity Attacks."
         }
       ],
       "hasAsi": false,
@@ -1040,6 +1044,10 @@
         {
           "name": "Indomitable",
           "description": "Reroll a saving throw."
+        },
+        {
+          "name": "Tactical Master",
+          "description": "When you attack with a weapon whose mastery property you can use, you can replace that property with Push, Sap, or Slow for that attack."
         }
       ],
       "hasAsi": false,
@@ -1448,7 +1456,12 @@
       "level": 11,
       "proficiencyBonus": 4,
       "spellSlots": {},
-      "features": [],
+      "features": [
+        {
+          "name": "Improved Cunning Strike",
+          "description": "You can use up to two Cunning Strike effects when you deal Sneak Attack damage, paying the die cost for each effect."
+        }
+      ],
       "hasAsi": false,
       "cantripsKnown": 0,
       "spellsKnown": 0,
@@ -6465,8 +6478,8 @@
       "spellSlots": {},
       "features": [
         {
-          "name": "Remarkable Athlete",
-          "description": "Add half proficiency to Str/Dex/Con checks."
+          "name": "Additional Fighting Style",
+          "description": "You gain another Fighting Style feat of your choice."
         }
       ],
       "hasAsi": false,
@@ -6483,8 +6496,8 @@
       "spellSlots": {},
       "features": [
         {
-          "name": "Additional Fighting Style",
-          "description": "Learn a second Fighting Style."
+          "name": "Heroic Warrior",
+          "description": "During combat, you can give yourself Heroic Inspiration whenever you start your turn without it."
         }
       ],
       "hasAsi": false,
@@ -8409,6 +8422,10 @@
         {
           "name": "Wild Magic Surge",
           "description": "Random magical effects when casting."
+        },
+        {
+          "name": "Tides of Chaos",
+          "description": "Gain Advantage on one D20 Test (1/Long Rest, or immediately recharged whenever you trigger a Wild Magic Surge)."
         }
       ],
       "hasAsi": false,

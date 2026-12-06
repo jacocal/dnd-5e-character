@@ -1840,8 +1840,8 @@ class KoogCoPilotService(private val repo: EngineRepository) {
                     if (isLocalOllama) {
                         put("think", false)
                         put("options", buildJsonObject {
-                            put("num_ctx", 8192)
-                            put("num_predict", 450)
+                            put("num_ctx", 12288)
+                            put("num_predict", 2048)
                             put("temperature", 0.3)
                         })
                     }
@@ -2140,7 +2140,7 @@ STRICT GROUNDING RULES:
         config: LlmConnectionConfig,
         systemPrompt: String,
         messages: List<AgUiChatMessage>,
-        maxTokens: Int = 400
+        maxTokens: Int = 2048
     ): LlmCallResult {
         val cleanUrl = normalizeBaseUrl(config.baseUrl)
         return try {
@@ -2173,7 +2173,7 @@ STRICT GROUNDING RULES:
                         if (!isCloud) {
                             put("think", false)
                             put("options", buildJsonObject {
-                                put("num_ctx", 8192)
+                                put("num_ctx", 12288)
                                 put("num_predict", maxTokens)
                                 put("temperature", 0.35)
                             })
@@ -2289,7 +2289,7 @@ STRICT GROUNDING RULES:
                     if (config.apiKey.isNullOrBlank()) return LlmCallResult(error = "No Anthropic API key configured.")
                     val reqBody = buildJsonObject {
                         put("model", config.model.ifBlank { "claude-3-7-sonnet-latest" })
-                        put("max_tokens", max(1024, maxTokens))
+                        put("max_tokens", max(2048, maxTokens))
                         put("system", systemPrompt)
                         put("messages", buildJsonArray {
                             messages.forEach { m ->
@@ -2493,7 +2493,7 @@ STRICT GROUNDING RULES:
                 "party_summary" -> {
                     val summaryJson = runDmNamedTool("inspect_party_summary", buildJsonObject {})
                     val sysPrompt = buildDmSystemPrompt(partyBrief, avgPartyLevel, allowToolCalling = false, toolContext = summaryJson)
-                    llmResult = tryCallLlm(request.llmConfig, sysPrompt, request.messages, maxTokens = 550)
+                    llmResult = tryCallLlm(request.llmConfig, sysPrompt, request.messages, maxTokens = 2048)
                     if (llmResult.text == null) {
                         llmResult = LlmCallResult(text = buildDeterministicPartySummaryMarkdown(players, avgPartyLevel, llmResult.error))
                     }
@@ -2531,7 +2531,7 @@ STRICT GROUNDING RULES:
                 }
                 else -> {
                     val sysPrompt = buildDmSystemPrompt(partyBrief, avgPartyLevel, allowToolCalling = false)
-                    llmResult = tryCallLlm(request.llmConfig, sysPrompt, request.messages, maxTokens = 550)
+                    llmResult = tryCallLlm(request.llmConfig, sysPrompt, request.messages, maxTokens = 2048)
                 }
             }
         } else if (supportsNativeTools) {
@@ -2546,7 +2546,7 @@ STRICT GROUNDING RULES:
             )
         } else {
             val dmSysPrompt = buildDmSystemPrompt(partyBrief, avgPartyLevel, allowToolCalling = false)
-            llmResult = tryCallLlm(request.llmConfig, dmSysPrompt, request.messages, maxTokens = 550)
+            llmResult = tryCallLlm(request.llmConfig, dmSysPrompt, request.messages, maxTokens = 2048)
         }
 
         // Offline fallback if LLM failed and no tools ran yet
@@ -2859,7 +2859,7 @@ Make every item genuinely functional via modifiers and mechanics (not just empty
             request.llmConfig,
             dmForgePrompt,
             listOf(AgUiChatMessage(role = "user", content = themePrompt)),
-            maxTokens = 2400
+            maxTokens = 4096
         )
         val parsedItems = rawLlmRes.text?.let { extractItemsFromLlmResponse(it) }?.takeIf { it.isNotEmpty() }
         val usedLlm = parsedItems != null
