@@ -43,6 +43,8 @@ export interface RollRequestPayload {
     targetAcOrDc?: number | null;
     smiteSlotLevel?: number | null;
     smiteVsUndeadOrFiend?: boolean;
+    cunningStrikeIds?: string[];
+    transmutedElement?: string | null;
     label?: string;
 }
 
@@ -78,6 +80,8 @@ export function ActionRollComposer({
     const [addSpellModToDmg, setAddSpellModToDmg] = useState(false);
     const [smiteSlotLevel, setSmiteSlotLevel] = useState<number | null>(null);
     const [smiteVsUndeadOrFiend, setSmiteVsUndeadOrFiend] = useState(false);
+    const [cunningStrikeIds, setCunningStrikeIds] = useState<string[]>([]);
+    const [transmutedElement, setTransmutedElement] = useState<string>("fire");
     const [targetAcOrDc, setTargetAcOrDc] = useState<string>("");
     const [physD20First, setPhysD20First] = useState<string>("15");
     const [physD20Second, setPhysD20Second] = useState<string>("12");
@@ -128,6 +132,8 @@ export function ActionRollComposer({
         setAddSpellModToDmg(initialRequest.addSpellcastingModToDamage || false);
         setSmiteSlotLevel(initialRequest.smiteSlotLevel ?? null);
         setSmiteVsUndeadOrFiend(initialRequest.smiteVsUndeadOrFiend || false);
+        setCunningStrikeIds(initialRequest.cunningStrikeIds || []);
+        setTransmutedElement(initialRequest.transmutedElement || "fire");
         if (initialRequest.rollType === "custom_dice" && initialRequest.targetId) {
             setCustomDiceFormula(initialRequest.targetId);
         }
@@ -214,6 +220,8 @@ export function ActionRollComposer({
                 addSpellcastingModToDamage: addSpellModToDmg,
                 smiteSlotLevel,
                 smiteVsUndeadOrFiend,
+                cunningStrikeIds: selectedRiderIds.includes("rider-sneak-attack") ? cunningStrikeIds : [],
+                transmutedElement: selectedRiderIds.includes("mm-transmuted") ? transmutedElement : null,
                 targetAcOrDc: parsedTarget
             });
             if (concentrationRequiredDc && onDismissConcentrationPrompt) {
@@ -506,20 +514,40 @@ export function ActionRollComposer({
                             <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto pr-1">
                                 {eligibleRiders.map((rider: any) => {
                                     const isChecked = selectedRiderIds.includes(rider.id);
+                                    const rIdLower = String(rider.id || "").toLowerCase();
+                                    const requiredResCost =
+                                        rIdLower === "mm-quickened" || rIdLower === "mm-heightened" ? 2 : 1;
+                                    const trackedRes = rider.consumesResourceId
+                                        ? (sheet?.trackedResources || []).find(
+                                              (tr: any) =>
+                                                  String(tr.resource?.id || "").toLowerCase() ===
+                                                  String(rider.consumesResourceId).toLowerCase()
+                                          )
+                                        : null;
+                                    const remRes = trackedRes
+                                        ? Math.max(0, (trackedRes.max ?? 0) - (trackedRes.used ?? 0))
+                                        : 99;
+                                    const isResourceBlocked =
+                                        !isChecked && !!rider.consumesResourceId && remRes < requiredResCost;
                                     return (
                                         <label
                                             key={rider.id}
                                             className={cn(
-                                                "p-2.5 rounded-lg border cursor-pointer select-none transition-all flex items-center justify-between gap-2",
-                                                isChecked
-                                                    ? "bg-amber-950/40 border-amber-500/60 text-amber-100"
-                                                    : "bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700"
+                                                "p-2.5 rounded-lg border select-none transition-all flex items-center justify-between gap-2",
+                                                isResourceBlocked
+                                                    ? "opacity-45 cursor-not-allowed bg-slate-950 border-slate-800 text-slate-500"
+                                                    : isChecked
+                                                      ? "cursor-pointer bg-amber-950/40 border-amber-500/60 text-amber-100"
+                                                      : "cursor-pointer bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700"
                                             )}
                                         >
                                             <div className="flex items-center gap-2.5 min-w-0">
                                                 <Checkbox
                                                     checked={isChecked}
-                                                    onCheckedChange={() => toggleRider(rider.id)}
+                                                    disabled={isResourceBlocked}
+                                                    onCheckedChange={() => {
+                                                        if (!isResourceBlocked) toggleRider(rider.id);
+                                                    }}
                                                     className="border-slate-600 data-[state=checked]:bg-amber-500 shrink-0"
                                                 />
                                                 <div className="min-w-0">
@@ -653,6 +681,112 @@ export function ActionRollComposer({
                                     </div>
                                 );
                             })()}
+
+                            {/* Rogue 2024 Cunning Strike (Lv 5+) & Devious Strikes (Lv 14+) Sneak Attack Die Trade-Off */}
+                            {effectiveRollType === "weapon_attack" &&
+                                selectedRiderIds.includes("rider-sneak-attack") &&
+                                (() => {
+                                    const rogueLvl =
+                                        (sheet?.character?.classes || []).find(
+                                            (c: any) => String(c.classId).toLowerCase() === "rogue"
+                                        )?.level || 0;
+                                    if (rogueLvl < 5) return null;
+                                    const baseSneakDice = Math.max(1, Math.ceil(rogueLvl / 2));
+                                    const maxEffects = rogueLvl >= 11 ? 2 : 1;
+                                    const pb = sheet?.combatStats?.proficiencyBonus ?? 2;
+                                    const dexMod =
+                                        (sheet?.abilityScores || []).find(
+                                            (a: any) => String(a.ability).toLowerCase() === "dex"
+                                        )?.modifier ?? 0;
+                                    const csDc = 8 + pb + dexMod;
+                                    const csOptions = [
+                                        { id: "cunning-trip", label: "Trip (DEX Prone)", cost: 1, minLvl: 5 },
+                                        { id: "cunning-poison", label: "Poison (CON)", cost: 1, minLvl: 5 },
+                                        { id: "cunning-withdraw", label: "Withdraw (½ Speed)", cost: 1, minLvl: 5 },
+                                        { id: "devious-daze", label: "Daze (CON)", cost: 2, minLvl: 14 },
+                                        { id: "devious-obscure", label: "Obscure (DEX Blind)", cost: 3, minLvl: 14 },
+                                        { id: "devious-knock-out", label: "Knock Out (CON)", cost: 6, minLvl: 14 }
+                                    ].filter((o) => rogueLvl >= o.minLvl);
+
+                                    const tradedDice = cunningStrikeIds.reduce((sum, id) => {
+                                        const opt = csOptions.find((o) => o.id === id);
+                                        return sum + (opt ? opt.cost : 0);
+                                    }, 0);
+                                    const remDice = Math.max(0, baseSneakDice - tradedDice);
+
+                                    return (
+                                        <div className="p-2.5 rounded-lg bg-rose-950/30 border border-rose-500/40 space-y-2 mt-2">
+                                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                <span className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
+                                                    Cunning Strike (DC {csDc} • Max {maxEffects} effect{maxEffects > 1 ? "s" : ""})
+                                                </span>
+                                                <span className="text-[10px] font-mono text-rose-200">
+                                                    Sneak Attack: {baseSneakDice}d6 →{" "}
+                                                    <strong className="text-amber-300">{remDice}d6</strong>
+                                                </span>
+                                            </div>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {csOptions.map((opt) => {
+                                                    const isSelected = cunningStrikeIds.includes(opt.id);
+                                                    const disabled =
+                                                        !isSelected &&
+                                                        (cunningStrikeIds.length >= maxEffects ||
+                                                            tradedDice + opt.cost > baseSneakDice);
+                                                    return (
+                                                        <button
+                                                            key={opt.id}
+                                                            type="button"
+                                                            disabled={disabled}
+                                                            onClick={() =>
+                                                                setCunningStrikeIds((prev) =>
+                                                                    prev.includes(opt.id)
+                                                                        ? prev.filter((x) => x !== opt.id)
+                                                                        : [...prev, opt.id]
+                                                                )
+                                                            }
+                                                            className={cn(
+                                                                "px-2 py-1 rounded text-[10px] font-mono border transition-all",
+                                                                disabled
+                                                                    ? "opacity-35 cursor-not-allowed bg-slate-950 border-slate-800 text-slate-500"
+                                                                    : isSelected
+                                                                      ? "bg-rose-600 border-rose-400 text-white font-bold"
+                                                                      : "bg-slate-950 border-slate-700 text-slate-300 hover:border-rose-500/60"
+                                                            )}
+                                                        >
+                                                            {opt.label} (-{opt.cost}d6)
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    );
+                                })()}
+
+                            {/* Sorcerer Transmuted Spell Element Selector */}
+                            {effectiveRollType === "spell" && selectedRiderIds.includes("mm-transmuted") && (
+                                <div className="p-2.5 rounded-lg bg-purple-950/35 border border-purple-500/40 space-y-1.5 mt-2">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-purple-300">
+                                        Transmuted Spell Element (1 SP)
+                                    </span>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {["acid", "cold", "fire", "lightning", "poison", "thunder"].map((elem) => (
+                                            <button
+                                                key={elem}
+                                                type="button"
+                                                onClick={() => setTransmutedElement(elem)}
+                                                className={cn(
+                                                    "px-2 py-0.5 rounded text-[10px] font-mono uppercase border transition-all",
+                                                    transmutedElement === elem
+                                                        ? "bg-purple-600 border-purple-400 text-white font-bold"
+                                                        : "bg-slate-950 border-slate-700 text-slate-300 hover:border-purple-500/60"
+                                                )}
+                                            >
+                                                {elem}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
 

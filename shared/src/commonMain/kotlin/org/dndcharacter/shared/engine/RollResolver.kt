@@ -246,7 +246,13 @@ object RollResolver {
             triggeredEffects.add("Brutal Strike (Barbarian Lv 9+): Forwent Reckless Attack Advantage to add extra Brutal Strike damage!")
         }
         val advGrantingRiders = selectedRiders.filter { r ->
-            r.grantsAdvantage && !(hasBrutalStrike && r.id.equals("rider-reckless", ignoreCase = true))
+            if (!r.grantsAdvantage) return@filter false
+            if (hasBrutalStrike && r.id.equals("rider-reckless", ignoreCase = true)) return@filter false
+            if (!r.consumesResourceId.isNullOrBlank()) {
+                val tr = sheet.trackedResources.find { it.resource.id.equals(r.consumesResourceId, ignoreCase = true) }
+                if (tr != null && (tr.max - tr.used) <= 0) return@filter false
+            }
+            true
         }
         val riderAdvMode = if (advGrantingRiders.isNotEmpty()) {
             val advRider = advGrantingRiders.first()
@@ -271,6 +277,14 @@ object RollResolver {
         val consumedD20Resources = mutableListOf<String>()
         for (rider in selectedRiders) {
             if (rider.appliesTo in allowedD20Applies) {
+                if (!rider.consumesResourceId.isNullOrBlank()) {
+                    val tr = sheet.trackedResources.find { it.resource.id.equals(rider.consumesResourceId, ignoreCase = true) }
+                    val already = consumedD20Resources.count { it.equals(rider.consumesResourceId, ignoreCase = true) }
+                    if (tr != null && (already + 1) > (tr.max - tr.used)) {
+                        triggeredEffects.add("Insufficient ${tr.resource.name} for ${rider.name} (0 remaining).")
+                        continue
+                    }
+                }
                 val diceStr = evaluateRiderDice(rider, char)
                 val spec = parseDice(diceStr)
                 val flat = evaluateRiderFlatBonus(rider, sheet)
@@ -405,6 +419,10 @@ object RollResolver {
                 val title = if (isConc) "Concentration Saving Throw (CON)" else "${targetAb.uppercase()} Saving Throw"
                 val hasWarCaster = isConc && (char.feats?.any { it.id.equals("war-caster", ignoreCase = true) } == true)
                 val hasEldritchMind = isConc && (char.proficiencies?.featureChoices?.values?.any { it == "inv-eldritch-mind" } == true)
+                val hasExtendedConcAdv = isConc && (char.activeModifiers?.any {
+                    it.sourceId.equals("extended-spell", ignoreCase = true) ||
+                        it.modifier.target.equals("extended_conc_adv", ignoreCase = true)
+                } == true)
                 val concAdv = when {
                     hasWarCaster -> {
                         triggeredEffects.add("War Caster (Feat): Automatic Advantage on Concentration Saving Throw!")
@@ -412,6 +430,10 @@ object RollResolver {
                     }
                     hasEldritchMind -> {
                         triggeredEffects.add("Eldritch Mind (Invocation): Automatic Advantage on Concentration Saving Throw!")
+                        "ADVANTAGE"
+                    }
+                    hasExtendedConcAdv -> {
+                        triggeredEffects.add("Metamagic — Extended Spell: Automatic Advantage on Concentration Saving Throw!")
                         "ADVANTAGE"
                     }
                     else -> "NORMAL"
@@ -566,6 +588,160 @@ object RollResolver {
                 } else "NORMAL"
                 val (condAtkAdv, condAtkDisadv) = resolveAttackConditionAdvDisadv()
                 val weaponAdv = combineAdvantage(request.advantageMode, armorDisadv, riderAdvMode, condAtkAdv, condAtkDisadv)
+
+                // 2024 PHB Monk Flurry of Blows (Lv 2+: 2 Strikes; Lv 10+ Heightened Focus: 3 Strikes; costs 1 Focus Point)
+                if (request.targetId.equals("monk-flurry-of-blows", ignoreCase = true)) {
+                    val monkLvl = char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: 2
+                    val strikeCount = if (monkLvl >= 10) 3 else 2
+                    val kiTracked = sheet.trackedResources.find { it.resource.id.equals("ki-points", ignoreCase = true) }
+                    val kiAvail = kiTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
+                    if (kiAvail < 1) {
+                        triggeredEffects.add("Insufficient Focus Points (0 remaining) for Flurry of Blows!")
+                        return RollOutcome(
+                            rollType = "weapon_attack",
+                            targetId = request.targetId,
+                            title = title,
+                            diceMode = request.diceMode,
+                            advantageMode = weaponAdv,
+                            isSuccess = false,
+                            triggeredEffects = triggeredEffects.toTypedArray(),
+                            detailedFormula = "0 Focus Points remaining",
+                            summary = "$title failed: 0 Focus Points remaining."
+                        )
+                    }
+
+                    val baseDiceStr = action?.baseDamageDice ?: "1d6"
+                    val baseSpec = parseDice(baseDiceStr) ?: DiceSpec(1, 6)
+                    val baseDmgType = action?.damageType ?: "bludgeoning"
+                    val baseFlat = action?.damageBonus ?: 0
+                    val damageParts = mutableListOf<DamageBreakdownPart>()
+                    val consumedResources = (consumedD20Resources + "ki-points").toMutableList()
+                    var kiSpentSoFar = 1
+                    val physD20Queue = ArrayDeque<Int>(request.physicalD20Rolls.toList())
+                    val allStrikeD20s = mutableListOf<Int>()
+                    val strikeSummaries = mutableListOf<String>()
+                    val appliedOnceRiders = mutableSetOf<String>()
+                    var hitCount = 0
+                    var anyCrit = false
+                    var firstD20: Int? = null
+                    var firstTotal: Int? = null
+
+                    for (s in 1..strikeCount) {
+                        val sliceSize = if (weaponAdv == "NORMAL") 1 else 2
+                        val strikePhysD20: Array<Int> = if (request.diceMode.equals("PHYSICAL", ignoreCase = true) && physD20Queue.isNotEmpty()) {
+                            val taken = mutableListOf<Int>()
+                            repeat(sliceSize) { physD20Queue.removeFirstOrNull()?.let { taken.add(it) } }
+                            taken.toTypedArray()
+                        } else emptyArray()
+                        val (sRolls, sD20) = rollD20(weaponAdv, request.diceMode, strikePhysD20, hasHalflingLucky, triggeredEffects, overrideNatural20 = (s == 1 && hasStrokeOfLuck))
+                        val sCrit = sD20 >= critThreshold
+                        val sFumble = sD20 == 1
+                        val sTotal = sD20 + hitMod + (if (s == 1) riderD20Bonus else 0)
+                        val sHit = when {
+                            sCrit -> true
+                            sFumble -> false
+                            request.targetAcOrDc != null -> sTotal >= request.targetAcOrDc
+                            else -> true
+                        }
+                        allStrikeD20s.add(sD20)
+                        if (sCrit) anyCrit = true
+                        if (s == 1) {
+                            firstD20 = sD20
+                            firstTotal = sTotal
+                        }
+                        if (sHit) {
+                            hitCount++
+                            val rolled = rollDice(baseSpec, sCrit && baseSpec.sides > 1, request.diceMode, physicalQueue, rerollOnes = hasTavernBrawler, triggeredEffects = triggeredEffects, rerollSourceLabel = "Tavern Brawler (Feat)").toTypedArray()
+                            val sub = (rolled.sum() + baseFlat).coerceAtLeast(0)
+                            val shownCount = if (sCrit && baseSpec.sides > 1) baseSpec.count * 2 else baseSpec.count
+                            damageParts.add(
+                                DamageBreakdownPart(
+                                    source = "Flurry Strike $s (${if (sCrit) "CRIT! $sTotal" else "Hit $sTotal"})",
+                                    diceFormula = "${shownCount}d${baseSpec.sides}${if (baseFlat != 0) (if (baseFlat > 0) "+$baseFlat" else "$baseFlat") else ""}",
+                                    rolledValues = rolled,
+                                    flatBonus = baseFlat,
+                                    subtotal = sub,
+                                    damageType = baseDmgType
+                                )
+                            )
+                            var strikeTotalDmg = sub
+                            for (rider in selectedRiders) {
+                                if (rider.appliesTo !in setOf("damage", "melee_damage", "attack_damage")) continue
+                                val rIdLower = rider.id.lowercase()
+                                val isOnce = rIdLower in setOf("rider-stunning-strike", "rider-hand-of-harm", "rider-celestial-revelation", "rider-giant-fire", "rider-giant-frost") ||
+                                    !rider.consumesResourceId.isNullOrBlank() ||
+                                    rider.name.contains("1/Turn", ignoreCase = true)
+                                if (isOnce && !appliedOnceRiders.add(rIdLower)) continue
+                                if (rider.consumesResourceId.equals("ki-points", ignoreCase = true) && kiSpentSoFar + 1 > kiAvail) {
+                                    triggeredEffects.add("Insufficient Focus Points for ${rider.name} (0 Focus left after Flurry).")
+                                    continue
+                                }
+                                if (rIdLower == "rider-stunning-strike") {
+                                    val wisMod = sheet.abilityScores.find { it.ability.equals("wis", ignoreCase = true) }?.modifier ?: 0
+                                    val stunDc = 8 + sheet.combatStats.proficiencyBonus + wisMod
+                                    triggeredEffects.add("Stunning Strike (1 Focus, 1/Turn): Target makes CON Save DC $stunDc — Fail: Stunned until start of your next turn; Success: Speed halved & next attack against target has Advantage!")
+                                    consumedResources.add("ki-points")
+                                    kiSpentSoFar++
+                                    continue
+                                }
+                                val rSpec = parseDice(evaluateRiderDice(rider, char))
+                                val rFlat = evaluateRiderFlatBonus(rider, sheet)
+                                val rRolls = if (rSpec != null) rollDice(rSpec, sCrit, request.diceMode, physicalQueue).toTypedArray() else emptyArray()
+                                val rSub = (rRolls.sum() + rFlat).coerceAtLeast(0)
+                                if (rSub > 0 || rSpec != null) {
+                                    damageParts.add(
+                                        DamageBreakdownPart(
+                                            source = "${rider.name} (Strike $s)",
+                                            diceFormula = listOfNotNull(
+                                                rSpec?.let { "${if (sCrit) it.count * 2 else it.count}d${it.sides}" },
+                                                if (rFlat != 0) (if (rFlat > 0) "+$rFlat" else "$rFlat") else null
+                                            ).joinToString(""),
+                                            rolledValues = rRolls,
+                                            flatBonus = rFlat,
+                                            subtotal = rSub,
+                                            damageType = rider.damageType?.takeIf { it != "weapon" } ?: baseDmgType
+                                        )
+                                    )
+                                    strikeTotalDmg += rSub
+                                }
+                                if (!rider.consumesResourceId.isNullOrBlank()) {
+                                    consumedResources.add(rider.consumesResourceId)
+                                    if (rider.consumesResourceId.equals("ki-points", ignoreCase = true)) kiSpentSoFar++
+                                }
+                            }
+                            strikeSummaries.add("Strike $s (${if (sCrit) "CRIT $sTotal" else "$sTotal"}): $strikeTotalDmg $baseDmgType")
+                        } else {
+                            strikeSummaries.add("Strike $s (MISS $sTotal)")
+                        }
+                    }
+
+                    val totalDamage = damageParts.sumOf { it.subtotal }
+                    val flurrySummary = "$hitCount/$strikeCount strikes hit • ${strikeSummaries.joinToString(" • ")}"
+                    triggeredEffects.add("Flurry of Blows (1 Focus Point${if (monkLvl >= 10) " • Heightened Focus" else ""}): $flurrySummary")
+                    return RollOutcome(
+                        rollType = "weapon_attack",
+                        targetId = request.targetId,
+                        title = title,
+                        diceMode = request.diceMode,
+                        advantageMode = weaponAdv,
+                        d20Rolls = allStrikeD20s.toTypedArray(),
+                        chosenD20 = firstD20,
+                        isCriticalHit = anyCrit,
+                        isCriticalFail = hitCount == 0 && allStrikeD20s.all { it == 1 },
+                        toHitOrCheckModifier = hitMod,
+                        riderCheckDiceTotal = riderD20Bonus,
+                        totalD20Result = firstTotal,
+                        targetAcOrDc = request.targetAcOrDc,
+                        isSuccess = hitCount > 0,
+                        damageParts = damageParts.toTypedArray(),
+                        totalDamage = totalDamage,
+                        consumedResourceIds = consumedResources.toTypedArray(),
+                        triggeredEffects = triggeredEffects.toTypedArray(),
+                        detailedFormula = "$flurrySummary | Total: $totalDamage",
+                        summary = "$title: $flurrySummary → $totalDamage damage"
+                    )
+                }
+
                 val (d20Rolls, chosenD20) = rollD20(weaponAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
                 val isCrit = chosenD20 >= critThreshold
                 if (isCrit && chosenD20 < 20) {
@@ -749,6 +925,29 @@ object RollResolver {
                         }
                         if (riderEligible) {
                             val rIdLower = rider.id.lowercase()
+                            if (rIdLower == "rider-stunning-strike") {
+                                val kiTracked = sheet.trackedResources.find { it.resource.id.equals("ki-points", ignoreCase = true) }
+                                val kiAvail = kiTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
+                                val kiAlreadyQueued = consumedResources.count { it.equals("ki-points", ignoreCase = true) }
+                                if (kiAlreadyQueued + 1 > kiAvail) {
+                                    triggeredEffects.add("Insufficient Focus Points for Stunning Strike (0 Focus remaining).")
+                                } else {
+                                    val wisMod = sheet.abilityScores.find { it.ability.equals("wis", ignoreCase = true) }?.modifier ?: 0
+                                    val stunDc = 8 + sheet.combatStats.proficiencyBonus + wisMod
+                                    triggeredEffects.add("Stunning Strike (1 Focus, 1/Turn): Target makes CON Save DC $stunDc — Fail: Stunned until start of your next turn; Success: Speed halved & next attack against target has Advantage!")
+                                    consumedResources.add("ki-points")
+                                }
+                                continue
+                            }
+                            if (!rider.consumesResourceId.isNullOrBlank()) {
+                                val resTracked = sheet.trackedResources.find { it.resource.id.equals(rider.consumesResourceId, ignoreCase = true) }
+                                val resAvail = resTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
+                                val resQueued = consumedResources.count { it.equals(rider.consumesResourceId, ignoreCase = true) }
+                                if (resQueued + 1 > resAvail) {
+                                    triggeredEffects.add("Insufficient ${resTracked?.resource?.name ?: rider.consumesResourceId} for ${rider.name} (0 left).")
+                                    continue
+                                }
+                            }
                             val isDivineSmiteRider = rIdLower == "rider-divine-smite" || rIdLower == "spell-divine-smite"
                             val isSmiteOrStrikeSpellRider = isDivineSmiteRider || rIdLower in setOf(
                                 "spell-searing-smite", "spell-thunderous-smite", "spell-wrathful-smite",
@@ -765,15 +964,52 @@ object RollResolver {
 
                             val rDiceStr = evaluateRiderDice(rider, char)
                             val rawRSpec = parseDice(rDiceStr)
-                            val rSpec = if (rawRSpec != null && (smiteUpcastExtraDice > 0 || undeadExtraDice > 0)) {
-                                DiceSpec(rawRSpec.count + smiteUpcastExtraDice + undeadExtraDice, rawRSpec.sides)
-                            } else rawRSpec
+
+                            // 2024 PHB Rogue Cunning Strike (Lv 5+, max 1; Lv 11+ max 2) & Devious Strikes (Lv 14+)
+                            var cunningTradedDice = 0
+                            val appliedCunningNames = mutableListOf<String>()
+                            if (rIdLower == "rider-sneak-attack" && rawRSpec != null && request.cunningStrikeIds.isNotEmpty()) {
+                                val rogueLvl = char.classes?.find { it.classId.equals("rogue", ignoreCase = true) }?.level ?: 0
+                                if (rogueLvl >= 5) {
+                                    val dexMod = sheet.abilityScores.find { it.ability.equals("dex", ignoreCase = true) }?.modifier ?: 0
+                                    val csDc = 8 + sheet.combatStats.proficiencyBonus + dexMod
+                                    val maxEffects = if (rogueLvl >= 11) 2 else 1
+                                    for (csId in request.cunningStrikeIds.map { it.lowercase() }.distinct()) {
+                                        if (appliedCunningNames.size >= maxEffects) break
+                                        val entry: Triple<Int, Int, Pair<String, String>>? = when (csId) {
+                                            "cunning-poison" -> Triple(1, 5, "Poison" to "CON Save DC $csDc or Poisoned for 1 min (save ends each turn)")
+                                            "cunning-trip" -> Triple(1, 5, "Trip" to "DEX Save DC $csDc or knocked Prone (Large or smaller)")
+                                            "cunning-withdraw" -> Triple(1, 5, "Withdraw" to "Move up to half your Speed without provoking Opportunity Attacks")
+                                            "devious-daze" -> Triple(2, 14, "Daze" to "CON Save DC $csDc or on next turn can only Move, take an Action, OR take a Bonus Action")
+                                            "devious-obscure" -> Triple(3, 14, "Obscure" to "DEX Save DC $csDc or Blinded until the end of its next turn")
+                                            "devious-knock-out" -> Triple(6, 14, "Knock Out" to "CON Save DC $csDc or Unconscious for 1 min (ends on damage or end-of-turn save)")
+                                            else -> null
+                                        }
+                                        if (entry != null && rogueLvl >= entry.second && cunningTradedDice + entry.first <= rawRSpec.count) {
+                                            cunningTradedDice += entry.first
+                                            appliedCunningNames.add("${entry.third.first} (-${entry.first}d6)")
+                                            triggeredEffects.add("Cunning Strike — ${entry.third.first} (-${entry.first}d6): ${entry.third.second}!")
+                                        }
+                                    }
+                                }
+                            }
+
+                            val rSpec = when {
+                                rawRSpec != null && cunningTradedDice > 0 -> {
+                                    val remDice = (rawRSpec.count - cunningTradedDice).coerceAtLeast(0)
+                                    if (remDice > 0) DiceSpec(remDice, rawRSpec.sides) else null
+                                }
+                                rawRSpec != null && (smiteUpcastExtraDice > 0 || undeadExtraDice > 0) ->
+                                    DiceSpec(rawRSpec.count + smiteUpcastExtraDice + undeadExtraDice, rawRSpec.sides)
+                                else -> rawRSpec
+                            }
                             val rFlat = evaluateRiderFlatBonus(rider, sheet)
                             val rRolls = if (rSpec != null) {
                                 rollDice(rSpec, isCrit, request.diceMode, physicalQueue).toTypedArray()
                             } else emptyArray()
                             val rSubtotal = (rRolls.sum() + rFlat).coerceAtLeast(0)
                             val displayRiderSource = when {
+                                appliedCunningNames.isNotEmpty() -> "Sneak Attack (${appliedCunningNames.joinToString(", ")})"
                                 isDivineSmiteRider && undeadExtraDice > 0 -> "Divine Smite (Lvl $effSmiteSlot vs Fiend/Undead)"
                                 isSmiteOrStrikeSpellRider && effSmiteSlot > baseSmiteSlot -> "${rider.name.substringBefore("(").trim()} (Lvl $effSmiteSlot)"
                                 else -> rider.name
@@ -1107,6 +1343,7 @@ object RollResolver {
 
                             // Apply eligible riders: per-hit riders (Hex, Conjure Minor Elementals, Bestow Curse) proc on EVERY hitting beam; 1/Turn riders proc ONLY on the first hitting beam!
                             for (rider in selectedRiders) {
+                                if (rider.id.startsWith("mm-", ignoreCase = true)) continue
                                 val riderEligible = when (rider.appliesTo) {
                                     "damage", "spell_damage" -> true
                                     "cantrip_damage" -> baseLevel == 0
@@ -1398,9 +1635,10 @@ object RollResolver {
                         )
                     }
 
-                    // Spell Damage Riders (only on hit/save/auto-hit; skip on missed spell attack)
+                    // Spell Damage Riders (only on hit/save/auto-hit; skip on missed spell attack & Metamagic handled below)
                     if (!isMissedAttack) {
                         for (rider in selectedRiders) {
+                            if (rider.id.startsWith("mm-", ignoreCase = true)) continue
                             val riderEligible = when (rider.appliesTo) {
                                 "damage", "spell_damage" -> true
                                 "cantrip_damage" -> baseLevel == 0
@@ -1433,6 +1671,95 @@ object RollResolver {
                                     consumedD20Resources.add(rider.consumesResourceId)
                                 }
                             }
+                        }
+                    }
+                }
+
+                // 2024 Sorcerer Metamagic Options (strict SP budget enforcement across all 10 options!)
+                val selectedMmRiders = selectedRiders.filter { it.id.startsWith("mm-", ignoreCase = true) }
+                if (selectedMmRiders.isNotEmpty()) {
+                    val spTracked = sheet.trackedResources.find { it.resource.id.equals("sorcery-points", ignoreCase = true) }
+                    val spAvail = spTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
+                    var spSpent = consumedD20Resources.count { it.equals("sorcery-points", ignoreCase = true) }
+                    val chaModSorc = max(1, sheet.abilityScores.find { it.ability.equals("cha", ignoreCase = true) }?.modifier ?: 1)
+                    val elementalTypes = setOf("acid", "cold", "fire", "lightning", "poison", "thunder", "elemental")
+
+                    for (mm in selectedMmRiders) {
+                        val mmId = mm.id.lowercase()
+                        if (mmId == "mm-seeking") continue // Already resolved & SP-counted in pre-roll d20 Adv loop
+                        val spCost = if (mmId == "mm-quickened" || mmId == "mm-heightened") 2 else 1
+                        if (spSpent + spCost > spAvail) {
+                            triggeredEffects.add("Insufficient Sorcery Points for ${mm.name} (requires $spCost SP, only ${(spAvail - spSpent).coerceAtLeast(0)} SP remaining).")
+                            continue
+                        }
+                        repeat(spCost) { consumedD20Resources.add("sorcery-points") }
+                        spSpent += spCost
+
+                        when (mmId) {
+                            "mm-transmuted" -> {
+                                val targetElem = (request.transmutedElement ?: "fire").lowercase()
+                                    .takeIf { it in setOf("acid", "cold", "fire", "lightning", "poison", "thunder") } ?: "fire"
+                                val elemLabel = targetElem.replaceFirstChar { it.uppercase() }
+                                var swappedAny = false
+                                for (i in damageParts.indices) {
+                                    if (damageParts[i].damageType.lowercase() in elementalTypes) {
+                                        damageParts[i] = damageParts[i].copy(damageType = targetElem)
+                                        swappedAny = true
+                                    }
+                                }
+                                triggeredEffects.add(
+                                    if (swappedAny) "Metamagic — Transmuted Spell (1 SP): Changed elemental damage type to $elemLabel!"
+                                    else "Metamagic — Transmuted Spell (1 SP): Selected $elemLabel damage."
+                                )
+                            }
+                            "mm-empowered" -> {
+                                if (request.diceMode.equals("SIMULATED", ignoreCase = true) && damageParts.isNotEmpty()) {
+                                    var rerollsLeft = chaModSorc
+                                    val rerollNotes = mutableListOf<String>()
+                                    for (i in damageParts.indices) {
+                                        if (rerollsLeft <= 0) break
+                                        val p = damageParts[i]
+                                        val pSpec = parseDice(p.diceFormula)
+                                        val sides = pSpec?.sides ?: continue
+                                        if (sides < 4 || p.rolledValues.isEmpty()) continue
+                                        val threshold = (sides / 2)
+                                        val mutableVals = p.rolledValues.copyOf()
+                                        val lowIndices = mutableVals.indices
+                                            .filter { mutableVals[it] <= threshold }
+                                            .sortedBy { mutableVals[it] }
+                                        var changed = false
+                                        for (idx in lowIndices) {
+                                            if (rerollsLeft <= 0) break
+                                            val oldV = mutableVals[idx]
+                                            val newV = Random.nextInt(1, sides + 1)
+                                            mutableVals[idx] = newV
+                                            rerollNotes.add("$oldV→$newV")
+                                            rerollsLeft--
+                                            changed = true
+                                        }
+                                        if (changed) {
+                                            damageParts[i] = p.copy(
+                                                rolledValues = mutableVals,
+                                                subtotal = (mutableVals.sum() + p.flatBonus).coerceAtLeast(0)
+                                            )
+                                        }
+                                    }
+                                    if (rerollNotes.isNotEmpty()) {
+                                        triggeredEffects.add("Metamagic — Empowered Spell (1 SP): Rerolled ${rerollNotes.size} lowest damage dice [${rerollNotes.joinToString(", ")}]!")
+                                    } else {
+                                        triggeredEffects.add("Metamagic — Empowered Spell (1 SP): Ready to reroll up to $chaModSorc damage dice (all rolls already above average).")
+                                    }
+                                } else {
+                                    triggeredEffects.add("Metamagic — Empowered Spell (1 SP): Reroll up to $chaModSorc spell damage dice and use the new rolls.")
+                                }
+                            }
+                            "mm-quickened" -> triggeredEffects.add("Metamagic — Quickened Spell (2 SP): Changed casting time to 1 Bonus Action (cannot expend another spell slot this turn).")
+                            "mm-twinned" -> triggeredEffects.add("Metamagic — Twinned Spell (1 SP): Spell targets +1 additional creature!")
+                            "mm-heightened" -> triggeredEffects.add("Metamagic — Heightened Spell (2 SP): Chosen target has Disadvantage on saving throws against this spell!")
+                            "mm-subtle" -> triggeredEffects.add("Metamagic — Subtle Spell (1 SP): Cast without Verbal, Somatic, or Material components.")
+                            "mm-careful" -> triggeredEffects.add("Metamagic — Careful Spell (1 SP): Up to $chaModSorc chosen allies automatically succeed on the save and take 0 damage (2024 PHB)!")
+                            "mm-distant" -> triggeredEffects.add("Metamagic — Distant Spell (1 SP): Doubled spell range (or Touch → 30 ft.)!")
+                            "mm-extended" -> triggeredEffects.add("Metamagic — Extended Spell (1 SP): Doubled spell duration${if (resolvedConcentration) " & granted Advantage on Concentration CON saves!" else "!"}")
                         }
                     }
                 }
@@ -1972,6 +2299,25 @@ object RollResolver {
                 val consumedResources = mutableListOf<String>()
                 if (request.targetId == "species-breath-weapon") consumedResources.add("breath-weapon")
                 if (request.targetId == "species-healing-hands") consumedResources.add("healing-hands")
+                if (request.targetId == "monk-deflect-redirect") {
+                    val kiTracked = sheet.trackedResources.find { it.resource.id.equals("ki-points", ignoreCase = true) }
+                    val kiAvail = kiTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
+                    if (kiAvail < 1) {
+                        triggeredEffects.add("Insufficient Focus Points (0 remaining) for Deflect Redirect!")
+                        return RollOutcome(
+                            rollType = "feature",
+                            targetId = request.targetId,
+                            title = title,
+                            diceMode = request.diceMode,
+                            advantageMode = effectiveAdvantage,
+                            isSuccess = false,
+                            triggeredEffects = triggeredEffects.toTypedArray(),
+                            detailedFormula = "0 Focus Points remaining",
+                            summary = "$title failed: 0 Focus Points remaining."
+                        )
+                    }
+                    consumedResources.add("ki-points")
+                }
 
                 if (!action?.baseDamageDice.isNullOrBlank()) {
                     val spec = parseDice(action!!.baseDamageDice)
@@ -1990,7 +2336,11 @@ object RollResolver {
                                 damageType = dType
                             )
                         )
-                        if (action.saveAbility != null && action.saveDC != null) {
+                        if (request.targetId == "monk-deflect-attacks") {
+                            val dexMod = sheet.abilityScores.find { it.ability.equals("dex", ignoreCase = true) }?.modifier ?: 0
+                            val deflectDc = 8 + sheet.combatStats.proficiencyBonus + dexMod
+                            triggeredEffects.add("$title (0 Focus): Reduced incoming attack damage by $sub ([${rolled.joinToString("+")}] + $flat)! If reduced to 0, spend 1 Focus for Deflect Redirect (DEX Save DC $deflectDc).")
+                        } else if (action.saveAbility != null && action.saveDC != null) {
                             triggeredEffects.add("$title: Target makes DC ${action.saveDC} ${action.saveAbility} Save (${if (action.saveHalfDamage) "half on success" else "negates on success"}). Rolled $sub $dType damage!")
                         }
                     }

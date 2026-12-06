@@ -157,7 +157,9 @@ data class RollRequest(
     val addSpellcastingModToDamage: Boolean = false,
     val targetAcOrDc: Int? = null,
     val smiteSlotLevel: Int? = null,
-    val smiteVsUndeadOrFiend: Boolean = false
+    val smiteVsUndeadOrFiend: Boolean = false,
+    val cunningStrikeIds: Array<String> = emptyArray(),
+    val transmutedElement: String? = null
 )
 
 @Serializable

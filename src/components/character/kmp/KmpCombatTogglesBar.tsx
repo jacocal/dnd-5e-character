@@ -20,6 +20,8 @@ const ATTACK_RIDER_APPLIES = new Set([
     "heavy_weapon_damage",
     "attack_damage",
     "spell_damage",
+    "spell_cast",
+    "spell_save",
     "cantrip_damage",
     "melee_attack",
     "attack_roll",
@@ -91,7 +93,12 @@ export function getRemainingUsesForRider(rider: any, state: any): number {
             (r: any) => String(r.resource?.id || "").toLowerCase() === String(rider.consumesResourceId).toLowerCase()
         );
         if (!tracked) return 0;
-        return Math.max(0, (tracked.max ?? 0) - (tracked.used ?? 0));
+        const rem = Math.max(0, (tracked.max ?? 0) - (tracked.used ?? 0));
+        const rId = String(rider.id || "").toLowerCase();
+        if ((rId === "mm-quickened" || rId === "mm-heightened") && rem < 2) {
+            return 0;
+        }
+        return rem;
     }
 
     const spellSlots = state?.resolvedSpellSlots;

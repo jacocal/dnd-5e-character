@@ -475,7 +475,11 @@ export function KmpCharacterProvider({
                     isRitualCast: request.isRitualCast || false,
                     useFreeCast: request.useFreeCast || false,
                     addSpellcastingModToDamage: request.addSpellcastingModToDamage || false,
-                    targetAcOrDc: request.targetAcOrDc ?? null
+                    targetAcOrDc: request.targetAcOrDc ?? null,
+                    smiteSlotLevel: request.smiteSlotLevel ?? null,
+                    smiteVsUndeadOrFiend: request.smiteVsUndeadOrFiend || false,
+                    cunningStrikeIds: request.cunningStrikeIds || [],
+                    transmutedElement: request.transmutedElement ?? null
                 }
             });
         },
@@ -501,7 +505,11 @@ export function KmpCharacterProvider({
                     isRitualCast: request.isRitualCast || false,
                     useFreeCast: request.useFreeCast || false,
                     addSpellcastingModToDamage: request.addSpellcastingModToDamage || false,
-                    targetAcOrDc: request.targetAcOrDc ?? null
+                    targetAcOrDc: request.targetAcOrDc ?? null,
+                    smiteSlotLevel: request.smiteSlotLevel ?? null,
+                    smiteVsUndeadOrFiend: request.smiteVsUndeadOrFiend || false,
+                    cunningStrikeIds: request.cunningStrikeIds || [],
+                    transmutedElement: request.transmutedElement ?? null
                 }
             });
             if (result?.lastRollOutcome) {
@@ -542,6 +550,10 @@ export function KmpCharacterProvider({
             // Resources & Active Effects
             useResource: (resourceId: string, amount?: number) =>
                 dispatchCommand({ type: "USE_RESOURCE", targetId: resourceId, amount: amount ?? null }),
+            useFocusAction: (action: "patient-defense" | "step-of-the-wind") =>
+                dispatchCommand({ type: "USE_RESOURCE", targetId: "ki-points", textValue: action }),
+            convertSorceryPoints: (direction: "to_slot" | "to_sp", slotLevel: number) =>
+                dispatchCommand({ type: "CONVERT_SORCERY_POINTS", textValue: direction, intValue: slotLevel }),
             updateResource: (resourceId: string, newUsed: number) => {
                 const current = (sheet?.trackedResources || []).find((r: any) => r.resource.id === resourceId);
                 if (!current) return;

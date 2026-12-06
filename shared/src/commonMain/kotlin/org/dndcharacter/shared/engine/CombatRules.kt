@@ -727,8 +727,50 @@ internal object CombatRules {
             val pDie = if (druidLvl >= 15) "2d8" else "1d8"
             riders.add(CombatRider("druid-primal-strike", "Elemental Fury: Primal Strike (+$pDie Elemental)", "Class: Druid", dice = pDie, damageType = "fire", appliesTo = "weapon_damage"))
         }
+        val monkLvlForRiders = char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: 0
+        if (monkLvlForRiders >= 5) {
+            val pbForRiders = Leveling.calculateProficiencyBonus(char.level.coerceAtLeast(1))
+            val wisModForRiders = floor((char.wis - 10) / 2.0).toInt()
+            val stunDc = 8 + pbForRiders + wisModForRiders
+            riders.add(
+                CombatRider(
+                    id = "rider-stunning-strike",
+                    name = "Stunning Strike (1 Focus • CON DC $stunDc, 1/Turn)",
+                    source = "Class: Monk",
+                    appliesTo = "melee_damage",
+                    consumesResourceId = "ki-points"
+                )
+            )
+        }
+        if (activeChosenFeatureIds.contains("mm-empowered")) {
+            riders.add(CombatRider("mm-empowered", "Metamagic: Empowered Spell (1 SP • Reroll Lowest Dice)", "Class: Sorcerer", appliesTo = "spell_damage", consumesResourceId = "sorcery-points"))
+        }
+        if (activeChosenFeatureIds.contains("mm-quickened")) {
+            riders.add(CombatRider("mm-quickened", "Metamagic: Quickened Spell (2 SP • Bonus Action)", "Class: Sorcerer", appliesTo = "spell_cast", consumesResourceId = "sorcery-points"))
+        }
+        if (activeChosenFeatureIds.contains("mm-twinned")) {
+            riders.add(CombatRider("mm-twinned", "Metamagic: Twinned Spell (1 SP • +1 Target)", "Class: Sorcerer", appliesTo = "spell_cast", consumesResourceId = "sorcery-points"))
+        }
+        if (activeChosenFeatureIds.contains("mm-heightened")) {
+            riders.add(CombatRider("mm-heightened", "Metamagic: Heightened Spell (2 SP • Save Disadv)", "Class: Sorcerer", appliesTo = "spell_save", consumesResourceId = "sorcery-points"))
+        }
         if (activeChosenFeatureIds.contains("mm-seeking")) {
-            riders.add(CombatRider("mm-seeking", "Metamagic: Seeking Spell (Reroll Spell Attack)", "Class: Sorcerer", grantsAdvantage = true, appliesTo = "spell_attack_roll", consumesResourceId = "sorcery-points"))
+            riders.add(CombatRider("mm-seeking", "Metamagic: Seeking Spell (1 SP • Reroll Spell Attack)", "Class: Sorcerer", grantsAdvantage = true, appliesTo = "spell_attack_roll", consumesResourceId = "sorcery-points"))
+        }
+        if (activeChosenFeatureIds.contains("mm-subtle")) {
+            riders.add(CombatRider("mm-subtle", "Metamagic: Subtle Spell (1 SP • No V/S/M)", "Class: Sorcerer", appliesTo = "spell_cast", consumesResourceId = "sorcery-points"))
+        }
+        if (activeChosenFeatureIds.contains("mm-careful")) {
+            riders.add(CombatRider("mm-careful", "Metamagic: Careful Spell (1 SP • Allies 0 Dmg)", "Class: Sorcerer", appliesTo = "spell_save", consumesResourceId = "sorcery-points"))
+        }
+        if (activeChosenFeatureIds.contains("mm-transmuted")) {
+            riders.add(CombatRider("mm-transmuted", "Metamagic: Transmuted Spell (1 SP • Swap Element)", "Class: Sorcerer", appliesTo = "spell_damage", consumesResourceId = "sorcery-points"))
+        }
+        if (activeChosenFeatureIds.contains("mm-distant")) {
+            riders.add(CombatRider("mm-distant", "Metamagic: Distant Spell (1 SP • 2× Range)", "Class: Sorcerer", appliesTo = "spell_cast", consumesResourceId = "sorcery-points"))
+        }
+        if (activeChosenFeatureIds.contains("mm-extended")) {
+            riders.add(CombatRider("mm-extended", "Metamagic: Extended Spell (1 SP • 2× Dur. + Conc. Adv)", "Class: Sorcerer", appliesTo = "spell_cast", consumesResourceId = "sorcery-points"))
         }
         val hasGoliathChoice = activeChosenFeatureIds.contains("giant-fire") || activeChosenFeatureIds.contains("giant-frost")
         if (activeChosenFeatureIds.contains("giant-fire")) {
@@ -2072,10 +2114,81 @@ internal object CombatRules {
                     damageType = "bludgeoning",
                     eligibleRiders = availableRiders.filter {
                         if (it.id == "rider-rage" && unarmedRageApplied) return@filter false
-                        it.appliesTo in listOf("damage", "melee_damage", "attack_roll", "attack_and_save")
+                        it.appliesTo in listOf("damage", "melee_damage", "attack_damage", "attack_roll", "attack_and_save")
                     }.toTypedArray(),
                     activeTriggers = (unarmedTriggers.toList() + "Feature: Martial Arts Bonus Action Strike").distinct().toTypedArray(),
                     breakdown = "Bonus Action Hit: $unarmedAbil (${if (unarmedMod >= 0) "+$unarmedMod" else "$unarmedMod"}) + PB (+$pb) • Dmg: $unarmedDice + $unarmedAbil (${if (unarmedMod >= 0) "+$unarmedMod" else "$unarmedMod"})"
+                )
+            )
+            if (monkLvl >= 2) {
+                val flurryStrikes = if (monkLvl >= 10) 3 else 2
+                val heightenedTag = if (monkLvl >= 10) " (Heightened Focus: 3 Strikes!)" else ""
+                actions.add(
+                    ResolvedAttackAction(
+                        id = "monk-flurry-of-blows",
+                        name = "Flurry of Blows ($flurryStrikes Strikes • 1 Focus)",
+                        actionCategory = "unarmed",
+                        castingTime = "1 Bonus Action",
+                        range = "5 ft.",
+                        isProficient = true,
+                        attackAbility = unarmedAbil,
+                        toHitBonus = unarmedMod + pb + unarmedGlobalHit - exhPenalty,
+                        baseDamageDice = unarmedDice,
+                        damageBonus = unarmedMod + unarmedGlobalDmg,
+                        damageType = "bludgeoning",
+                        eligibleRiders = availableRiders.filter {
+                            if (it.id == "rider-rage" && unarmedRageApplied) return@filter false
+                            it.appliesTo in listOf("damage", "melee_damage", "attack_damage", "attack_roll", "attack_and_save")
+                        }.toTypedArray(),
+                        activeTriggers = (unarmedTriggers.toList() + "Focus Action (1 Focus Point): Make $flurryStrikes independent Unarmed Strikes$heightenedTag").distinct().toTypedArray(),
+                        breakdown = "1 Focus • $flurryStrikes× Unarmed Strikes (+${unarmedMod + pb + unarmedGlobalHit - exhPenalty} to hit, $unarmedDice${if (unarmedMod + unarmedGlobalDmg >= 0) "+${unarmedMod + unarmedGlobalDmg}" else "${unarmedMod + unarmedGlobalDmg}"} each)"
+                    )
+                )
+            }
+        }
+        if (monkLvl >= 3) {
+            val deflectBonus = dexMod + monkLvl
+            val deflectScope = if (monkLvl >= 13) "ANY damage type (Deflect Energy)" else "Bludgeoning, Piercing, or Slashing"
+            val deflectDc = 8 + pb + dexMod
+            val maSides = max(6, monkMartialArtsDieSides)
+            actions.add(
+                ResolvedAttackAction(
+                    id = "monk-deflect-attacks",
+                    name = if (monkLvl >= 13) "Deflect Energy (Reaction)" else "Deflect Attacks (Reaction)",
+                    actionCategory = "feature",
+                    castingTime = "1 Reaction",
+                    range = "Self",
+                    isProficient = true,
+                    attackAbility = "DEX",
+                    baseDamageDice = "1d10",
+                    damageBonus = deflectBonus,
+                    damageType = "reduction",
+                    activeTriggers = arrayOf(
+                        "2024 Monk Lv $monkLvl (0 Focus): Reduce incoming $deflectScope attack damage by 1d10 + DEX ($dexMod) + Monk Lv ($monkLvl)",
+                        "If reduced to 0, spend 1 Focus to use Deflect Redirect (DEX Save DC $deflectDc, 2d$maSides + DEX)"
+                    ),
+                    breakdown = "Reaction (0 Focus) • Damage Reduction: 1d10 + $deflectBonus (DEX $dexMod + Monk $monkLvl)"
+                )
+            )
+            actions.add(
+                ResolvedAttackAction(
+                    id = "monk-deflect-redirect",
+                    name = "Deflect Redirect (1 Focus)",
+                    actionCategory = "feature",
+                    castingTime = "1 Reaction",
+                    range = "5 ft. / 60 ft.",
+                    isProficient = true,
+                    attackAbility = "DEX",
+                    saveAbility = "DEX",
+                    saveDC = deflectDc,
+                    saveHalfDamage = false,
+                    baseDamageDice = "2d$maSides",
+                    damageBonus = dexMod,
+                    damageType = "force",
+                    activeTriggers = arrayOf(
+                        "2024 Monk Lv $monkLvl (1 Focus): After reducing an attack to 0 damage with Deflect Attacks, redirect at a target (DEX Save DC $deflectDc or 2d$maSides + DEX)"
+                    ),
+                    breakdown = "Reaction (1 Focus) • Save DC $deflectDc DEX • Dmg: 2d$maSides${if (dexMod >= 0) "+$dexMod" else "$dexMod"}"
                 )
             )
         }
@@ -2211,6 +2324,8 @@ internal object CombatRules {
                 val eligibleRiders = availableRiders.filter { r ->
                     if (r.id in setOf("rider-agonizing-blast", "rider-empowered-evocation", "rider-elemental-affinity")) return@filter false
                     when (r.appliesTo) {
+                        "spell_cast" -> true
+                        "spell_save" -> resolvedSaveAbil != null
                         "spell_damage", "damage" -> firstDmg != null
                         "cantrip_damage" -> sp.level == 0 && firstDmg != null
                         "attack_damage", "attack_roll", "spell_attack_roll", "attack_and_save" -> actType == "attack"

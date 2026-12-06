@@ -287,6 +287,12 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                                                 if (m.target === "faithful_hound") return "4d8 Piercing Bite (DEX Save)";
                                                 if (m.target === "cordon_arrows_remaining")
                                                     return `${m.value ?? 4} arrow${(m.value ?? 4) === 1 ? "" : "s"} left (1d6 DEX Save)`;
+                                                if (m.target === "patient_defense")
+                                                    return "Disengage + Dodge (Adv DEX Saves)";
+                                                if (m.target === "step_of_the_wind")
+                                                    return "Disengage + Dash + 2× Jump";
+                                                if (m.target === "extended_conc_adv")
+                                                    return "2× Duration + Adv Conc. Saves";
                                                 return `${m.target}${
                                                     m.value !== undefined && m.value !== 0
                                                         ? ` ${m.value > 0 ? `+${m.value}` : m.value}`

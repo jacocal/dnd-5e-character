@@ -3222,4 +3222,264 @@ class GameEngineTest {
         assertEquals(null, burnTick.lastRollOutcome?.consumedSlotLevel)
         assertTrue(burnTick.character.spells?.first { it.spellId == "bless" }?.isConcentrating == true)
     }
+
+    @Test
+    fun testBatch4MonkSorcererRogueSystems() {
+        val monkClass = RuleClass(
+            id = "monk", name = "Monk", hitDie = 8,
+            savingThrows = arrayOf("STR", "DEX")
+        )
+        val sorcererClass = RuleClass(
+            id = "sorcerer", name = "Sorcerer", hitDie = 6,
+            savingThrows = arrayOf("CON", "CHA"),
+            spellcastingAbility = "CHA", spellcastingType = "full"
+        )
+        val rogueClass = RuleClass(
+            id = "rogue", name = "Rogue", hitDie = 8,
+            savingThrows = arrayOf("DEX", "INT"),
+            combatRiders = arrayOf(
+                CombatRider(
+                    id = "rider-sneak-attack",
+                    name = "Sneak Attack",
+                    diceFormula = "sneak_attack_d6",
+                    damageType = "weapon",
+                    appliesTo = "finesse_or_ranged_damage",
+                    minLevel = 1
+                )
+            )
+        )
+        val kiRes = RuleResource(id = "ki-points", name = "Focus Points", rechargeOn = "short", maxFormula = "level", classId = "monk", unlockLevel = 2)
+        val spRes = RuleResource(id = "sorcery-points", name = "Sorcery Points", rechargeOn = "long", maxFormula = "level", classId = "sorcerer", unlockLevel = 2)
+        val fireball = Spell(
+            id = "fireball", name = "Fireball", level = 3, school = "Evocation",
+            classes = arrayOf("sorcerer", "wizard"),
+            mechanics = SpellMechanics(actionType = "save", saveAbility = "DEX", saveHalfDamage = true, damage = arrayOf(SpellDamagePart(dice = "8d6", type = "fire")))
+        )
+        val hasteSpell = Spell(
+            id = "haste", name = "Haste", level = 3, school = "Transmutation", isConcentration = true,
+            classes = arrayOf("sorcerer", "wizard"),
+            mechanics = SpellMechanics(actionType = "buff")
+        )
+        val shortsword = Item(
+            id = "shortsword", name = "Shortsword", type = "Martial Melee Weapon", category = "weapon",
+            damageDice = "1d6", damageType = "piercing", properties = arrayOf("Finesse", "Light")
+        )
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(monkClass, sorcererClass, rogueClass),
+            resources = arrayOf(kiRes, spRes),
+            items = arrayOf(shortsword),
+            spells = arrayOf(fireball, hasteSpell)
+        )
+
+        // 1. Monk Lv 10: Flurry of Blows (3 Strikes!), Stunning Strike (CON DC 15), Deflect Attacks/Redirect, Patient Defense (+2d8 Temp HP & DEX Save Adv)
+        val monk = Character(
+            id = 701, name = "Kenshin", raceId = "human", level = 10, dex = 18, wis = 16, con = 14, hpCurrent = 73, hpMax = 73,
+            classes = arrayOf(CharacterClass(characterId = 701, classId = "monk", level = 10, hitDie = 8))
+        )
+        val mSheet = GameEngine.resolve(monk, catalog)
+        assertTrue(mSheet.actions.any { it.id == "monk-flurry-of-blows" && it.name.contains("3 Strikes") })
+        assertTrue(mSheet.actions.any { it.id == "monk-deflect-attacks" })
+        assertTrue(mSheet.actions.any { it.id == "monk-deflect-redirect" })
+        assertTrue(mSheet.availableRiders.any { it.id == "rider-stunning-strike" })
+
+        // Flurry of Blows (3 strikes vs AC 16; hit bonus +8: 10->18 Hit, 4->12 Miss, 14->22 Hit) + Stunning Strike (procs once!)
+        val flurryRes = GameEngine.dispatch(
+            monk, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "weapon_attack",
+                    targetId = "monk-flurry-of-blows",
+                    targetAcOrDc = 16,
+                    selectedRiderIds = arrayOf("rider-stunning-strike"),
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(10, 4, 14),
+                    physicalDamageRolls = arrayOf(6, 7)
+                )
+            )
+        )
+        assertEquals(3, flurryRes.lastRollOutcome?.d20Rolls?.size)
+        assertEquals(21, flurryRes.lastRollOutcome?.totalDamage) // (6+4) + (7+4)
+        assertEquals(2, flurryRes.sheet.trackedResources.first { it.resource.id == "ki-points" }.used) // 1 Flurry + 1 Stunning Strike
+        assertTrue(flurryRes.lastRollOutcome?.triggeredEffects?.any { it.contains("Stunning Strike") && it.contains("DC 15") } == true)
+
+        // Deflect Attacks (0 Focus: 1d10 + 4 DEX + 10 Monk = 20 reduction) & Deflect Redirect (1 Focus: 2d8 + 4 DEX = 15)
+        val deflectRes = GameEngine.dispatch(
+            flurryRes.character, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "feature", targetId = "monk-deflect-attacks", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(6))
+            )
+        )
+        assertEquals(20, deflectRes.lastRollOutcome?.totalDamage)
+        assertEquals(2, deflectRes.sheet.trackedResources.first { it.resource.id == "ki-points" }.used) // 0 Focus spent!
+
+        val redirectRes = GameEngine.dispatch(
+            deflectRes.character, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "feature", targetId = "monk-deflect-redirect", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(5, 6))
+            )
+        )
+        assertEquals(15, redirectRes.lastRollOutcome?.totalDamage) // 5+6+4
+        assertEquals(3, redirectRes.sheet.trackedResources.first { it.resource.id == "ki-points" }.used) // +1 Focus spent!
+
+        // Patient Defense at Lv 10 -> +1 Focus spent, DEX Save ADVANTAGE, and 2d8 Temp HP granted!
+        val pdRes = GameEngine.dispatch(
+            redirectRes.character, catalog,
+            GameCommandPayload(type = "USE_RESOURCE", targetId = "ki-points", textValue = "patient-defense")
+        )
+        assertEquals(4, pdRes.sheet.trackedResources.first { it.resource.id == "ki-points" }.used)
+        assertEquals("ADVANTAGE", pdRes.sheet.savingThrows.first { it.ability == "dex" }.advantageState)
+        assertTrue(pdRes.character.tempHp in 2..16)
+
+        // Flurry blocked when 0 Focus points remain!
+        val zeroKiMonk = monk.copy(resources = arrayOf(CharacterResource(characterId = 701, resourceId = "ki-points", usedUses = 10)))
+        val blockedFlurry = GameEngine.dispatch(
+            zeroKiMonk, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "weapon_attack", targetId = "monk-flurry-of-blows"))
+        )
+        assertEquals(false, blockedFlurry.lastRollOutcome?.isSuccess)
+        assertEquals(10, blockedFlurry.sheet.trackedResources.first { it.resource.id == "ki-points" }.used)
+
+        // 2. Sorcerer Lv 10: Flexible Casting (SP <-> Slots, bonus slot vanishes on Long Rest) & Metamagic (Transmuted + Heightened + Extended + SP budget cap)
+        val sorcerer = Character(
+            id = 702, name = "Aurelia", raceId = "human", level = 10, cha = 18, con = 14, hpCurrent = 62, hpMax = 62,
+            classes = arrayOf(CharacterClass(characterId = 702, classId = "sorcerer", level = 10, hitDie = 6)),
+            proficiencies = CharacterProficiencies(
+                featureChoices = mapOf(
+                    "sorcerer:metamagic:1" to "mm-transmuted",
+                    "sorcerer:metamagic:2" to "mm-heightened",
+                    "sorcerer:metamagic:3" to "mm-extended"
+                )
+            ),
+            spells = arrayOf(
+                CharacterSpell(characterId = 702, spellId = "fireball", prepared = true, spell = fireball),
+                CharacterSpell(characterId = 702, spellId = "haste", prepared = true, spell = hasteSpell)
+            )
+        )
+        val sorcBaseSheet = GameEngine.resolve(sorcerer, catalog)
+        val baseLvl2Slots = sorcBaseSheet.spellSlots.slots[2]
+
+        // Spend 3 SP -> create temporary bonus Lvl 2 slot, which vanishes on LONG_REST!
+        val createdSlot = GameEngine.dispatch(
+            sorcerer, catalog,
+            GameCommandPayload(type = "CONVERT_SORCERY_POINTS", textValue = "to_slot", intValue = 2)
+        )
+        assertEquals(3, createdSlot.sheet.trackedResources.first { it.resource.id == "sorcery-points" }.used) // 7/10 SP left
+        assertEquals(baseLvl2Slots + 1, createdSlot.sheet.spellSlots.slots[2])
+
+        // Burn a Lvl 3 slot -> recover +3 SP (used 3 -> 0, back to 10/10 SP!)
+        val burnedSlot = GameEngine.dispatch(
+            createdSlot.character, catalog,
+            GameCommandPayload(type = "CONVERT_SORCERY_POINTS", textValue = "to_sp", intValue = 3)
+        )
+        assertEquals(0, burnedSlot.sheet.trackedResources.first { it.resource.id == "sorcery-points" }.used)
+        assertEquals(1, burnedSlot.character.usedSpellSlots?.slots?.get("3"))
+
+        // Long Rest clears temporary bonus Lvl 2 slot cleanly!
+        val restedSorc = GameEngine.dispatch(createdSlot.character, catalog, GameCommandPayload(type = "LONG_REST"))
+        assertEquals(baseLvl2Slots, restedSorc.sheet.spellSlots.slots[2])
+
+        // Cast Fireball with Transmuted (Cold, 1 SP) + Heightened (2 SP) -> damageType = "cold", consumes 3 SP!
+        val mmFireball = GameEngine.dispatch(
+            sorcerer, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "spell",
+                    targetId = "fireball",
+                    slotLevel = 3,
+                    selectedRiderIds = arrayOf("mm-transmuted", "mm-heightened"),
+                    transmutedElement = "cold",
+                    diceMode = "PHYSICAL",
+                    physicalDamageRolls = arrayOf(4, 4, 4, 4, 4, 4, 4, 4)
+                )
+            )
+        )
+        assertEquals(32, mmFireball.lastRollOutcome?.totalDamage)
+        assertEquals("cold", mmFireball.lastRollOutcome?.damageParts?.firstOrNull()?.damageType)
+        assertEquals(3, mmFireball.sheet.trackedResources.first { it.resource.id == "sorcery-points" }.used)
+        assertTrue(mmFireball.lastRollOutcome?.triggeredEffects?.any { it.contains("Heightened Spell") } == true)
+
+        // Strict SP cap: with only 1 SP left (9/10 used), Heightened Spell (2 SP) is blocked and spends 0 SP!
+        val lowSpSorc = sorcerer.copy(resources = arrayOf(CharacterResource(characterId = 702, resourceId = "sorcery-points", usedUses = 9)))
+        val blockedMm = GameEngine.dispatch(
+            lowSpSorc, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "spell",
+                    targetId = "fireball",
+                    slotLevel = 3,
+                    selectedRiderIds = arrayOf("mm-heightened"),
+                    diceMode = "PHYSICAL",
+                    physicalDamageRolls = arrayOf(3, 3, 3, 3, 3, 3, 3, 3)
+                )
+            )
+        )
+        assertEquals(9, blockedMm.sheet.trackedResources.first { it.resource.id == "sorcery-points" }.used) // Unchanged!
+        assertTrue(blockedMm.lastRollOutcome?.triggeredEffects?.any { it.contains("Insufficient Sorcery Points") } == true)
+
+        // Extended Spell on Concentration Haste -> grants ADVANTAGE on Concentration CON Save!
+        val extHaste = GameEngine.dispatch(
+            sorcerer, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "spell", targetId = "haste", slotLevel = 3, selectedRiderIds = arrayOf("mm-extended"))
+            )
+        )
+        val concSave = RollResolver.executeRoll(
+            extHaste.sheet,
+            RollRequest(rollType = "concentration_save", targetId = "con", targetAcOrDc = 10, diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(4, 15))
+        )
+        assertEquals("ADVANTAGE", concSave.advantageMode)
+        assertEquals(15, concSave.chosenD20)
+
+        // 3. Rogue Lv 14 (7d6 Sneak Attack, max 2 Cunning/Devious effects) & Rogue Lv 5 (3d6 Sneak Attack, max 1 effect)
+        val rogue14 = Character(
+            id = 703, name = "Vex", raceId = "human", level = 14, dex = 20, con = 14, hpCurrent = 100, hpMax = 100,
+            classes = arrayOf(CharacterClass(characterId = 703, classId = "rogue", level = 14, hitDie = 8)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 703, itemId = "shortsword", equipped = true, item = shortsword))
+        )
+        val r14Hit = RollResolver.executeRoll(
+            GameEngine.resolve(rogue14, catalog),
+            RollRequest(
+                rollType = "weapon_attack",
+                targetId = "shortsword",
+                selectedRiderIds = arrayOf("rider-sneak-attack"),
+                cunningStrikeIds = arrayOf("cunning-trip", "devious-daze"), // -1d6 -2d6 = -3d6 -> 4d6 Sneak Attack!
+                diceMode = "PHYSICAL",
+                physicalD20Rolls = arrayOf(14),
+                physicalDamageRolls = arrayOf(5, 4, 4, 4, 4) // 1d6(5)+5 weapon + 4d6(16) sneak = 26
+            )
+        )
+        val r14SneakPart = r14Hit.damageParts.first { it.source.contains("Sneak Attack") }
+        assertEquals("4d6", r14SneakPart.diceFormula)
+        assertEquals(16, r14SneakPart.subtotal)
+        assertTrue(r14Hit.triggeredEffects.any { it.contains("Trip") && it.contains("DC 18") })
+        assertTrue(r14Hit.triggeredEffects.any { it.contains("Daze") && it.contains("DC 18") })
+
+        val rogue5 = rogue14.copy(
+            id = 704, level = 5,
+            classes = arrayOf(CharacterClass(characterId = 704, classId = "rogue", level = 5, hitDie = 8))
+        )
+        val r5Hit = RollResolver.executeRoll(
+            GameEngine.resolve(rogue5, catalog),
+            RollRequest(
+                rollType = "weapon_attack",
+                targetId = "shortsword",
+                selectedRiderIds = arrayOf("rider-sneak-attack"),
+                cunningStrikeIds = arrayOf("cunning-trip", "cunning-poison"), // Max 1 effect at Lv 5 -> only Trip (-1d6 -> 2d6)!
+                diceMode = "PHYSICAL",
+                physicalD20Rolls = arrayOf(14),
+                physicalDamageRolls = arrayOf(4, 5, 5)
+            )
+        )
+        val r5SneakPart = r5Hit.damageParts.first { it.source.contains("Sneak Attack") }
+        assertEquals("2d6", r5SneakPart.diceFormula)
+        assertTrue(r5Hit.triggeredEffects.any { it.contains("Trip") })
+        assertFalse(r5Hit.triggeredEffects.any { it.contains("Poison") })
+    }
 }
