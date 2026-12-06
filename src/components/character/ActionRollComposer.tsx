@@ -173,9 +173,27 @@ export function ActionRollComposer({
         (effectiveRollType === "concentration_save" ? `Concentration CON Save (DC ${concentrationRequiredDc})` : null) ||
         (effectiveRollType === "initiative" ? "Initiative Roll" : `${effectiveTargetId.toUpperCase()} Roll`);
 
+    const BONUS_ACTION_SMITE_IDS = new Set([
+        "rider-divine-smite",
+        "spell-divine-smite",
+        "spell-searing-smite",
+        "spell-thunderous-smite",
+        "spell-wrathful-smite",
+        "spell-shining-smite",
+        "spell-blinding-smite",
+        "spell-staggering-smite",
+        "spell-banishing-smite",
+        "spell-ensnaring-strike",
+        "spell-hail-of-thorns",
+        "spell-lightning-arrow"
+    ]);
+
     const toggleRider = (id: string) => {
         setSelectedRiderIds((prev) => {
             if (prev.includes(id)) {
+                if (id === "rider-divine-smite" || id === "spell-divine-smite") {
+                    setUseFreeCast(false);
+                }
                 return prev.filter((x) => x !== id);
             }
             let next = [...prev];
@@ -183,6 +201,14 @@ export function ActionRollComposer({
                 next = next.filter((x) => x !== "rider-reckless");
             } else if (id === "rider-reckless") {
                 next = next.filter((x) => x !== "rider-brutal-strike");
+            }
+            // 2024 PHB: Only 1 Bonus Action Smite/Strike spell may be cast per attack
+            if (BONUS_ACTION_SMITE_IDS.has(id)) {
+                next = next.filter((x) => !BONUS_ACTION_SMITE_IDS.has(x));
+                if (id !== "rider-divine-smite" && id !== "spell-divine-smite") {
+                    setUseFreeCast(false);
+                }
+                setSmiteSlotLevel(null);
             }
             return [...next, id];
         });

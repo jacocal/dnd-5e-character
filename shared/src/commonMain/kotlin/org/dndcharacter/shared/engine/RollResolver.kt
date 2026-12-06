@@ -1079,6 +1079,7 @@ object RollResolver {
                     }
 
                     val breakdownStr = action?.breakdown ?: ""
+                    var appliedBonusActionSmite = false
                     for (rider in selectedRiders) {
                         // Avoid double-counting auto-applied weapon damage modifiers
                         if (rider.id == "rider-rage" && breakdownStr.contains("Rage (+")) continue
@@ -1135,6 +1136,13 @@ object RollResolver {
                                 "spell-banishing-smite", "spell-ensnaring-strike", "spell-hail-of-thorns",
                                 "spell-lightning-arrow"
                             )
+                            if (isSmiteOrStrikeSpellRider) {
+                                if (appliedBonusActionSmite) {
+                                    triggeredEffects.add("2024 PHB: Only 1 Bonus Action Smite/Strike spell can be cast per attack (skipped ${rider.name}).")
+                                    continue
+                                }
+                                appliedBonusActionSmite = true
+                            }
                             val baseSmiteSlot = rider.consumesSlotLevel ?: 1
                             val effSmiteSlot = if (isSmiteOrStrikeSpellRider) {
                                 (request.smiteSlotLevel ?: baseSmiteSlot).coerceAtLeast(baseSmiteSlot)

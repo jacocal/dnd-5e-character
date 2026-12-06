@@ -5191,5 +5191,62 @@ class GameEngineTest {
         assertEquals(53, oc2.lastRollOutcome?.totalDamage)
         assertEquals(50, oc2.character.hpCurrent) // 80 - 30 Necrotic backlash!
         assertTrue(oc2.lastRollOutcome?.triggeredEffects?.any { it.contains("Overchannel Backlash: Took 30") } == true)
+
+        // 5. 2024 PHB Smite Exclusivity + Wrathful Smite Slot Consumption
+        val smitePalClass = paladinClass.copy(
+            combatRiders = arrayOf(
+                CombatRider(id = "rider-divine-smite", name = "Divine Smite", dice = "2d8", damageType = "radiant", appliesTo = "melee_damage", consumesSlotLevel = 1, minLevel = 2)
+            )
+        )
+        val wrathfulSmite = Spell(
+            id = "wrathful-smite", name = "Wrathful Smite", level = 1, school = "Necromancy", classes = arrayOf("paladin"),
+            mechanics = SpellMechanics(
+                actionType = "save", saveAbility = "WIS",
+                rider = CombatRider(id = "spell-wrathful-smite", name = "Wrathful Smite (+1d6 Psychic)", dice = "1d6", damageType = "psychic", appliesTo = "melee_damage", consumesSlotLevel = 1)
+            )
+        )
+        val divineSmiteSpell = Spell(id = "divine-smite", name = "Divine Smite", level = 1, school = "Evocation", classes = arrayOf("paladin"))
+        val greatsword = Item(id = "greatsword", name = "Greatsword", type = "Martial Melee Weapon", category = "weapon", damageDice = "2d6", damageType = "slashing")
+        val smiteCatalog = catalog.copy(
+            classes = arrayOf(smitePalClass),
+            items = arrayOf(greatsword),
+            spells = arrayOf(wrathfulSmite, divineSmiteSpell)
+        )
+        val pal3 = Character(
+            id = 2311, name = "Skarna", raceId = "human", level = 3, str = 16, cha = 16, con = 14, hpCurrent = 28, hpMax = 28,
+            classes = arrayOf(CharacterClass(characterId = 2311, classId = "paladin", subclassId = "paladin-vengeance", level = 3, hitDie = 10)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 2311, itemId = "greatsword", equipped = true, item = greatsword)),
+            spells = arrayOf(CharacterSpell(characterId = 2311, spellId = "wrathful-smite", prepared = true, spell = wrathfulSmite))
+        )
+        // Trying to stack both Divine Smite + Wrathful Smite on 1 attack only applies 1 Bonus Action Smite!
+        val stackedAttempt = GameEngine.dispatch(
+            pal3, smiteCatalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "weapon_attack", targetId = "greatsword",
+                    selectedRiderIds = arrayOf("rider-divine-smite", "spell-wrathful-smite"),
+                    useFreeCast = true, diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(15), physicalDamageRolls = arrayOf(4, 4, 5, 5)
+                )
+            )
+        )
+        assertTrue(stackedAttempt.lastRollOutcome?.triggeredEffects?.any { it.contains("Only 1 Bonus Action Smite/Strike") } == true)
+        assertFalse(stackedAttempt.lastRollOutcome?.damageParts?.any { it.source.contains("Wrathful Smite") } == true)
+        assertEquals(1, stackedAttempt.character.usedSpellSlots?.slots?.get("free:class:paladin:smite:divine-smite"))
+        // Casting Wrathful Smite on the next attack consumes a Level 1 spell slot!
+        val wrathOnly = GameEngine.dispatch(
+            stackedAttempt.character, smiteCatalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "weapon_attack", targetId = "greatsword",
+                    selectedRiderIds = arrayOf("spell-wrathful-smite"),
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(15), physicalDamageRolls = arrayOf(4, 4, 5)
+                )
+            )
+        )
+        assertEquals(1, wrathOnly.character.usedSpellSlots?.slots?.get("1"))
     }
 }

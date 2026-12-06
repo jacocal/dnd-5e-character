@@ -3,7 +3,7 @@
 import React from "react";
 import { useKmpCharacter } from "@/components/character/kmp/KmpCharacterProvider";
 import { cn } from "@/lib/utils";
-import { Flame, Lock, Sparkles, X, Zap } from "lucide-react";
+import { Flame, Sparkles, X, Zap } from "lucide-react";
 
 export interface KmpCombatTogglesBarProps {
     activeRiderIds: string[];
@@ -299,17 +299,33 @@ export function KmpCombatTogglesBar({
                                 </button>
                             </span>
                         ) : (
-                            <span
+                            <button
                                 key={st.sourceId}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-dashed border-border bg-background/60 text-[11px] text-muted-foreground select-none"
-                                title={`Activate ${st.label} in Resources below (${st.remUses}/${st.maxUses} remaining)`}
+                                type="button"
+                                disabled={!st.resourceId || st.remUses <= 0}
+                                onClick={() => {
+                                    if (st.resourceId && st.remUses > 0) {
+                                        viewModel?.useResource(st.resourceId);
+                                    }
+                                }}
+                                className={cn(
+                                    "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-all select-none",
+                                    st.resourceId && st.remUses > 0
+                                        ? "border-dashed border-border bg-background/80 text-foreground hover:border-primary/60 hover:bg-primary/5 cursor-pointer"
+                                        : "border-dashed border-border bg-background/40 text-muted-foreground opacity-50 cursor-not-allowed"
+                                )}
+                                title={
+                                    st.remUses > 0
+                                        ? `Click to activate ${st.label} (spends 1 use; ${st.remUses}/${st.maxUses} remaining)`
+                                        : `No uses remaining for ${st.label} (0/${st.maxUses})`
+                                }
                             >
-                                <Lock className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                                <Zap className="w-2.5 h-2.5 text-amber-500 shrink-0" />
                                 <span>{st.label}</span>
                                 <span className="text-[10px] font-mono tabular-nums opacity-75">
                                     {st.remUses}/{st.maxUses}
                                 </span>
-                            </span>
+                            </button>
                         )
                     )}
                 </div>

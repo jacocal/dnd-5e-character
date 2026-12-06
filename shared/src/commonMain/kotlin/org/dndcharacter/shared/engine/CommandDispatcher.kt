@@ -468,7 +468,8 @@ internal object CommandDispatcher {
                         currentSlots[freeKey] = 1
                         char = char.copy(usedSpellSlots = SpellSlotMap(currentSlots))
                     }
-                } else if (outcome.consumedSlotLevel != null && outcome.consumedSlotLevel > 0) {
+                }
+                if (outcome.consumedSlotLevel != null && outcome.consumedSlotLevel > 0) {
                     val lvlKey = outcome.consumedSlotLevel.toString()
                     val currentSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
                     currentSlots[lvlKey] = (currentSlots[lvlKey] ?: 0) + 1
