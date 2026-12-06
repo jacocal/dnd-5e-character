@@ -327,7 +327,9 @@ object GameEngine {
                     it.modifier.target.equals("foresight", ignoreCase = true)
             } == true
             val hasEnlargeStrAdv = char.activeModifiers?.any {
-                it.modifier.target.equals("enlarge_str_adv", ignoreCase = true)
+                it.modifier.target.equals("enlarge_str_adv", ignoreCase = true) ||
+                    it.sourceId.equals("large-form", ignoreCase = true) ||
+                    it.modifier.target.equals("large_form", ignoreCase = true)
             } == true
             val hasReduceStrDisadv = char.activeModifiers?.any {
                 it.modifier.target.equals("reduce_str_disadv", ignoreCase = true)
@@ -944,6 +946,72 @@ object GameEngine {
                 )
             )
         }
+        // Batch 7 Synthetic Species Active Resources (Goliath Large Form Lv 5+, Dragonborn Draconic Flight Lv 5+, Dwarf Stonecunning)
+        val raceIdLowerForRes = char.raceId.lowercase()
+        val traitIdsLowerForRes = (char.traits?.map { it.id.lowercase() } ?: emptyList()).toSet()
+        if ((raceIdLowerForRes.startsWith("goliath") || traitIdsLowerForRes.contains("large-form")) &&
+            totalLevel >= 5 && addedResourceIds.add("large-form")
+        ) {
+            val used = existingResourceUsage["large-form"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "large-form",
+                        sourceType = "species",
+                        sourceId = "goliath",
+                        name = "Large Form (Goliath Lv 5+)",
+                        description = "2024 PHB: Bonus Action for 10 min — become Large (2× carry), gain Advantage on STR checks, and +10 ft. Speed (1/Long Rest).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 5
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        if ((raceIdLowerForRes.startsWith("dragonborn") || traitIdsLowerForRes.contains("draconic-flight")) &&
+            totalLevel >= 5 && addedResourceIds.add("draconic-flight")
+        ) {
+            val used = existingResourceUsage["draconic-flight"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "draconic-flight",
+                        sourceType = "species",
+                        sourceId = "dragonborn",
+                        name = "Draconic Flight (Dragonborn Lv 5+)",
+                        description = "2024 PHB: Bonus Action for 10 min — sprout spectral wings gaining a Fly Speed equal to your Walking Speed (1/Long Rest).",
+                        maxFormula = "1",
+                        rechargeOn = "long",
+                        unlockLevel = 5
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        if ((raceIdLowerForRes.startsWith("dwarf") || traitIdsLowerForRes.contains("stonecunning")) &&
+            addedResourceIds.add("stonecunning")
+        ) {
+            val used = existingResourceUsage["stonecunning"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "stonecunning",
+                        sourceType = "species",
+                        sourceId = "dwarf",
+                        name = "Stonecunning (60 ft. Tremorsense)",
+                        description = "2024 PHB: Bonus Action for 10 min — gain 60 ft. Tremorsense on stone surfaces (PB/Long Rest).",
+                        maxFormula = "proficiency",
+                        rechargeOn = "long",
+                        unlockLevel = 1
+                    ),
+                    used = used,
+                    max = pb
+                )
+            )
+        }
 
         // 12. Resolve Combat Stats (AC, Initiative, Speed, Darkvision, Encumbrance)
         val acResult = ArmorClassCalculator.calculateArmorClass(effChar, resolvedInventory, modSources, conditionContext)
@@ -1003,10 +1071,15 @@ object GameEngine {
             src.id.equals("boon-speed", ignoreCase = true) && src.modifiers.any { it.target.equals("speed", ignoreCase = true) }
         }
         val boonSpeedFallback = if (hasBoonSpeed && !boonSpeedInMods) 30 else 0
+        val isLargeFormActive = char.activeModifiers?.any {
+            it.sourceId.equals("large-form", ignoreCase = true) ||
+                it.modifier.target.equals("large_form", ignoreCase = true)
+        } == true
+        val largeFormSpeedBonus = if (isLargeFormActive) 10 else 0
         val rawSpeedBase = if (activeWildShape != null) {
-            ModifierCalculator.calculateStatWithModifiers(activeWildShape.speedFt, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed + gloryAuraSpeed + boonSpeedFallback
+            ModifierCalculator.calculateStatWithModifiers(activeWildShape.speedFt, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed + gloryAuraSpeed + boonSpeedFallback + largeFormSpeedBonus
         } else {
-            ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed + gloryAuraSpeed + boonSpeedFallback - heavyArmorStrPenalty
+            ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed + gloryAuraSpeed + boonSpeedFallback + largeFormSpeedBonus - heavyArmorStrPenalty
         }
         val speedMultiplier = (char.activeModifiers ?: emptyArray())
             .filter { it.modifier.type.equals("speed_multiplier", ignoreCase = true) }
@@ -1026,7 +1099,8 @@ object GameEngine {
             if (it.item.fixedWeight) it.item.weightAmount else it.item.weightAmount * it.quantity
         }
         val strScore = effScoreMap["str"] ?: 10
-        val effectiveSizeCat = activeWildShape?.sizeCategory ?: char.size
+        val effectiveSizeCat = activeWildShape?.sizeCategory
+            ?: if (isLargeFormActive) "Large" else char.size
         val sizeCarryMult = when (effectiveSizeCat.lowercase()) {
             "tiny" -> 0.5
             "large" -> 2.0

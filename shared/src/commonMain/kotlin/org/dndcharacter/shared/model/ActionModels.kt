@@ -160,7 +160,8 @@ data class RollRequest(
     val smiteVsUndeadOrFiend: Boolean = false,
     val cunningStrikeIds: Array<String> = emptyArray(),
     val transmutedElement: String? = null,
-    val portentDieIndex: Int? = null
+    val portentDieIndex: Int? = null,
+    val consumeAmmo: Boolean = false
 )
 
 @Serializable

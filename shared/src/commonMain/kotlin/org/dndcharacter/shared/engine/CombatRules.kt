@@ -886,12 +886,19 @@ internal object CombatRules {
                 )
             )
         }
-        val hasGoliathChoice = activeChosenFeatureIds.contains("giant-fire") || activeChosenFeatureIds.contains("giant-frost")
+        val hasGoliathChoice = activeChosenFeatureIds.contains("giant-fire") ||
+            activeChosenFeatureIds.contains("giant-frost") ||
+            activeChosenFeatureIds.contains("giant-hill")
         if (activeChosenFeatureIds.contains("giant-fire")) {
             riders.add(CombatRider("rider-giant-fire", "Giant Ancestry: Fire's Burn (+1d10 Fire)", "Species: Goliath", dice = "1d10", damageType = "fire", appliesTo = "attack_damage", consumesResourceId = "giant-ancestry"))
         }
         if (activeChosenFeatureIds.contains("giant-frost")) {
             riders.add(CombatRider("rider-giant-frost", "Giant Ancestry: Frost's Chill (+1d6 Cold & -10 ft.)", "Species: Goliath", dice = "1d6", damageType = "cold", appliesTo = "attack_damage", consumesResourceId = "giant-ancestry"))
+        }
+        if (activeChosenFeatureIds.contains("giant-hill") || char.raceId.equals("goliath-hill", ignoreCase = true) ||
+            char.traits?.any { it.id.equals("hills-tumble", ignoreCase = true) } == true
+        ) {
+            riders.add(CombatRider("rider-giant-hill", "Giant Ancestry: Hill's Tumble (Auto-Prone Large or Smaller)", "Species: Goliath", appliesTo = "attack_damage", consumesResourceId = "giant-ancestry"))
         }
         val hasAasimarRevelation = (char.raceId.startsWith("aasimar", ignoreCase = true) || char.traits?.any { it.id.equals("celestial-revelation", ignoreCase = true) } == true) && char.level >= 3
         if (hasAasimarRevelation && isCelestialRevelationActive) {
@@ -1631,6 +1638,80 @@ internal object CombatRules {
                     sourceName = "Halfling Lucky",
                     triggerCondition = "On Natural 1 (Any d20 Test)",
                     effectSummary = "Automatically rerolls any Natural 1 rolled on an Attack, Ability Check, or Saving Throw."
+                )
+            )
+        }
+        if (raceId.startsWith("halfling") || traitIds.contains("brave")) {
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "trait-halfling-brave",
+                    sourceType = "Species Trait",
+                    sourceName = "Brave (Halfling)",
+                    triggerCondition = "On Saving Throws vs Frightened",
+                    effectSummary = "You have Advantage on Saving Throws you make to avoid or end the Frightened condition."
+                )
+            )
+        }
+        if (raceId.startsWith("elf") || traitIds.contains("fey-ancestry")) {
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "trait-elf-fey-ancestry",
+                    sourceType = "Species Trait",
+                    sourceName = "Fey Ancestry (Elf)",
+                    triggerCondition = "On Saving Throws vs Charmed",
+                    effectSummary = "You have Advantage on Saving Throws you make to avoid or end the Charmed condition, and magic can't put you to sleep."
+                )
+            )
+        }
+        if (raceId.startsWith("dwarf") || traitIds.contains("stonecunning")) {
+            val scActive = char.activeModifiers?.any { it.sourceId.equals("stonecunning", ignoreCase = true) } == true
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "trait-dwarf-stonecunning",
+                    sourceType = "Species Trait",
+                    sourceName = "Stonecunning (Dwarf)",
+                    triggerCondition = "Bonus Action (PB/Long Rest)",
+                    effectSummary = if (scActive) "ACTIVE: 60 ft. Tremorsense on stone surfaces (10 min)." else "Activate in Resources to gain 60 ft. Tremorsense on stone surfaces for 10 minutes (PB/LR).",
+                    isActive = scActive
+                )
+            )
+        }
+        if ((raceId.startsWith("goliath") || traitIds.contains("large-form")) && char.level >= 5) {
+            val lfActive = char.activeModifiers?.any { it.sourceId.equals("large-form", ignoreCase = true) } == true
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "trait-goliath-large-form",
+                    sourceType = "Species Trait",
+                    sourceName = "Large Form (Goliath Lv 5+)",
+                    triggerCondition = "Bonus Action (1/Long Rest)",
+                    effectSummary = if (lfActive) "ACTIVE: Size Large (2× carry), +10 ft. Speed, and Advantage on STR checks." else "Activate in Resources to become Large (+10 ft. Speed, STR check Advantage, 2× carry) for 10 min (1/LR).",
+                    isActive = lfActive
+                )
+            )
+        }
+        if ((raceId.startsWith("dragonborn") || traitIds.contains("draconic-flight")) && char.level >= 5) {
+            val dfActive = char.activeModifiers?.any { it.sourceId.equals("draconic-flight", ignoreCase = true) } == true
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "trait-dragonborn-flight",
+                    sourceType = "Species Trait",
+                    sourceName = "Draconic Flight (Dragonborn Lv 5+)",
+                    triggerCondition = "Bonus Action (1/Long Rest)",
+                    effectSummary = if (dfActive) "ACTIVE: Spectral wings grant Fly Speed equal to your Walking Speed." else "Activate in Resources to sprout spectral wings (Fly Speed = Walking Speed) for 10 min (1/LR).",
+                    isActive = dfActive
+                )
+            )
+        }
+        if ((raceId.startsWith("aasimar") || traitIds.contains("inner-radiance")) && char.level >= 3 && activeChosenFeatureIds.contains("aasimar-radiance")) {
+            val crActive = char.activeModifiers?.any { it.sourceId.equals("celestial-revelation", ignoreCase = true) } == true
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "trait-aasimar-inner-radiance",
+                    sourceType = "Species Trait",
+                    sourceName = "Inner Radiance (Aasimar)",
+                    triggerCondition = "End of Turn While Celestial Revelation Active",
+                    effectSummary = "Shed 10 ft. Bright Light and deal Radiant damage equal to your Proficiency Bonus to every creature within 10 ft. (use Inner Radiance Aura action).",
+                    isActive = crActive
                 )
             )
         }
@@ -3117,16 +3198,22 @@ internal object CombatRules {
             }
         }
 
-        // 4. Item-Granted Spells (Wands, Staves, Rings, Boots with mechanics.grantedSpells)
+        // 4. Item-Granted Spells (Wands, Staves, Rings, Boots with mechanics.grantedSpells + Wand of Magic Missiles fallback)
         val spellById = catalog.spells.associateBy { it.id }
-        inventory.filter {
-            it.equipped && (!it.item.requiresAttunement || it.isAttuned) &&
-                it.isIdentified && !(it.item.mechanics?.grantedSpells.isNullOrEmpty())
+        inventory.filter { inv ->
+            val hasSpells = !(inv.item.mechanics?.grantedSpells.isNullOrEmpty()) ||
+                inv.item.id.equals("wand-magic-missiles", ignoreCase = true)
+            inv.equipped && (!inv.item.requiresAttunement || inv.isAttuned) &&
+                inv.isIdentified && hasSpells
         }.forEach { inv ->
             val itemName = inv.item.trueName ?: inv.item.name
             val currCharges = inv.currentUses ?: inv.item.uses ?: inv.item.usesMax ?: 0
             val maxCharges = inv.item.usesMax
-            inv.item.mechanics?.grantedSpells?.forEach { gs ->
+            val effectiveGrantedSpells = inv.item.mechanics?.grantedSpells?.takeIf { it.isNotEmpty() }
+                ?: if (inv.item.id.equals("wand-magic-missiles", ignoreCase = true)) {
+                    arrayOf(ItemGrantedSpell(spellId = "magic-missile", spellName = "Magic Missile", chargeCost = 1, castAtLevel = 1))
+                } else emptyArray()
+            effectiveGrantedSpells.forEach { gs ->
                 val sp = spellById[gs.spellId]
                 val spellName = gs.spellName ?: sp?.name ?: gs.spellId
                 val mech = sp?.mechanics
@@ -3134,30 +3221,35 @@ internal object CombatRules {
                 val spellDc = primarySpellStat?.saveDC ?: (8 + pb + 3)
                 val spellToHit = primarySpellStat?.attackBonus ?: (pb + 3)
                 val chargeTag = if (maxCharges != null && maxCharges > 0) " [$currCharges/$maxCharges chg]" else ""
+                val isWandMm = inv.item.id.equals("wand-magic-missiles", ignoreCase = true) && gs.spellId.equals("magic-missile", ignoreCase = true)
                 actions.add(
                     ResolvedAttackAction(
                         id = "item-spell-${inv.item.id}-${gs.spellId}",
                         name = "$spellName ($itemName)$chargeTag",
                         actionCategory = "spell",
                         castingTime = sp?.castingTime ?: "1 Action",
-                        range = sp?.range ?: "60 ft.",
+                        range = sp?.range ?: "120 ft.",
                         isProficient = true,
                         attackAbility = primarySpellStat?.ability ?: "INT",
                         toHitBonus = if (mech?.actionType == "attack") spellToHit else null,
                         saveAbility = mech?.saveAbility,
                         saveDC = if (mech?.saveAbility != null) spellDc else null,
                         saveHalfDamage = mech?.saveHalfDamage ?: false,
-                        baseDamageDice = firstDmg?.dice,
-                        damageBonus = firstDmg?.flatBonus ?: 0,
-                        damageType = firstDmg?.type,
+                        baseDamageDice = firstDmg?.dice ?: if (isWandMm) "3d4" else null,
+                        damageBonus = firstDmg?.flatBonus ?: if (isWandMm) 3 else 0,
+                        damageType = firstDmg?.type ?: if (isWandMm) "force" else null,
                         healingDice = mech?.healing?.dice,
                         healingBonus = mech?.healing?.flatBonus ?: 0,
                         spellLevel = gs.castAtLevel ?: sp?.level ?: 1,
                         isConcentration = sp?.isConcentration ?: false,
                         isRitual = false,
-                        activeTriggers = arrayOf("Magic Item: $itemName (Cost: ${gs.chargeCost} charge${if (gs.chargeCost == 1) "" else "s"})"),
+                        activeTriggers = arrayOf(
+                            if (isWandMm) "Magic Item: $itemName (Spend 1–7 charges: Slot Level = Charges, fires 2+Charges darts of 1d4+1 Force)"
+                            else "Magic Item: $itemName (Cost: ${gs.chargeCost} charge${if (gs.chargeCost == 1) "" else "s"})"
+                        ),
                         freeCastAvailable = true,
-                        breakdown = "Cast via $itemName • Cost: ${gs.chargeCost} charge${if (gs.chargeCost == 1) "" else "s"}$chargeTag"
+                        breakdown = if (isWandMm) "Cast via $itemName • 1–7 charges (+1 dart/charge)$chargeTag"
+                        else "Cast via $itemName • Cost: ${gs.chargeCost} charge${if (gs.chargeCost == 1) "" else "s"}$chargeTag"
                     )
                 )
             }
@@ -3223,6 +3315,79 @@ internal object CombatRules {
                     healingBonus = 0,
                     activeTriggers = arrayOf("Species: Aasimar (1/Long Rest • Restores ${pb}d4 HP)"),
                     breakdown = "Heal: $healDice HP (1/Long Rest)"
+                )
+            )
+        }
+        val isCelestialRevActiveAct = char.activeModifiers?.any {
+            it.sourceId.equals("celestial-revelation", ignoreCase = true) ||
+                it.modifier.target.equals("celestial_revelation", ignoreCase = true)
+        } == true
+        if ((raceLowerForActions.startsWith("aasimar") || traitIdsForActions.contains("inner-radiance")) &&
+            char.level >= 3 && isCelestialRevActiveAct &&
+            (activeChosenFeatureIds.contains("aasimar-radiance") || raceLowerForActions == "aasimar-radiance" || traitIdsForActions.contains("inner-radiance"))
+        ) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "species-inner-radiance-aura",
+                    name = "Inner Radiance Aura (+$pb Radiant AoE)",
+                    actionCategory = "feature",
+                    castingTime = "End of Turn (10 ft. Emanation)",
+                    range = "10 ft.",
+                    isProficient = true,
+                    damageBonus = pb,
+                    damageType = "radiant",
+                    activeTriggers = arrayOf("Species: Aasimar (Inner Radiance) — At the end of each turn while Celestial Revelation is active, deal $pb Radiant damage to each creature within 10 ft."),
+                    breakdown = "End of Turn Aura • $pb Radiant Damage (10 ft. Emanation)"
+                )
+            )
+        }
+        // Batch 7 Goliath Giant Ancestry Active Actions (Stone's Endurance, Storm's Thunder, Cloud's Jaunt)
+        val conModSpecies = effModMap["con"] ?: 0
+        if (activeChosenFeatureIds.contains("giant-stone") || raceLowerForActions == "goliath-stone" || traitIdsForActions.contains("stones-endurance")) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "species-stones-endurance",
+                    name = "Stone's Endurance (Reduce Dmg 1d12${if (conModSpecies >= 0) "+$conModSpecies" else "$conModSpecies"})",
+                    actionCategory = "feature",
+                    castingTime = "1 Reaction",
+                    range = "Self",
+                    isProficient = true,
+                    baseDamageDice = "1d12",
+                    damageBonus = conModSpecies,
+                    damageType = "reduction",
+                    activeTriggers = arrayOf("Species: Goliath (1 Giant Ancestry) — Reaction when taking damage to reduce damage by 1d12 + CON ($conModSpecies)"),
+                    breakdown = "1 Giant Ancestry • Damage Reduction: 1d12${if (conModSpecies >= 0) "+$conModSpecies" else "$conModSpecies"}"
+                )
+            )
+        }
+        if (activeChosenFeatureIds.contains("giant-storm") || raceLowerForActions == "goliath-storm" || traitIdsForActions.contains("storms-thunder")) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "species-storms-thunder",
+                    name = "Storm's Thunder (Reaction 1d8 Thunder)",
+                    actionCategory = "feature",
+                    castingTime = "1 Reaction",
+                    range = "60 ft.",
+                    isProficient = true,
+                    baseDamageDice = "1d8",
+                    damageBonus = 0,
+                    damageType = "thunder",
+                    activeTriggers = arrayOf("Species: Goliath (1 Giant Ancestry) — Reaction when damaged by a creature within 60 ft. to deal 1d8 Thunder damage"),
+                    breakdown = "1 Giant Ancestry • Reaction Retaliation: 1d8 Thunder"
+                )
+            )
+        }
+        if (activeChosenFeatureIds.contains("giant-cloud") || raceLowerForActions == "goliath-cloud" || traitIdsForActions.contains("clouds-jaunt")) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "species-clouds-jaunt",
+                    name = "Cloud's Jaunt (30 ft. Teleport)",
+                    actionCategory = "feature",
+                    castingTime = "1 Bonus Action",
+                    range = "30 ft.",
+                    isProficient = true,
+                    activeTriggers = arrayOf("Species: Goliath (1 Giant Ancestry) — Bonus Action teleport up to 30 ft. to an unoccupied space you can see"),
+                    breakdown = "1 Giant Ancestry • Bonus Action 30 ft. Teleport"
                 )
             )
         }

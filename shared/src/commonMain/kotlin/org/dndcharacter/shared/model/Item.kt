@@ -47,6 +47,7 @@ data class ItemMechanics(
     val onUseEffects: Array<ItemOnUseEffect> = emptyArray(),
     val resistances: Array<String> = emptyArray(),
     val immunities: Array<String> = emptyArray(),
+    val vulnerabilities: Array<String> = emptyArray(),
     val advantageOn: Array<String> = emptyArray() // e.g., "stealth", "initiative", "saving_throws"
 )
 

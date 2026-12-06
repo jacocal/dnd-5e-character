@@ -563,6 +563,13 @@ object RollResolver {
                 } else if (hasForesight) {
                     triggeredEffects.add("Foresight (Spell): Advantage on ability check!")
                     "ADVANTAGE"
+                } else if (ab == "str" && char.activeModifiers?.any {
+                        it.sourceId.equals("large-form", ignoreCase = true) ||
+                            it.modifier.target.equals("large_form", ignoreCase = true)
+                    } == true
+                ) {
+                    triggeredEffects.add("Large Form (Goliath Lv 5+): Advantage on Strength ability check!")
+                    "ADVANTAGE"
                 } else "NORMAL"
                 val initDisadvSource = if (isInit && isSurprisedOrIncap) {
                     triggeredEffects.add("Surprised / Incapacitated (2024 PHB): Disadvantage on Initiative roll!")
@@ -1022,6 +1029,18 @@ object RollResolver {
                                 }
                                 continue
                             }
+                            if (rIdLower == "rider-giant-hill") {
+                                val gaTracked = sheet.trackedResources.find { it.resource.id.equals("giant-ancestry", ignoreCase = true) }
+                                val gaAvail = gaTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
+                                val gaQueued = consumedResources.count { it.equals("giant-ancestry", ignoreCase = true) }
+                                if (gaQueued + 1 > gaAvail) {
+                                    triggeredEffects.add("Insufficient Giant Ancestry charges for Hill's Tumble (0 left).")
+                                } else {
+                                    triggeredEffects.add("Hill's Tumble (Goliath Giant Ancestry): Automatically knocked Large or smaller target Prone!")
+                                    consumedResources.add("giant-ancestry")
+                                }
+                                continue
+                            }
                             if (!rider.consumesResourceId.isNullOrBlank()) {
                                 val resTracked = sheet.trackedResources.find { it.resource.id.equals(rider.consumesResourceId, ignoreCase = true) }
                                 val resAvail = resTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
@@ -1209,13 +1228,14 @@ object RollResolver {
             "spell" -> {
                 val matchedAction = sheet.actions.find { it.id == request.targetId }
                 val isItemSpell = request.targetId.startsWith("item-spell-")
+                val isWandMagicMissiles = request.targetId.equals("item-spell-wand-magic-missiles-magic-missile", ignoreCase = true)
                 val itemGrantedSpellId = if (isItemSpell) {
                     char.inventory?.firstNotNullOfOrNull { inv ->
                         val itemIdForMatch = inv.item?.id ?: inv.itemId
                         inv.item?.mechanics?.grantedSpells?.find { gs ->
                             "item-spell-$itemIdForMatch-${gs.spellId}" == request.targetId
                         }?.spellId
-                    }
+                    } ?: if (isWandMagicMissiles) "magic-missile" else null
                 } else null
                 val lookupSpellId = itemGrantedSpellId ?: request.targetId
                 val knownSpell = sheet.knownSpells.find { it.spell.id == lookupSpellId }
@@ -1240,10 +1260,30 @@ object RollResolver {
                 val usedFreeCast = usedGrantFreeCast || usedStarMapFreeCast
                 val castSlotLevel = when {
                     baseLevel <= 0 -> 0
+                    isWandMagicMissiles -> (request.slotLevel ?: 1).coerceIn(1, 7)
                     isItemSpell || usedFreeCast -> baseLevel
                     else -> (request.slotLevel ?: baseLevel).coerceAtLeast(baseLevel)
                 }
-                val upcastLevels = if (baseLevel > 0 && !isItemSpell) (castSlotLevel - baseLevel).coerceAtLeast(0) else 0
+                if (isWandMagicMissiles) {
+                    val wandInv = sheet.inventoryItems.find { it.item.id.equals("wand-magic-missiles", ignoreCase = true) }
+                    val wandCurr = wandInv?.currentUses ?: wandInv?.item?.uses ?: wandInv?.item?.usesMax ?: 0
+                    if (wandCurr < castSlotLevel) {
+                        triggeredEffects.add("Insufficient Wand of Magic Missiles charges ($wandCurr remaining, $castSlotLevel required for Level $castSlotLevel cast)!")
+                        return RollOutcome(
+                            rollType = "spell",
+                            targetId = request.targetId,
+                            title = title,
+                            diceMode = request.diceMode,
+                            advantageMode = effectiveAdvantage,
+                            isSuccess = false,
+                            triggeredEffects = triggeredEffects.toTypedArray(),
+                            detailedFormula = "Insufficient Wand Charges ($wandCurr/$castSlotLevel)",
+                            summary = "$title failed: requires $castSlotLevel charge(s), only $wandCurr remaining."
+                        )
+                    }
+                    triggeredEffects.add("Wand of Magic Missiles: Expended $castSlotLevel charge(s) to fire ${2 + castSlotLevel} Magic Missile darts!")
+                }
+                val upcastLevels = if (baseLevel > 0 && (!isItemSpell || isWandMagicMissiles)) (castSlotLevel - baseLevel).coerceAtLeast(0) else 0
                 val primaryCastStat = spell?.let { sp ->
                     sheet.spellcastingStats.find { stat ->
                         sp.classes.any { c -> c.equals(stat.classId, ignoreCase = true) } ||
@@ -1525,7 +1565,7 @@ object RollResolver {
                 if (isMagicMissile) {
                     val dartCount = 3 + upcastLevels
                     val rawSeedFlat = mech?.damage?.firstOrNull()?.flatBonus ?: 0
-                    val extraGlobalFlat = if (matchedAction != null) {
+                    val extraGlobalFlat = if (matchedAction != null && !isItemSpell) {
                         (matchedAction.damageBonus - rawSeedFlat).coerceAtLeast(0)
                     } else 0
                     val manualSpellModBonus = if (request.addSpellcastingModToDamage) {
@@ -2570,6 +2610,42 @@ object RollResolver {
                         else "Boon of the Night Spirit — Shadowy Form (Bonus Action): Invisible in Dim Light/Darkness + Resistance to all damage except Psychic & Radiant!"
                     )
                 }
+                if (request.targetId in setOf("species-stones-endurance", "species-storms-thunder", "species-clouds-jaunt")) {
+                    val gaTracked = sheet.trackedResources.find { it.resource.id.equals("giant-ancestry", ignoreCase = true) }
+                    val gaAvail = gaTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
+                    if (gaAvail < 1) {
+                        triggeredEffects.add("Insufficient Giant Ancestry uses (0 remaining) for $title!")
+                        return RollOutcome(
+                            rollType = "feature",
+                            targetId = request.targetId,
+                            title = title,
+                            diceMode = request.diceMode,
+                            advantageMode = effectiveAdvantage,
+                            isSuccess = false,
+                            triggeredEffects = triggeredEffects.toTypedArray(),
+                            detailedFormula = "0 Giant Ancestry uses remaining",
+                            summary = "$title failed: 0 Giant Ancestry uses remaining."
+                        )
+                    }
+                    consumedResources.add("giant-ancestry")
+                    if (request.targetId == "species-clouds-jaunt") {
+                        triggeredEffects.add("Cloud's Jaunt (Goliath Giant Ancestry): Teleported up to 30 ft. to an unoccupied space you can see!")
+                    }
+                }
+                if (request.targetId == "species-inner-radiance-aura") {
+                    val auraDmg = sheet.combatStats.proficiencyBonus
+                    damageParts.add(
+                        DamageBreakdownPart(
+                            source = "Inner Radiance Aura (10 ft.)",
+                            diceFormula = "+$auraDmg",
+                            rolledValues = emptyArray(),
+                            flatBonus = auraDmg,
+                            subtotal = auraDmg,
+                            damageType = "radiant"
+                        )
+                    )
+                    triggeredEffects.add("Inner Radiance (Aasimar Celestial Revelation): Dealt $auraDmg Radiant damage to every creature within 10 ft. at the end of your turn!")
+                }
                 if (request.targetId == "fiend-dark-ones-blessing") {
                     totalTempHp = max(1, action?.damageBonus ?: 1)
                     triggeredEffects.add("Dark One's Blessing (Fiend Patron): Granted +$totalTempHp Temporary HP upon reducing an enemy within 10 ft. to 0 HP!")
@@ -2606,6 +2682,10 @@ object RollResolver {
                                 triggeredEffects.add("Cutting Words (College of Lore, 1 Bardic Inspiration): Subtracted -$sub ([${rolled.joinToString("+")}]) from target's attack roll, ability check, or damage roll!")
                             } else if (request.targetId == "feat-interception") {
                                 triggeredEffects.add("Interception (Fighting Style Reaction): Reduced incoming damage to adjacent ally by $sub ([${rolled.joinToString("+")}] + $flat PB)!")
+                            } else if (request.targetId == "species-stones-endurance") {
+                                triggeredEffects.add("Stone's Endurance (Goliath Reaction): Reduced incoming damage by $sub ([${rolled.joinToString("+")}] + $flat CON)!")
+                            } else if (request.targetId == "species-storms-thunder") {
+                                triggeredEffects.add("Storm's Thunder (Goliath Reaction): Dealt $sub Thunder damage ([${rolled.joinToString("+")}]) to attacker within 60 ft.!")
                             } else if (action.saveAbility != null && action.saveDC != null) {
                                 triggeredEffects.add("$title: Target makes DC ${action.saveDC} ${action.saveAbility} Save (${if (action.saveHalfDamage) "half on success" else "negates on success"}). Rolled $sub $dType damage!")
                             }
