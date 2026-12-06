@@ -479,7 +479,8 @@ export function KmpCharacterProvider({
                     smiteSlotLevel: request.smiteSlotLevel ?? null,
                     smiteVsUndeadOrFiend: request.smiteVsUndeadOrFiend || false,
                     cunningStrikeIds: request.cunningStrikeIds || [],
-                    transmutedElement: request.transmutedElement ?? null
+                    transmutedElement: request.transmutedElement ?? null,
+                    portentDieIndex: request.portentDieIndex ?? null
                 }
             });
         },
@@ -509,7 +510,8 @@ export function KmpCharacterProvider({
                     smiteSlotLevel: request.smiteSlotLevel ?? null,
                     smiteVsUndeadOrFiend: request.smiteVsUndeadOrFiend || false,
                     cunningStrikeIds: request.cunningStrikeIds || [],
-                    transmutedElement: request.transmutedElement ?? null
+                    transmutedElement: request.transmutedElement ?? null,
+                    portentDieIndex: request.portentDieIndex ?? null
                 }
             });
             if (result?.lastRollOutcome) {
@@ -550,10 +552,16 @@ export function KmpCharacterProvider({
             // Resources & Active Effects
             useResource: (resourceId: string, amount?: number) =>
                 dispatchCommand({ type: "USE_RESOURCE", targetId: resourceId, amount: amount ?? null }),
-            useFocusAction: (action: "patient-defense" | "step-of-the-wind") =>
+            useFocusAction: (action: "patient-defense" | "step-of-the-wind" | "elemental-attunement") =>
                 dispatchCommand({ type: "USE_RESOURCE", targetId: "ki-points", textValue: action }),
             convertSorceryPoints: (direction: "to_slot" | "to_sp", slotLevel: number) =>
                 dispatchCommand({ type: "CONVERT_SORCERY_POINTS", textValue: direction, intValue: slotLevel }),
+            activateBastionOfLaw: (diceCount: number) =>
+                dispatchCommand({ type: "USE_RESOURCE", targetId: "sorcery-points", amount: diceCount, textValue: "bastion-of-law" }),
+            useMantleOfInspiration: () =>
+                dispatchCommand({ type: "USE_RESOURCE", targetId: "bardic-inspiration", textValue: "mantle-of-inspiration" }),
+            rollPortentDice: () =>
+                dispatchCommand({ type: "ROLL_PORTENT_DICE" }),
             updateResource: (resourceId: string, newUsed: number) => {
                 const current = (sheet?.trackedResources || []).find((r: any) => r.resource.id === resourceId);
                 if (!current) return;

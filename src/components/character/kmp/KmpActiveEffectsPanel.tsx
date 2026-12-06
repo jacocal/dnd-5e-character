@@ -86,11 +86,34 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
         }
     };
 
+    const abjurerCls = (character.classes || []).find(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "wizard" &&
+            (c.level ?? 0) >= 3 &&
+            String(c.subclassId || "").toLowerCase().includes("abjurer")
+    );
+    const intModVal = Math.floor(((character.int ?? 10) - 10) / 2);
+    const arcaneWardMax = abjurerCls ? abjurerCls.level * 2 + Math.max(0, intModVal) : 0;
+    const arcaneWardCur = abjurerCls
+        ? Math.max(0, Math.min(arcaneWardMax, character.proficiencies?.arcaneWardHp ?? arcaneWardMax))
+        : 0;
+    const divinerCls = (character.classes || []).find(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "wizard" &&
+            (c.level ?? 0) >= 3 &&
+            String(c.subclassId || "").toLowerCase().includes("diviner")
+    );
+    const portentDice: number[] = Array.isArray(character.proficiencies?.portentDice)
+        ? character.proficiencies.portentDice
+        : [];
+
     const hasAnyActiveStatus =
         sources.length > 0 ||
         activeConditions.length > 0 ||
         !!concentrationSpell ||
-        exhaustion > 0;
+        exhaustion > 0 ||
+        !!abjurerCls ||
+        !!divinerCls;
 
     return (
         <div
@@ -234,6 +257,53 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                         </div>
                     )}
 
+                    {/* 1b. Subclass Signature Pools (Abjurer Arcane Ward & Diviner Portent Dice) */}
+                    {(abjurerCls || divinerCls) && (
+                        <div className="flex flex-wrap gap-1.5">
+                            {abjurerCls && (
+                                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/40 text-xs">
+                                    <span className="font-bold text-indigo-800 dark:text-indigo-200">
+                                        Arcane Ward
+                                    </span>
+                                    <span className="font-mono font-bold text-indigo-600 dark:text-indigo-300">
+                                        {arcaneWardCur} / {arcaneWardMax} HP
+                                    </span>
+                                    <span className="text-[10px] text-indigo-500/90 dark:text-indigo-400">
+                                        (Absorbs dmg first • +2×Lvl on Abjuration)
+                                    </span>
+                                </div>
+                            )}
+                            {divinerCls && (
+                                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-500/15 border border-violet-500/40 text-xs">
+                                    <span className="font-bold text-violet-800 dark:text-violet-200">
+                                        Portent Dice:
+                                    </span>
+                                    {portentDice.length > 0 ? (
+                                        <div className="flex items-center gap-1">
+                                            {portentDice.map((val, idx) => (
+                                                <span
+                                                    key={`portent-${idx}`}
+                                                    className="px-1.5 py-0.2 rounded bg-violet-600 text-white font-mono text-[11px] font-bold"
+                                                    title="Select this Portent die in the Roll Composer to replace any d20 roll"
+                                                >
+                                                    {val}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => viewModel?.rollPortentDice()}
+                                            className="px-1.5 py-0.2 rounded bg-violet-600 hover:bg-violet-500 text-white text-[10px] font-bold"
+                                        >
+                                            🎲 Roll Portent
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     {/* 2. Active Buff / Resource Modifiers */}
                     {sources.length > 0 && (
                         <div className="flex flex-wrap gap-1.5">
@@ -293,6 +363,14 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                                                     return "Disengage + Dash + 2× Jump";
                                                 if (m.target === "extended_conc_adv")
                                                     return "2× Duration + Adv Conc. Saves";
+                                                if (m.target === "elemental_attunement") {
+                                                    const elem = String(m.valueString || "fire");
+                                                    return `15 ft. Reach (${elem.charAt(0).toUpperCase() + elem.slice(1)})`;
+                                                }
+                                                if (m.target === "bastion_of_law")
+                                                    return `${m.value ?? 1}d8 Damage Reduction Ward`;
+                                                if (m.target === "invoke_duplicity")
+                                                    return "Adv vs Enemies within 5 ft. of Illusion";
                                                 return `${m.target}${
                                                     m.value !== undefined && m.value !== 0
                                                         ? ` ${m.value > 0 ? `+${m.value}` : m.value}`
@@ -328,6 +406,16 @@ export function KmpActiveEffectsPanel({ className }: KmpActiveEffectsPanelProps)
                                             onClick={() => viewModel?.switchEffectVariant("dragons-breath")}
                                             className="px-1.5 py-0.2 rounded bg-amber-600/20 hover:bg-amber-600/35 text-[9px] font-bold text-amber-800 dark:text-amber-200 border border-amber-500/40"
                                             title="Cycle Dragon's Breath Element (Fire / Cold / Lightning / Acid / Poison)"
+                                        >
+                                            ⇄ Element
+                                        </button>
+                                    )}
+                                    {source.sourceId === "elemental-attunement" && (
+                                        <button
+                                            type="button"
+                                            onClick={() => viewModel?.switchEffectVariant("elemental-attunement")}
+                                            className="px-1.5 py-0.2 rounded bg-amber-600/20 hover:bg-amber-600/35 text-[9px] font-bold text-amber-800 dark:text-amber-200 border border-amber-500/40"
+                                            title="Cycle Elemental Attunement Type (Acid / Cold / Fire / Lightning / Thunder)"
                                         >
                                             ⇄ Element
                                         </button>

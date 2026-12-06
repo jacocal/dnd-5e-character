@@ -73,6 +73,35 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
         }
     }
 
+    const classesList: any[] = character?.classes || [];
+    const isAncients7Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "paladin" &&
+            (c.level ?? 0) >= 7 &&
+            String(c.subclassId || "").toLowerCase().includes("ancients")
+    );
+    if (isAncients7Plus) {
+        out.push({ type: "necrotic", source: "Aura of Warding" });
+        out.push({ type: "psychic", source: "Aura of Warding" });
+        out.push({ type: "radiant", source: "Aura of Warding" });
+    }
+    const isWildHeartBearRaging =
+        classesList.some(
+            (c: any) =>
+                String(c.classId).toLowerCase() === "barbarian" &&
+                (c.level ?? 0) >= 3 &&
+                String(c.subclassId || "").toLowerCase().includes("wildheart")
+        ) &&
+        ((character?.conditions || []).some((c: any) => String(c.conditionId || "").toLowerCase() === "raging") ||
+            activeMods.some((m: any) => String(m.sourceId || "").toLowerCase() === "rage")) &&
+        (character?.proficiencies?.featureChoices?.["subclass:barbarian-wildheart:rage:3"] || "wildheart-bear") ===
+            "wildheart-bear";
+    if (isWildHeartBearRaging) {
+        for (const t of ["acid", "cold", "fire", "lightning", "poison", "thunder"]) {
+            out.push({ type: t, source: "Wild Heart (Bear)" });
+        }
+    }
+
     for (const tr of character?.traits || []) {
         for (const m of tr?.modifiers || []) {
             if (String(m?.type || "").toLowerCase() === "damage_resistance" && m?.target) {

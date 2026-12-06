@@ -207,6 +207,7 @@ object RollResolver {
             "wis_mod" -> max(0, getMod("wis"))
             "cha_mod" -> max(0, getMod("cha"))
             "cha_mod_min_1" -> max(1, getMod("cha"))
+            "flat_10" -> 10
             else -> 0
         }
     }
@@ -216,6 +217,27 @@ object RollResolver {
         val physicalQueue = request.physicalDamageRolls.toMutableList()
         val selectedRiders = sheet.availableRiders.filter { request.selectedRiderIds.contains(it.id) }
         val triggeredEffects = mutableListOf<String>()
+
+        // 2024 PHB Diviner Wizard Portent: Replace a d20 roll with a stored Portent die (bypasses Advantage/Disadvantage)
+        val activePortentVal: Int? = request.portentDieIndex?.let { idx ->
+            char.proficiencies?.portentDice?.getOrNull(idx)?.coerceIn(1, 20)
+        }
+        var portentUsedOnThisRoll = false
+        fun rollD20(
+            advantageMode: String,
+            diceMode: String,
+            physicalD20: Array<Int>,
+            hasHalflingLucky: Boolean = false,
+            triggeredEffects: MutableList<String>? = null,
+            overrideNatural20: Boolean = false
+        ): Pair<Array<Int>, Int> {
+            if (activePortentVal != null && !portentUsedOnThisRoll) {
+                portentUsedOnThisRoll = true
+                triggeredEffects?.add("Portent (Diviner Wizard): Replaced d20 roll with pre-rolled Portent die [$activePortentVal]!")
+                return Pair(arrayOf(activePortentVal), activePortentVal)
+            }
+            return RollResolver.rollD20(advantageMode, diceMode, physicalD20, hasHalflingLucky, triggeredEffects, overrideNatural20)
+        }
 
         // Detect character traits, feats, and class features for causal triggers
         val hasHalflingLucky = char.raceId.startsWith("halfling", ignoreCase = true) ||
@@ -718,6 +740,14 @@ object RollResolver {
                     val totalDamage = damageParts.sumOf { it.subtotal }
                     val flurrySummary = "$hitCount/$strikeCount strikes hit • ${strikeSummaries.joinToString(" • ")}"
                     triggeredEffects.add("Flurry of Blows (1 Focus Point${if (monkLvl >= 10) " • Heightened Focus" else ""}): $flurrySummary")
+                    val isOpenHandMonk = char.classes?.any {
+                        it.classId.equals("monk", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("openhand", ignoreCase = true) == true)
+                    } == true
+                    if (isOpenHandMonk && hitCount > 0) {
+                        val wisModOh = sheet.abilityScores.find { it.ability.equals("wis", ignoreCase = true) }?.modifier ?: 0
+                        val ohDc = 8 + sheet.combatStats.proficiencyBonus + wisModOh
+                        triggeredEffects.add("Open Hand Technique (Open Hand Monk): Apply Addle (no OAs), Push (STR Save DC $ohDc, 15 ft.), or Topple (DEX Save DC $ohDc, Prone) on each hitting Flurry strike!")
+                    }
                     return RollOutcome(
                         rollType = "weapon_attack",
                         targetId = request.targetId,
@@ -2296,14 +2326,15 @@ object RollResolver {
                 val title = action?.name ?: request.targetId
                 val damageParts = mutableListOf<DamageBreakdownPart>()
                 var totalHealing = 0
+                var totalTempHp = 0
                 val consumedResources = mutableListOf<String>()
                 if (request.targetId == "species-breath-weapon") consumedResources.add("breath-weapon")
                 if (request.targetId == "species-healing-hands") consumedResources.add("healing-hands")
-                if (request.targetId == "monk-deflect-redirect") {
+                if (request.targetId == "monk-deflect-redirect" || request.targetId == "shadow-arts-darkness") {
                     val kiTracked = sheet.trackedResources.find { it.resource.id.equals("ki-points", ignoreCase = true) }
                     val kiAvail = kiTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
                     if (kiAvail < 1) {
-                        triggeredEffects.add("Insufficient Focus Points (0 remaining) for Deflect Redirect!")
+                        triggeredEffects.add("Insufficient Focus Points (0 remaining) for $title!")
                         return RollOutcome(
                             rollType = "feature",
                             targetId = request.targetId,
@@ -2317,6 +2348,32 @@ object RollResolver {
                         )
                     }
                     consumedResources.add("ki-points")
+                    if (request.targetId == "shadow-arts-darkness") {
+                        triggeredEffects.add("Shadow Arts: Darkness (1 Focus): Cast 15-ft. Sphere of Darkness without components — you can see through your own Darkness!")
+                    }
+                }
+                if (request.targetId == "bard-cutting-words") {
+                    val biTracked = sheet.trackedResources.find { it.resource.id.equals("bardic-inspiration", ignoreCase = true) }
+                    val biAvail = biTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
+                    if (biAvail < 1) {
+                        triggeredEffects.add("Insufficient Bardic Inspiration (0 remaining) for Cutting Words!")
+                        return RollOutcome(
+                            rollType = "feature",
+                            targetId = request.targetId,
+                            title = title,
+                            diceMode = request.diceMode,
+                            advantageMode = effectiveAdvantage,
+                            isSuccess = false,
+                            triggeredEffects = triggeredEffects.toTypedArray(),
+                            detailedFormula = "0 Bardic Inspiration remaining",
+                            summary = "$title failed: 0 Bardic Inspiration remaining."
+                        )
+                    }
+                    consumedResources.add("bardic-inspiration")
+                }
+                if (request.targetId == "fiend-dark-ones-blessing") {
+                    totalTempHp = max(1, action?.damageBonus ?: 1)
+                    triggeredEffects.add("Dark One's Blessing (Fiend Patron): Granted +$totalTempHp Temporary HP upon reducing an enemy within 10 ft. to 0 HP!")
                 }
 
                 if (!action?.baseDamageDice.isNullOrBlank()) {
@@ -2326,22 +2383,31 @@ object RollResolver {
                         val flat = action.damageBonus
                         val sub = max(1, rolled.sum() + flat)
                         val dType = action.damageType ?: "fire"
-                        damageParts.add(
-                            DamageBreakdownPart(
-                                source = title,
-                                diceFormula = "${spec.count}d${spec.sides}${if (flat != 0) (if (flat > 0) "+$flat" else "$flat") else ""}",
-                                rolledValues = rolled,
-                                flatBonus = flat,
-                                subtotal = sub,
-                                damageType = dType
+                        if (request.targetId == "world-tree-vitality") {
+                            totalTempHp = sub
+                            triggeredEffects.add("Vitality of the Tree (World Tree Barbarian): Rolled ${spec.count}d${spec.sides} [${rolled.joinToString("+")}] → Granted +$sub Temporary HP to an ally within 10 ft.!")
+                        } else {
+                            damageParts.add(
+                                DamageBreakdownPart(
+                                    source = title,
+                                    diceFormula = "${spec.count}d${spec.sides}${if (flat != 0) (if (flat > 0) "+$flat" else "$flat") else ""}",
+                                    rolledValues = rolled,
+                                    flatBonus = flat,
+                                    subtotal = sub,
+                                    damageType = dType
+                                )
                             )
-                        )
-                        if (request.targetId == "monk-deflect-attacks") {
-                            val dexMod = sheet.abilityScores.find { it.ability.equals("dex", ignoreCase = true) }?.modifier ?: 0
-                            val deflectDc = 8 + sheet.combatStats.proficiencyBonus + dexMod
-                            triggeredEffects.add("$title (0 Focus): Reduced incoming attack damage by $sub ([${rolled.joinToString("+")}] + $flat)! If reduced to 0, spend 1 Focus for Deflect Redirect (DEX Save DC $deflectDc).")
-                        } else if (action.saveAbility != null && action.saveDC != null) {
-                            triggeredEffects.add("$title: Target makes DC ${action.saveDC} ${action.saveAbility} Save (${if (action.saveHalfDamage) "half on success" else "negates on success"}). Rolled $sub $dType damage!")
+                            if (request.targetId == "monk-deflect-attacks") {
+                                val dexMod = sheet.abilityScores.find { it.ability.equals("dex", ignoreCase = true) }?.modifier ?: 0
+                                val deflectDc = 8 + sheet.combatStats.proficiencyBonus + dexMod
+                                triggeredEffects.add("$title (0 Focus): Reduced incoming attack damage by $sub ([${rolled.joinToString("+")}] + $flat)! If reduced to 0, spend 1 Focus for Deflect Redirect (DEX Save DC $deflectDc).")
+                            } else if (request.targetId == "clockwork-bastion-roll") {
+                                triggeredEffects.add("Bastion of Law (Clockwork Sorcerer): Rolled ${spec.count}d${spec.sides} [${rolled.joinToString("+")}] → Reduced incoming damage by $sub! Ward expended.")
+                            } else if (request.targetId == "bard-cutting-words") {
+                                triggeredEffects.add("Cutting Words (College of Lore, 1 Bardic Inspiration): Subtracted -$sub ([${rolled.joinToString("+")}]) from target's attack roll, ability check, or damage roll!")
+                            } else if (action.saveAbility != null && action.saveDC != null) {
+                                triggeredEffects.add("$title: Target makes DC ${action.saveDC} ${action.saveAbility} Save (${if (action.saveHalfDamage) "half on success" else "negates on success"}). Rolled $sub $dType damage!")
+                            }
                         }
                     }
                 }
@@ -2355,6 +2421,7 @@ object RollResolver {
                 }
                 val totalDamage = damageParts.sumOf { it.subtotal }
                 val summary = when {
+                    totalTempHp > 0 -> "$title: Granted +$totalTempHp Temporary HP"
                     totalDamage > 0 -> "$title: $totalDamage ${action?.damageType ?: ""} damage${action?.saveDC?.let { " (DC $it ${action.saveAbility} Save)" } ?: ""}"
                     totalHealing > 0 -> "$title: Restored +$totalHealing HP"
                     else -> "$title activated!"
@@ -2368,6 +2435,7 @@ object RollResolver {
                     damageParts = damageParts.toTypedArray(),
                     totalDamage = totalDamage,
                     totalHealing = totalHealing,
+                    totalTempHp = totalTempHp,
                     consumedResourceIds = consumedResources.toTypedArray(),
                     triggeredEffects = triggeredEffects.toTypedArray(),
                     detailedFormula = summary,

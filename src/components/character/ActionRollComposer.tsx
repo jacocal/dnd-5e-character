@@ -45,6 +45,7 @@ export interface RollRequestPayload {
     smiteVsUndeadOrFiend?: boolean;
     cunningStrikeIds?: string[];
     transmutedElement?: string | null;
+    portentDieIndex?: number | null;
     label?: string;
 }
 
@@ -82,6 +83,7 @@ export function ActionRollComposer({
     const [smiteVsUndeadOrFiend, setSmiteVsUndeadOrFiend] = useState(false);
     const [cunningStrikeIds, setCunningStrikeIds] = useState<string[]>([]);
     const [transmutedElement, setTransmutedElement] = useState<string>("fire");
+    const [portentDieIndex, setPortentDieIndex] = useState<number | null>(null);
     const [targetAcOrDc, setTargetAcOrDc] = useState<string>("");
     const [physD20First, setPhysD20First] = useState<string>("15");
     const [physD20Second, setPhysD20Second] = useState<string>("12");
@@ -134,6 +136,7 @@ export function ActionRollComposer({
         setSmiteVsUndeadOrFiend(initialRequest.smiteVsUndeadOrFiend || false);
         setCunningStrikeIds(initialRequest.cunningStrikeIds || []);
         setTransmutedElement(initialRequest.transmutedElement || "fire");
+        setPortentDieIndex(initialRequest.portentDieIndex ?? null);
         if (initialRequest.rollType === "custom_dice" && initialRequest.targetId) {
             setCustomDiceFormula(initialRequest.targetId);
         }
@@ -222,6 +225,7 @@ export function ActionRollComposer({
                 smiteVsUndeadOrFiend,
                 cunningStrikeIds: selectedRiderIds.includes("rider-sneak-attack") ? cunningStrikeIds : [],
                 transmutedElement: selectedRiderIds.includes("mm-transmuted") ? transmutedElement : null,
+                portentDieIndex,
                 targetAcOrDc: parsedTarget
             });
             if (concentrationRequiredDc && onDismissConcentrationPrompt) {
@@ -377,6 +381,39 @@ export function ActionRollComposer({
                             />
                         </div>
                     </div>
+
+                    {/* Diviner Wizard Portent Die Selector (replaces any d20 roll!) */}
+                    {(() => {
+                        const portentDice: number[] = Array.isArray(sheet?.character?.proficiencies?.portentDice)
+                            ? sheet.character.proficiencies.portentDice
+                            : [];
+                        const isD20Roll = !["feature", "hit_die", "custom_dice"].includes(effectiveRollType);
+                        if (!isD20Roll || portentDice.length === 0) return null;
+                        return (
+                            <div className="p-2.5 rounded-lg bg-violet-950/40 border border-violet-500/40 flex items-center justify-between gap-2 flex-wrap">
+                                <div className="text-[11px] text-violet-200">
+                                    <strong className="text-violet-300">Diviner Portent:</strong> Replace this d20 roll with a stored die
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                    {portentDice.map((val, idx) => (
+                                        <button
+                                            key={`composer-portent-${idx}`}
+                                            type="button"
+                                            onClick={() => setPortentDieIndex(portentDieIndex === idx ? null : idx)}
+                                            className={cn(
+                                                "px-2.5 py-1 rounded text-xs font-mono font-bold border transition-all",
+                                                portentDieIndex === idx
+                                                    ? "bg-violet-500 border-violet-300 text-white shadow-sm"
+                                                    : "bg-slate-950 border-violet-600/50 text-violet-200 hover:border-violet-400"
+                                            )}
+                                        >
+                                            d20 = {val}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        );
+                    })()}
 
                     {effectiveRollType === "concentration" && (
                         <div className="p-2.5 rounded-lg bg-purple-950/60 border border-purple-500/40 text-purple-200 flex items-center justify-between gap-2 text-xs">

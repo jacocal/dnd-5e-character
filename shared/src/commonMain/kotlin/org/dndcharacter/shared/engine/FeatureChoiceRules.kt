@@ -239,6 +239,39 @@ internal object FeatureChoiceRules {
             FeatureChoiceOption("feat-skill-exp:$key", name, "Gain Expertise (2× PB) in $name (${ab.uppercase()}).", "$name Expertise")
         }.toTypedArray()
 
+        val isWildHeart3Plus = char.classes?.any {
+            it.classId.equals("barbarian", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("wildheart", ignoreCase = true) == true)
+        } == true
+        if (isWildHeart3Plus) {
+            addSlot(
+                "subclass:barbarian-wildheart:rage:3",
+                "Rage of the Wilds (Wild Heart)",
+                "Barbarian (Path of the Wild Heart)",
+                3,
+                arrayOf(
+                    FeatureChoiceOption(
+                        "wildheart-bear",
+                        "Bear (Damage Resistance)",
+                        "While Raging, you have Resistance to every damage type except Force, Necrotic, Psychic, and Radiant.",
+                        "Resist all except Force/Necrotic/Psychic/Radiant while Raging"
+                    ),
+                    FeatureChoiceOption(
+                        "wildheart-eagle",
+                        "Eagle (Bonus Action Mobility)",
+                        "While Raging, you can take both the Disengage and Dash actions as a single Bonus Action.",
+                        "BA Dash + Disengage while Raging"
+                    ),
+                    FeatureChoiceOption(
+                        "wildheart-wolf",
+                        "Wolf (Pack Tactics Aura)",
+                        "While Raging, your allies have Advantage on melee attack rolls against any enemy within 5 ft. of you.",
+                        "Allies gain Melee Advantage within 5 ft."
+                    )
+                ),
+                "wildheart-bear"
+            )
+        }
+
         val isLoreBard3Plus = char.classes?.any {
             it.classId.equals("bard", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("lore", ignoreCase = true) == true)
         } == true
