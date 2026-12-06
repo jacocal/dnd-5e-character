@@ -113,6 +113,20 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
             out.push({ type: t, source: "Full of Stars (Starry Form)" });
         }
     }
+    const featIdsLower = (character?.feats || []).map((f: any) => String(f?.id || "").toLowerCase());
+    if (featIdsLower.includes("boon-energy-resistance")) {
+        const fc = character?.proficiencies?.featureChoices || {};
+        const pick1 = String(fc["feat:boon-energy-resistance:1"] || "boon-res:fire").replace(/^boon-res:/i, "").toLowerCase();
+        const pick2 = String(fc["feat:boon-energy-resistance:2"] || "boon-res:cold").replace(/^boon-res:/i, "").toLowerCase();
+        if (pick1) out.push({ type: pick1, source: "Boon of Energy Resistance" });
+        if (pick2) out.push({ type: pick2, source: "Boon of Energy Resistance" });
+    }
+    const isShadowyFormActive = (character?.activeModifiers || []).some(
+        (am: any) => String(am?.sourceId || "").toLowerCase() === "shadowy-form"
+    );
+    if (isShadowyFormActive) {
+        out.push({ type: "all (except psychic & radiant)", source: "Shadowy Form (Night Spirit)" });
+    }
 
     for (const tr of character?.traits || []) {
         for (const m of tr?.modifiers || []) {
@@ -363,6 +377,33 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                             {darkvision > 0 ? `${darkvision} ft.` : "None"}
                         </span>
                     </div>
+
+                    {((character?.feats || []).some((f: any) => String(f?.id || "").toLowerCase() === "boon-truesight")) && (
+                        <div className="px-2.5 py-1.5 rounded-lg bg-purple-50/60 dark:bg-purple-950/25 border border-purple-200/70 dark:border-purple-800/50 flex items-center justify-between">
+                            <span className="text-[9px] font-bold uppercase text-purple-600 dark:text-purple-400 flex items-center gap-1">
+                                <Eye size={10} /> Truesight
+                            </span>
+                            <span className="text-xs font-bold font-mono text-purple-700 dark:text-purple-300">
+                                60 ft.
+                            </span>
+                        </div>
+                    )}
+
+                    {(((character?.feats || []).some((f: any) =>
+                        ["skulker", "fighting-style-blind-fighting"].includes(String(f?.id || "").toLowerCase())
+                    )) ||
+                        Object.values(character?.proficiencies?.featureChoices || {}).some(
+                            (v: any) => String(v || "").toLowerCase() === "fs-blind-fighting"
+                        )) && (
+                        <div className="px-2.5 py-1.5 rounded-lg bg-sky-50/60 dark:bg-sky-950/25 border border-sky-200/70 dark:border-sky-800/50 flex items-center justify-between">
+                            <span className="text-[9px] font-bold uppercase text-sky-600 dark:text-sky-400 flex items-center gap-1">
+                                <Eye size={10} /> Blindsight
+                            </span>
+                            <span className="text-xs font-bold font-mono text-sky-700 dark:text-sky-300">
+                                10 ft.
+                            </span>
+                        </div>
+                    )}
 
                     <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between col-span-2 sm:col-span-2">
                         <span className="text-[9px] font-bold uppercase text-slate-400 flex items-center gap-1">

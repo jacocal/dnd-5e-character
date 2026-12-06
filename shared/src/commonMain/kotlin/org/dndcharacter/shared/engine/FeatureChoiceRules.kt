@@ -475,6 +475,86 @@ internal object FeatureChoiceRules {
             }
         }
 
+        if (char.feats?.any { it.id.equals("musician", ignoreCase = true) } == true) {
+            val instrumentOptions = arrayOf(
+                FeatureChoiceOption("tool-inst-bagpipes", "Bagpipes", "Musical Instrument proficiency (Musician).", "Instrument: Bagpipes"),
+                FeatureChoiceOption("tool-inst-drum", "Drum", "Musical Instrument proficiency (Musician).", "Instrument: Drum"),
+                FeatureChoiceOption("tool-inst-dulcimer", "Dulcimer", "Musical Instrument proficiency (Musician).", "Instrument: Dulcimer"),
+                FeatureChoiceOption("tool-inst-flute", "Flute", "Musical Instrument proficiency (Musician).", "Instrument: Flute"),
+                FeatureChoiceOption("tool-inst-horn", "Horn", "Musical Instrument proficiency (Musician).", "Instrument: Horn"),
+                FeatureChoiceOption("tool-inst-lute", "Lute", "Musical Instrument proficiency (Musician).", "Instrument: Lute"),
+                FeatureChoiceOption("tool-inst-lyre", "Lyre", "Musical Instrument proficiency (Musician).", "Instrument: Lyre"),
+                FeatureChoiceOption("tool-inst-pan-flute", "Pan Flute", "Musical Instrument proficiency (Musician).", "Instrument: Pan Flute"),
+                FeatureChoiceOption("tool-inst-shawm", "Shawm", "Musical Instrument proficiency (Musician).", "Instrument: Shawm"),
+                FeatureChoiceOption("tool-inst-viol", "Viol", "Musical Instrument proficiency (Musician).", "Instrument: Viol")
+            )
+            for (pick in 1..3) {
+                addSlot(
+                    "feat:musician:instrument:$pick",
+                    "Musician — Musical Instrument $pick/3",
+                    "Feat: Musician",
+                    1,
+                    instrumentOptions
+                )
+            }
+        }
+
+        if (char.feats?.any { it.id.equals("crafter", ignoreCase = true) } == true) {
+            val artisanToolOptions = arrayOf(
+                FeatureChoiceOption("tool-art-carpenter", "Carpenter's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Carpenter's Tools"),
+                FeatureChoiceOption("tool-art-leatherworker", "Leatherworker's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Leatherworker's Tools"),
+                FeatureChoiceOption("tool-art-mason", "Mason's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Mason's Tools"),
+                FeatureChoiceOption("tool-art-potter", "Potter's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Potter's Tools"),
+                FeatureChoiceOption("tool-art-smith", "Smith's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Smith's Tools"),
+                FeatureChoiceOption("tool-art-tinker", "Tinker's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Tinker's Tools"),
+                FeatureChoiceOption("tool-art-weaver", "Weaver's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Weaver's Tools"),
+                FeatureChoiceOption("tool-art-woodcarver", "Woodcarver's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Woodcarver's Tools"),
+                FeatureChoiceOption("tool-art-alchemist", "Alchemist's Supplies", "Artisan's Tool proficiency (Crafter).", "Tool: Alchemist's Supplies"),
+                FeatureChoiceOption("tool-art-cook", "Cook's Utensils", "Artisan's Tool proficiency (Crafter).", "Tool: Cook's Utensils"),
+                FeatureChoiceOption("tool-art-jeweler", "Jeweler's Tools", "Artisan's Tool proficiency (Crafter).", "Tool: Jeweler's Tools"),
+                FeatureChoiceOption("tool-art-painter", "Painter's Supplies", "Artisan's Tool proficiency (Crafter).", "Tool: Painter's Supplies")
+            )
+            for (pick in 1..3) {
+                addSlot(
+                    "feat:crafter:tool:$pick",
+                    "Crafter — Artisan's Tool $pick/3",
+                    "Feat: Crafter",
+                    1,
+                    artisanToolOptions
+                )
+            }
+        }
+
+        if (char.feats?.any { it.id.equals("boon-energy-resistance", ignoreCase = true) } == true) {
+            val energyResOptions = arrayOf(
+                FeatureChoiceOption("boon-res:acid", "Acid Resistance", "Gain Resistance to Acid damage (swappable on Long Rest).", "Resistance: Acid"),
+                FeatureChoiceOption("boon-res:cold", "Cold Resistance", "Gain Resistance to Cold damage (swappable on Long Rest).", "Resistance: Cold"),
+                FeatureChoiceOption("boon-res:fire", "Fire Resistance", "Gain Resistance to Fire damage (swappable on Long Rest).", "Resistance: Fire"),
+                FeatureChoiceOption("boon-res:lightning", "Lightning Resistance", "Gain Resistance to Lightning damage (swappable on Long Rest).", "Resistance: Lightning"),
+                FeatureChoiceOption("boon-res:necrotic", "Necrotic Resistance", "Gain Resistance to Necrotic damage (swappable on Long Rest).", "Resistance: Necrotic"),
+                FeatureChoiceOption("boon-res:poison", "Poison Resistance", "Gain Resistance to Poison damage (swappable on Long Rest).", "Resistance: Poison"),
+                FeatureChoiceOption("boon-res:psychic", "Psychic Resistance", "Gain Resistance to Psychic damage (swappable on Long Rest).", "Resistance: Psychic"),
+                FeatureChoiceOption("boon-res:radiant", "Radiant Resistance", "Gain Resistance to Radiant damage (swappable on Long Rest).", "Resistance: Radiant"),
+                FeatureChoiceOption("boon-res:thunder", "Thunder Resistance", "Gain Resistance to Thunder damage (swappable on Long Rest).", "Resistance: Thunder")
+            )
+            addSlot(
+                "feat:boon-energy-resistance:1",
+                "Boon of Energy Resistance — Type 1/2 (Swap on LR)",
+                "Epic Boon: Energy Resistance",
+                19,
+                energyResOptions,
+                "boon-res:fire"
+            )
+            addSlot(
+                "feat:boon-energy-resistance:2",
+                "Boon of Energy Resistance — Type 2/2 (Swap on LR)",
+                "Epic Boon: Energy Resistance",
+                19,
+                energyResOptions,
+                "boon-res:cold"
+            )
+        }
+
         return slots.toTypedArray()
     }
 

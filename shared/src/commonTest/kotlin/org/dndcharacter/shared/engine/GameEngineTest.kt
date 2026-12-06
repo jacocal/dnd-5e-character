@@ -4000,4 +4000,224 @@ class GameEngineTest {
         )
         assertTrue(abjCounter.lastRollOutcome?.triggeredEffects?.any { it.contains("Spell Breaker (Heads-Up)") } == true)
     }
+
+    @Test
+    fun testBatch6FeatsAndAllEpicBoons() {
+        val fighterClass = RuleClass(
+            id = "fighter", name = "Fighter", hitDie = 10,
+            savingThrows = arrayOf("STR", "CON"),
+            weaponProficiencies = arrayOf("Simple", "Martial")
+        )
+        val wizardClass = RuleClass(
+            id = "wizard", name = "Wizard", hitDie = 6,
+            savingThrows = arrayOf("INT", "WIS"),
+            spellcastingAbility = "INT", spellcastingType = "full"
+        )
+        val warhammer = Item(id = "warhammer", name = "Warhammer", type = "Martial Melee Weapon", category = "weapon", damageDice = "1d8", damageType = "bludgeoning")
+        val longbow = Item(id = "longbow", name = "Longbow", type = "Martial Ranged Weapon", category = "weapon", damageDice = "1d8", damageType = "piercing", properties = arrayOf("Ammunition", "Heavy", "Two-Handed"))
+        val cureWounds = Spell(
+            id = "cure-wounds", name = "Cure Wounds", level = 1, school = "Abjuration", classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "heal", healing = SpellHealingPart(dice = "2d8", addSpellMod = true))
+        )
+        val scorchingRay = Spell(
+            id = "scorching-ray", name = "Scorching Ray", level = 2, school = "Evocation", classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "attack", damage = arrayOf(SpellDamagePart(dice = "6d6", type = "fire")))
+        )
+        val catalog = RulesCatalog(
+            classes = arrayOf(fighterClass, wizardClass),
+            items = arrayOf(warhammer, longbow),
+            spells = arrayOf(cureWounds, scorchingRay)
+        )
+
+        // 1. 7A & 7B: Interception, Musician (3 instruments), Crafter (3 tools), Crusher, Mage Slayer, Inspiring Leader, Chef, Sharpshooter, Skulker, Sentinel, Grappler, Actor, Athlete
+        val featHero = Character(
+            id = 1001, name = "Roland", raceId = "human", level = 9, str = 18, dex = 16, con = 14, wis = 16, cha = 14, hpCurrent = 60, hpMax = 76,
+            classes = arrayOf(CharacterClass(characterId = 1001, classId = "fighter", level = 9, hitDie = 10)),
+            inventory = arrayOf(
+                CharacterInventoryItem(id = 1, characterId = 1001, itemId = "warhammer", equipped = true, item = warhammer),
+                CharacterInventoryItem(id = 2, characterId = 1001, itemId = "longbow", equipped = true, item = longbow)
+            ),
+            feats = arrayOf(
+                CharacterFeat(id = "fighting-style-interception", name = "Interception", description = ""),
+                CharacterFeat(id = "fighting-style-protection", name = "Protection", description = ""),
+                CharacterFeat(id = "musician", name = "Musician", description = ""),
+                CharacterFeat(id = "crafter", name = "Crafter", description = ""),
+                CharacterFeat(id = "crusher", name = "Crusher", description = ""),
+                CharacterFeat(id = "mage-slayer", name = "Mage Slayer", description = ""),
+                CharacterFeat(id = "inspiring-leader", name = "Inspiring Leader", description = ""),
+                CharacterFeat(id = "chef", name = "Chef", description = ""),
+                CharacterFeat(id = "sharpshooter", name = "Sharpshooter", description = ""),
+                CharacterFeat(id = "sentinel", name = "Sentinel", description = ""),
+                CharacterFeat(id = "grappler", name = "Grappler", description = ""),
+                CharacterFeat(id = "skulker", name = "Skulker", description = ""),
+                CharacterFeat(id = "actor", name = "Actor", description = ""),
+                CharacterFeat(id = "athlete", name = "Athlete", description = "")
+            )
+        )
+        val featSheet = GameEngine.resolve(featHero, catalog)
+        assertEquals(3, featSheet.featureChoiceSlots.count { it.slotId.startsWith("feat:musician:instrument:") })
+        assertEquals(3, featSheet.featureChoiceSlots.count { it.slotId.startsWith("feat:crafter:tool:") })
+        assertTrue(featSheet.activeTriggerMatrix.any { it.id == "feat-skulker" })
+        assertTrue(featSheet.activeTriggerMatrix.any { it.id == "feat-sentinel" })
+        assertTrue(featSheet.activeTriggerMatrix.any { it.id == "feat-actor" })
+        assertTrue(featSheet.activeTriggerMatrix.any { it.id == "feat-athlete" })
+        assertTrue(featSheet.actions.first { it.id == "longbow" }.activeTriggers.any { it.contains("Sharpshooter") })
+
+        // Interception Reaction rolls 1d10 + PB (4 at Lv 9)
+        val interceptRes = GameEngine.dispatch(
+            featHero, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "feat-interception", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(7)))
+        )
+        assertEquals(11, interceptRes.lastRollOutcome?.totalDamage) // 7 + 4 PB
+
+        // Crusher Critical Hit logs Advantage banner
+        val crusherCrit = GameEngine.dispatch(
+            featHero, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "weapon_attack", targetId = "warhammer", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(20), physicalDamageRolls = arrayOf(5, 6)))
+        )
+        assertTrue(crusherCrit.lastRollOutcome?.triggeredEffects?.any { it.contains("Crusher (Critical Hit)") } == true)
+
+        // Mage Slayer Guarded Mind: auto-succeeds failed WIS save & spends 1/SR; preserves charge on STR save!
+        val guardedWis = GameEngine.dispatch(
+            featHero, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "saving_throw", targetId = "wis", targetAcOrDc = 25, selectedRiderIds = arrayOf("rider-guarded-mind"), diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(2)))
+        )
+        assertEquals(true, guardedWis.lastRollOutcome?.isSuccess)
+        assertEquals(1, guardedWis.sheet.trackedResources.first { it.resource.id == "mage-slayer-guarded-mind" }.used)
+        val guardedStr = GameEngine.dispatch(
+            featHero, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "saving_throw", targetId = "str", targetAcOrDc = 25, selectedRiderIds = arrayOf("rider-guarded-mind"), diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(2)))
+        )
+        assertEquals(false, guardedStr.lastRollOutcome?.isSuccess)
+        assertEquals(0, guardedStr.sheet.trackedResources.first { it.resource.id == "mage-slayer-guarded-mind" }.used)
+
+        // Inspiring Leader (+9 Lv + 3 WIS = +12 Temp HP) & Chef Treat (+4 PB Temp HP)
+        val ilRes = GameEngine.dispatch(featHero, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "inspiring-leader-bolster"))
+        assertEquals(12, ilRes.character.tempHp)
+        val chefRes = GameEngine.dispatch(featHero, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "chef-treats"))
+        assertEquals(4, chefRes.character.tempHp)
+
+        // 2. 7C: All 11 Epic Boons (Lv 19 Fighter/Wizard test heroes)
+        val epicFighter = Character(
+            id = 1002, name = "Aurelius", raceId = "human", level = 19, str = 20, dex = 16, con = 18, hpCurrent = 100, hpMax = 200,
+            classes = arrayOf(CharacterClass(characterId = 1002, classId = "fighter", level = 19, hitDie = 10)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 1002, itemId = "warhammer", equipped = true, item = warhammer)),
+            conditions = arrayOf(
+                CharacterCondition(characterId = 1002, conditionId = "grappled"),
+                CharacterCondition(characterId = 1002, conditionId = "restrained")
+            ),
+            proficiencies = CharacterProficiencies(
+                featureChoices = mapOf(
+                    "feat:boon-energy-resistance:1" to "boon-res:fire",
+                    "feat:boon-energy-resistance:2" to "boon-res:lightning"
+                )
+            ),
+            feats = arrayOf(
+                CharacterFeat(id = "boon-combat-prowess", name = "Boon of Combat Prowess", description = ""),
+                CharacterFeat(id = "boon-dimensional-travel", name = "Boon of Dimensional Travel", description = ""),
+                CharacterFeat(id = "boon-energy-resistance", name = "Boon of Energy Resistance", description = ""),
+                CharacterFeat(id = "boon-fate", name = "Boon of Fate", description = ""),
+                CharacterFeat(id = "boon-fortitude", name = "Boon of Fortitude", description = ""),
+                CharacterFeat(id = "boon-irresistible-offense", name = "Boon of Irresistible Offense", description = ""),
+                CharacterFeat(id = "boon-recovery", name = "Boon of Recovery", description = ""),
+                CharacterFeat(id = "boon-speed", name = "Boon of Speed", description = ""),
+                CharacterFeat(id = "boon-night-spirit", name = "Boon of the Night Spirit", description = ""),
+                CharacterFeat(id = "boon-truesight", name = "Boon of Truesight", description = "")
+            )
+        )
+        val epicSheet = GameEngine.resolve(epicFighter, catalog)
+        // Boon of Fortitude (+40 Max HP): Lv 19 Fighter (10 + 18*6 = 118) + 19*4 CON (76) + 40 = 234!
+        assertEquals(234, epicSheet.character.hpMax)
+        assertTrue(epicSheet.activeTriggerMatrix.any { it.id == "epic-boon-truesight" })
+        assertTrue(epicSheet.activeTriggerMatrix.any { it.id == "epic-boon-dimensional-travel" })
+
+        // Boon of Speed (+30 ft.) & Escape Artist (strips grappled & restrained so speed jumps from 0 -> 60!)
+        assertEquals(0, epicSheet.combatStats.speed) // Grappled/Restrained
+        val escapeRes = GameEngine.dispatch(
+            epicFighter, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "boon-escape-artist"))
+        )
+        assertEquals(60, escapeRes.sheet.combatStats.speed) // 30 base + 30 Boon of Speed!
+        assertTrue(escapeRes.character.conditions?.isEmpty() == true)
+
+        // Boon of Combat Prowess flips missed attack (d20=2 vs AC 25) into Hit and rolls weapon damage!
+        val prowessHit = GameEngine.dispatch(
+            escapeRes.character, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "weapon_attack", targetId = "warhammer", targetAcOrDc = 25, selectedRiderIds = arrayOf("rider-boon-combat-prowess"), diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(2), physicalDamageRolls = arrayOf(6))
+            )
+        )
+        assertEquals(true, prowessHit.lastRollOutcome?.isSuccess)
+        assertEquals(11, prowessHit.lastRollOutcome?.totalDamage) // 6 + 5 STR
+
+        // Boon of Irresistible Offense adds +20 (STR score) on Natural 20 attack!
+        val irOffCrit = GameEngine.dispatch(
+            escapeRes.character, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "weapon_attack", targetId = "warhammer", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(20), physicalDamageRolls = arrayOf(5, 6))
+            )
+        )
+        assertEquals(36, irOffCrit.lastRollOutcome?.totalDamage) // (5+6+5 STR) + 20 STR score!
+
+        // Boon of Fate adds +2d4 to D20 Test & consumes boon-fate
+        val fateRoll = GameEngine.dispatch(
+            escapeRes.character, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "skill", targetId = "athletics", selectedRiderIds = arrayOf("rider-boon-fate"), diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(10), physicalDamageRolls = arrayOf(3, 4))
+            )
+        )
+        assertEquals(22, fateRoll.lastRollOutcome?.totalD20Result) // 10 d20 + 5 STR + (3+4) 2d4
+        assertEquals(1, fateRoll.sheet.trackedResources.first { it.resource.id == "boon-fate" }.used)
+
+        // Boon of Energy Resistance halves Fire & Lightning damage
+        val fireHit = GameEngine.dispatch(escapeRes.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "fire"))
+        assertEquals(90, fireHit.character.hpCurrent) // Halved 20 -> 10!
+
+        // Boon of the Night Spirit Shadowy Form toggles resistance to Slashing (halved) but NOT Radiant (full)
+        val shadowOn = GameEngine.dispatch(escapeRes.character, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "boon-shadowy-form")))
+        val shadowSlash = GameEngine.dispatch(shadowOn.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "slashing"))
+        assertEquals(90, shadowSlash.character.hpCurrent) // Halved 20 -> 10
+        val shadowRad = GameEngine.dispatch(shadowOn.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "radiant"))
+        assertEquals(80, shadowRad.character.hpCurrent) // Full 20 Radiant!
+
+        // Boon of Fortitude adds +4 CON mod bonus healing on HEAL & Hit Die!
+        val bfHeal = GameEngine.dispatch(escapeRes.character, catalog, GameCommandPayload(type = "HEAL", amount = 10))
+        assertEquals(114, bfHeal.character.hpCurrent) // 100 + 10 + 4 CON!
+
+        // Boon of Recovery: Last Stand revives to ½ Max HP (234 / 2 = 117) on dropping to 0 HP (1/LR) + Recover Vitality 3d10 heal!
+        val lastStand = GameEngine.dispatch(escapeRes.character.copy(hpCurrent = 20), catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 40, damageType = "necrotic"))
+        assertEquals(117, lastStand.character.hpCurrent)
+        assertEquals(1, lastStand.character.usedSpellSlots?.slots?.get("free:boon-recovery"))
+        val poolUse = GameEngine.dispatch(lastStand.character, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "boon-recovery-pool", amount = 3))
+        assertEquals(3, poolUse.sheet.trackedResources.first { it.resource.id == "boon-recovery-pool" }.used)
+        assertTrue((poolUse.lastRollOutcome?.totalHealing ?: 0) in 7..34) // 3d10 (3..30) + 4 CON Fortitude!
+
+        // Boon of Spell Recall: Lv 19 Wizard casting Lv 2 spell logs heads-up banner WITHOUT auto-mutating slots!
+        val epicWizard = Character(
+            id = 1003, name = "Elminster", raceId = "human", level = 19, int = 20, con = 16, hpCurrent = 80, hpMax = 150,
+            classes = arrayOf(CharacterClass(characterId = 1003, classId = "wizard", level = 19, hitDie = 6)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 1003, spellId = "scorching-ray", prepared = true, spell = scorchingRay),
+                CharacterSpell(characterId = 1003, spellId = "cure-wounds", prepared = true, spell = cureWounds)
+            ),
+            feats = arrayOf(
+                CharacterFeat(id = "boon-spell-recall", name = "Boon of Spell Recall", description = ""),
+                CharacterFeat(id = "boon-fortitude", name = "Boon of Fortitude", description = "")
+            )
+        )
+        val recallCast = GameEngine.dispatch(
+            epicWizard, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "scorching-ray", slotLevel = 2))
+        )
+        assertTrue(recallCast.lastRollOutcome?.triggeredEffects?.any { it.contains("Boon of Spell Recall") } == true)
+        assertEquals(1, recallCast.character.usedSpellSlots?.slots?.get("2") ?: 0) // Heads-up only — slot NOT auto-mutated!
+        val cwBf = GameEngine.dispatch(
+            epicWizard, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "cure-wounds", slotLevel = 1, diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(4, 5)))
+        )
+        assertEquals(17, cwBf.lastRollOutcome?.totalHealing) // 4 + 5 + 5 INT + 3 CON Boon of Fortitude!
+    }
 }

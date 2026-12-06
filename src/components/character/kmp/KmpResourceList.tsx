@@ -174,6 +174,28 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
                         Heal (2d12)
                     </Button>
                 )}
+                {resourceId === "boon-recovery-pool" && remaining >= 2 && (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs px-2.5 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                        onClick={() => viewModel?.useResource(resourceId, 2)}
+                        title="Spend 2 Recover Vitality dice to roll 2d10 HP heal"
+                    >
+                        Heal (2d10)
+                    </Button>
+                )}
+                {resourceId === "boon-recovery-pool" && remaining >= 5 && (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs px-2.5 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                        onClick={() => viewModel?.useResource(resourceId, 5)}
+                        title="Spend 5 Recover Vitality dice to roll 5d10 HP heal"
+                    >
+                        Heal (5d10)
+                    </Button>
+                )}
                 {resourceId === "ki-points" && (
                     <>
                         <Button
@@ -247,7 +269,13 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
                           ? " (1d6 Heal)"
                           : resourceId === "warrior-of-the-gods"
                             ? " (1d12 Heal)"
-                            : ""}
+                            : resourceId === "boon-recovery-pool"
+                              ? " (1d10 Heal)"
+                              : resourceId === "chef-treats"
+                                ? " (+PB Temp HP)"
+                                : resourceId === "inspiring-leader-bolster"
+                                  ? " (+Temp HP)"
+                                  : ""}
                 </Button>
             </div>
 
