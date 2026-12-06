@@ -363,9 +363,12 @@ internal object CombatRules {
         val isGloomStalker3Plus = char.classes?.any {
             it.classId.equals("ranger", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("gloom", ignoreCase = true) == true)
         } == true
+        // 2024 PHB Wild Heart Barbarian Lv 6+ Aspect of the Wilds (Owl): 60 ft. Darkvision (or +60 ft. if you already have Darkvision)
+        val hasWildHeartOwl = activeChosenFeatureIds.contains("wildheart-aspect-owl")
         var totalDv = baseDv
         if (isShadowMonk3Plus) totalDv += 60
         if (isGloomStalker3Plus) totalDv += 60
+        if (hasWildHeartOwl) totalDv += 60
         return totalDv
     }
 
@@ -468,6 +471,14 @@ internal object CombatRules {
         if (char.classes?.any { it.classId == "rogue" && it.level >= 3 && (it.subclassId?.contains("assassin", ignoreCase = true) == true) } == true) {
             toolList.add(ResolvedProficiency("Disguise Kit", "Subclass: Assassin", "Tool"))
             toolList.add(ResolvedProficiency("Poisoner's Kit", "Subclass: Assassin", "Tool"))
+        }
+        // Chosen Tool Proficiencies from Feature Choices (Crafter, Musician, Battle Master Student of War)
+        activeChosenFeatureIds.forEach { chosenId ->
+            val toolName = FeatureChoiceRules.TOOL_CHOICE_NAME_MAP[chosenId]
+            if (toolName != null) {
+                val srcLabel = if (chosenId.startsWith("tool-inst-")) "Feature Choice (Instrument)" else "Feature Choice (Artisan's Tool)"
+                toolList.add(ResolvedProficiency(toolName, srcLabel, "Tool"))
+            }
         }
         // Grant armor/weapon/tool proficiencies from feats (e.g., Lightly/Moderately/Heavily Armored, Martial Weapon Training, Poisoner)
         char.feats?.forEach { cf ->
@@ -696,6 +707,8 @@ internal object CombatRules {
                     // Channel Divinity-gated Paladin subclass riders require USE_RESOURCE("channel-divinity-paladin")
                     if (rider.id.equals("rider-sacred-weapon", ignoreCase = true) && !isSacredWeaponActive) return@forEach
                     if (rider.id.equals("rider-vow-of-enmity", ignoreCase = true) && !isVowOfEnmityActive) return@forEach
+                    // 2024 PHB Hunter Ranger Lv 3 Hunter's Prey: Colossus Slayer only appears when selected (not Horde Breaker)
+                    if (rider.id.equals("rider-colossus-slayer", ignoreCase = true) && activeChosenFeatureIds.contains("hunter-horde-breaker")) return@forEach
 
                     val resolvedSubRider = when (rider.id.lowercase()) {
                         "rider-assassinate" -> rider.copy(
@@ -764,6 +777,17 @@ internal object CombatRules {
         }
 
         // 1b. Selected Feature Choice & 2024 Core Class / Feat Utility Riders
+        if (isRaging && activeChosenFeatureIds.contains("wildheart-power-ram")) {
+            riders.add(
+                CombatRider(
+                    id = "rider-wildheart-ram",
+                    name = "Power of the Wilds: Ram (Knock Target Prone)",
+                    source = "Subclass: Path of the Wild Heart",
+                    appliesTo = "melee_damage",
+                    description = "While Raging, knocking a Large or smaller creature Prone on melee hit"
+                )
+            )
+        }
         if (fighterLvl >= 9) {
             riders.add(
                 CombatRider(
@@ -3127,8 +3151,13 @@ internal object CombatRules {
                 // Automatic Class & Subclass Spell Damage Modifiers (strictly gated on chosen 2024 options!)
                 val autoAgonizingBlast = hasAgonizingBlastChoice && warlockLvl >= 2 && sp.level == 0 && firstDmg != null && sp.classes.any { it.equals("warlock", ignoreCase = true) }
                 val autoEmpoweredEvocation = isEvoker && wizardLvl >= 10 && firstDmg != null && sp.school.equals("Evocation", ignoreCase = true) && sp.classes.any { it.equals("wizard", ignoreCase = true) }
+                val chosenDraconicElem = activeChosenFeatureIds
+                    .firstOrNull { it.startsWith("draconic-elem:", ignoreCase = true) }
+                    ?.removePrefix("draconic-elem:")
+                    ?.lowercase()
+                    ?: "fire"
                 val autoElementalAffinity = isDraconicSorcerer && sorcererLvl >= 6 && firstDmg != null &&
-                    firstDmg.type.lowercase() in listOf("acid", "cold", "fire", "lightning", "poison")
+                    firstDmg.type.equals(chosenDraconicElem, ignoreCase = true)
                 val autoRadiantSoul = isCelestialWarlock && warlockLvl >= 6 && firstDmg != null &&
                     firstDmg.type.lowercase() in listOf("radiant", "fire")
                 val autoPotentSpellcasting = firstDmg != null && sp.level == 0 && (
@@ -3647,6 +3676,23 @@ internal object CombatRules {
                         else "Subclass: Celestial Patron (Lv 14+, 1/LR Ready) — Regain $svHeal HP (½ Max HP), stand up, and deal 2d8 + ${max(0, chaMod)} Radiant AoE (Blinds enemies within 30 ft.)"
                     ),
                     breakdown = "1/Long Rest • Heal: +$svHeal HP • AoE Dmg: 2d8+${max(0, chaMod)} Radiant"
+                )
+            )
+        }
+        val isChampion10Plus = char.classes?.any {
+            it.classId.equals("fighter", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("champion", ignoreCase = true) == true)
+        } == true
+        if (isChampion10Plus) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "champion-heroic-warrior",
+                    name = "Heroic Warrior (Gain Heroic Inspiration)",
+                    actionCategory = "feature",
+                    castingTime = "Start of Turn (In Combat)",
+                    range = "Self",
+                    isProficient = true,
+                    activeTriggers = arrayOf("Subclass: Champion (Lv 10+) — At the start of your turn in combat, if you don't have Heroic Inspiration, give yourself Heroic Inspiration"),
+                    breakdown = "0 Cost (Start of Turn) • Grants Heroic Inspiration"
                 )
             )
         }

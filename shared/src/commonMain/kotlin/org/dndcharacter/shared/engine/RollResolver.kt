@@ -2657,6 +2657,9 @@ object RollResolver {
                     totalHealing = max(1, char.hpMax / 2)
                     triggeredEffects.add("Searing Vengeance (Celestial Lv 14+, 1/LR): Regained +$totalHealing HP (½ Max HP), stood up, and unleashed Radiant AoE (Blinding enemies within 30 ft.)!")
                 }
+                if (request.targetId == "champion-heroic-warrior") {
+                    triggeredEffects.add("Heroic Warrior (Champion Lv 10+): Granted yourself Heroic Inspiration at the start of your turn!")
+                }
                 if (request.targetId == "champion-survivor-heal") {
                     val bloodiedCap = char.hpMax / 2
                     if (char.hpCurrent in 1..bloodiedCap) {

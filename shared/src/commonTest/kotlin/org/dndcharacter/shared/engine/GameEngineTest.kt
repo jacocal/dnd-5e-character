@@ -4700,4 +4700,185 @@ class GameEngineTest {
         assertTrue(psiSheet.knownSpells.any { it.spell.id == "telekinesis" })
         assertTrue(psiSheet.spellGrantSlots.any { it.selectedSpellId == "telekinesis" && it.grantsFreeCastPerLongRest })
     }
+
+    @Test
+    fun testBatchBFeatureChoiceSlotsAndMechanics() {
+        val barbarianClass = RuleClass(id = "barbarian", name = "Barbarian", hitDie = 12, savingThrows = arrayOf("STR", "CON"))
+        val fighterClass = RuleClass(id = "fighter", name = "Fighter", hitDie = 10, savingThrows = arrayOf("STR", "CON"))
+        val druidClass = RuleClass(id = "druid", name = "Druid", hitDie = 8, savingThrows = arrayOf("INT", "WIS"), spellcastingAbility = "WIS", spellcastingType = "full")
+        val sorcererClass = RuleClass(id = "sorcerer", name = "Sorcerer", hitDie = 6, savingThrows = arrayOf("CON", "CHA"), spellcastingAbility = "CHA", spellcastingType = "full")
+        val rangerClass = RuleClass(id = "ranger", name = "Ranger", hitDie = 10, savingThrows = arrayOf("STR", "DEX"), spellcastingAbility = "WIS", spellcastingType = "half")
+        val paladinClass = RuleClass(id = "paladin", name = "Paladin", hitDie = 10, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "CHA", spellcastingType = "half")
+        val rogueClass = RuleClass(id = "rogue", name = "Rogue", hitDie = 8, savingThrows = arrayOf("DEX", "INT"))
+        val bardClass = RuleClass(id = "bard", name = "Bard", hitDie = 8, savingThrows = arrayOf("DEX", "CHA"), spellcastingAbility = "CHA", spellcastingType = "full")
+        val wizardClass = RuleClass(id = "wizard", name = "Wizard", hitDie = 6, savingThrows = arrayOf("INT", "WIS"), spellcastingAbility = "INT", spellcastingType = "full")
+
+        val hunterSub = Subclass(
+            id = "ranger-hunter", classId = "ranger", name = "Hunter", description = "Hunter",
+            combatRiders = arrayOf(
+                CombatRider(id = "rider-colossus-slayer", name = "Colossus Slayer", dice = "1d8", damageType = "weapon", appliesTo = "weapon_damage", minLevel = 3)
+            )
+        )
+        val rageRes = RuleResource(id = "rage", classId = "barbarian", name = "Rage", maxFormula = "4", rechargeOn = "long", unlockLevel = 1)
+
+        val fireBolt = Spell(id = "fire-bolt", name = "Fire Bolt", level = 0, school = "Evocation", classes = arrayOf("sorcerer", "wizard"), mechanics = SpellMechanics(actionType = "attack", damage = arrayOf(SpellDamagePart("1d10", "fire"))))
+        val blur = Spell(id = "blur", name = "Blur", level = 2, school = "Illusion", classes = arrayOf("sorcerer", "wizard"))
+        val burningHands = Spell(id = "burning-hands", name = "Burning Hands", level = 1, school = "Evocation", classes = arrayOf("sorcerer", "wizard"), mechanics = SpellMechanics(actionType = "save", saveAbility = "DEX", damage = arrayOf(SpellDamagePart("3d6", "fire"))))
+        val fireball = Spell(id = "fireball", name = "Fireball", level = 3, school = "Evocation", classes = arrayOf("sorcerer", "wizard"), mechanics = SpellMechanics(actionType = "save", saveAbility = "DEX", damage = arrayOf(SpellDamagePart("8d6", "fire"))))
+        val lightningBolt = Spell(id = "lightning-bolt", name = "Lightning Bolt", level = 3, school = "Evocation", classes = arrayOf("sorcerer", "wizard"), mechanics = SpellMechanics(actionType = "save", saveAbility = "DEX", damage = arrayOf(SpellDamagePart("8d6", "lightning"))))
+        val blight = Spell(id = "blight", name = "Blight", level = 4, school = "Necromancy", classes = arrayOf("druid", "sorcerer", "wizard"))
+        val wallOfStone = Spell(id = "wall-of-stone", name = "Wall of Stone", level = 5, school = "Evocation", classes = arrayOf("druid", "sorcerer", "wizard"))
+        val rayOfFrost = Spell(id = "ray-of-frost", name = "Ray of Frost", level = 0, school = "Evocation", classes = arrayOf("sorcerer", "wizard"))
+        val fogCloud = Spell(id = "fog-cloud", name = "Fog Cloud", level = 1, school = "Conjuration", classes = arrayOf("druid", "ranger", "wizard"))
+        val holdPerson = Spell(id = "hold-person", name = "Hold Person", level = 2, school = "Enchantment", classes = arrayOf("bard", "cleric", "druid", "wizard"))
+        val sleetStorm = Spell(id = "sleet-storm", name = "Sleet Storm", level = 3, school = "Conjuration", classes = arrayOf("druid", "sorcerer", "wizard"))
+        val iceStorm = Spell(id = "ice-storm", name = "Ice Storm", level = 4, school = "Evocation", classes = arrayOf("druid", "sorcerer", "wizard"))
+        val coneOfCold = Spell(id = "cone-of-cold", name = "Cone of Cold", level = 5, school = "Evocation", classes = arrayOf("druid", "sorcerer", "wizard"))
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(barbarianClass, fighterClass, druidClass, sorcererClass, rangerClass, paladinClass, rogueClass, bardClass, wizardClass),
+            subclasses = arrayOf(hunterSub),
+            resources = arrayOf(rageRes),
+            spells = arrayOf(fireBolt, blur, burningHands, fireball, lightningBolt, blight, wallOfStone, rayOfFrost, fogCloud, holdPerson, sleetStorm, iceStorm, coneOfCold)
+        )
+
+        // 1. Wild Heart Barbarian Lv 14: Aspect of the Wilds (Owl / Panther / Salmon), Power of the Wilds (Falcon / Ram), & Primal Knowledge STR-substitution!
+        val wh14 = Character(
+            id = 2101, name = "Korg", raceId = "human", level = 14, str = 20, dex = 12, con = 16, wis = 10, hpCurrent = 140, hpMax = 140,
+            classes = arrayOf(CharacterClass(characterId = 2101, classId = "barbarian", subclassId = "barbarian-wildheart", level = 14, hitDie = 12))
+        )
+        // Select Owl (+60 ft Darkvision), Falcon (Fly while Unarmored Raging), & Primal Knowledge Stealth proficiency
+        val whOwl = GameEngine.dispatch(wh14, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:barbarian-wildheart:aspect:6", secondaryId = "wildheart-aspect-owl"))
+        assertEquals(60, whOwl.sheet.combatStats.darkvision)
+        val whPanther = GameEngine.dispatch(whOwl.character, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:barbarian-wildheart:aspect:6", secondaryId = "wildheart-aspect-panther"))
+        assertEquals(0, whPanther.sheet.combatStats.darkvision)
+        assertEquals(30, whPanther.sheet.combatStats.climbSpeed)
+        val whSalmon = GameEngine.dispatch(whPanther.character, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:barbarian-wildheart:aspect:6", secondaryId = "wildheart-aspect-salmon"))
+        assertEquals(30, whSalmon.sheet.combatStats.swimSpeed)
+        assertEquals(0, whSalmon.sheet.combatStats.climbSpeed)
+
+        val whPrimal = GameEngine.dispatch(whSalmon.character, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "class:barbarian:primal-knowledge:3", secondaryId = "feat-skill-prof:perception"))
+        assertTrue(whPrimal.sheet.skills.first { it.key == "perception" }.isProficient)
+        // Pick Falcon (0 Fly outside Rage, 30 ft Fly while Raging unarmored!)
+        val whFalcon = GameEngine.dispatch(whPrimal.character, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:barbarian-wildheart:power:14", secondaryId = "wildheart-power-falcon"))
+        assertEquals(0, whFalcon.sheet.combatStats.flySpeed)
+        val whRaging = GameEngine.dispatch(whFalcon.character, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "rage"))
+        assertEquals(30, whRaging.sheet.combatStats.flySpeed)
+        // Primal Knowledge while Raging: Perception uses STR (+5) + PB (+5) = +10 with Advantage instead of WIS (+0)!
+        val percSkill = whRaging.sheet.skills.first { it.key == "perception" }
+        assertEquals("str", percSkill.ability)
+        assertEquals(10, percSkill.total)
+        assertEquals("ADVANTAGE", percSkill.advantageState)
+        // Switch to Ram while Raging -> rider-wildheart-ram appears!
+        val whRam = GameEngine.dispatch(whRaging.character, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:barbarian-wildheart:power:14", secondaryId = "wildheart-power-ram"))
+        assertTrue(whRam.sheet.availableRiders.any { it.id == "rider-wildheart-ram" })
+
+        // 2. Circle of the Land Druid Lv 10: Terrain Selector swaps spells AND Lv 10 Nature's Ward Resistance!
+        val land10 = Character(
+            id = 2102, name = "Sylva", raceId = "human", level = 10, wis = 18, hpCurrent = 75, hpMax = 75,
+            classes = arrayOf(CharacterClass(characterId = 2102, classId = "druid", subclassId = "druid-land", level = 10, hitDie = 8))
+        )
+        val aridSheet = GameEngine.resolve(land10, catalog)
+        assertTrue(setOf("fire-bolt", "blur", "burning-hands", "fireball", "blight", "wall-of-stone").all { id -> aridSheet.knownSpells.any { it.spell.id == id } })
+        val aridFireDmg = GameEngine.dispatch(land10, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "fire"))
+        assertEquals(65, aridFireDmg.character.hpCurrent) // Arid Nature's Ward halves Fire!
+        // Switch Terrain Arid -> Polar!
+        val polarRes = GameEngine.dispatch(land10, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:druid-land:terrain:3", secondaryId = "land-terrain-polar"))
+        val polarIds = polarRes.sheet.knownSpells.map { it.spell.id }.toSet()
+        assertTrue(setOf("ray-of-frost", "fog-cloud", "hold-person", "sleet-storm", "ice-storm", "cone-of-cold").all { it in polarIds })
+        assertFalse("fireball" in polarIds) // Stale Arid spell cleanly removed!
+        val polarColdDmg = GameEngine.dispatch(polarRes.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "cold"))
+        assertEquals(65, polarColdDmg.character.hpCurrent) // Polar Nature's Ward halves Cold!
+
+        // 3. Draconic Sorcerer Lv 6 Elemental Affinity: chosen element drives BOTH +CHA spell damage AND Resistance!
+        val drac6 = Character(
+            id = 2103, name = "Volta", raceId = "human", level = 6, cha = 18, hpCurrent = 45, hpMax = 45,
+            classes = arrayOf(CharacterClass(characterId = 2103, classId = "sorcerer", subclassId = "sorcerer-draconic", level = 6, hitDie = 6)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 2103, spellId = "fireball", prepared = true, spell = fireball),
+                CharacterSpell(characterId = 2103, spellId = "lightning-bolt", prepared = true, spell = lightningBolt)
+            )
+        )
+        val dracLightning = GameEngine.dispatch(drac6, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:sorcerer-draconic:element:6", secondaryId = "draconic-elem:lightning"))
+        val lbAct = dracLightning.sheet.actions.first { it.id == "lightning-bolt" }
+        val fbAct = dracLightning.sheet.actions.first { it.id == "fireball" }
+        assertEquals(4, lbAct.damageBonus) // +4 CHA on Lightning Bolt!
+        assertEquals(0, fbAct.damageBonus) // +0 on Fireball because Lightning was chosen!
+        val dracLightDmg = GameEngine.dispatch(dracLightning.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "lightning"))
+        assertEquals(35, dracLightDmg.character.hpCurrent) // Lightning Resistance!
+
+        // 4. Hunter Ranger Lv 7: Hunter's Prey (Colossus Slayer vs Horde Breaker) & Defensive Tactics
+        val hunter7 = Character(
+            id = 2104, name = "Rexxar", raceId = "human", level = 7, dex = 18, wis = 14, hpCurrent = 60, hpMax = 60,
+            classes = arrayOf(CharacterClass(characterId = 2104, classId = "ranger", subclassId = "ranger-hunter", level = 7, hitDie = 10))
+        )
+        val hunterDefaultSheet = GameEngine.resolve(hunter7, catalog)
+        assertTrue(hunterDefaultSheet.availableRiders.any { it.id == "rider-colossus-slayer" })
+        assertTrue(hunterDefaultSheet.featureChoiceSlots.any { it.slotId == "subclass:ranger-hunter:defense:7" })
+        val hunterHorde = GameEngine.dispatch(hunter7, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:ranger-hunter:prey:3", secondaryId = "hunter-horde-breaker"))
+        assertFalse(hunterHorde.sheet.availableRiders.any { it.id == "rider-colossus-slayer" })
+
+        // 5. Fey Wanderer Lv 3 skill choice + Paladin Blessed Warrior + Ranger Druidic Warrior
+        val fey3 = Character(
+            id = 2105, name = "Puck", raceId = "human", level = 3, wis = 16, cha = 14, hpCurrent = 28, hpMax = 28,
+            classes = arrayOf(CharacterClass(characterId = 2105, classId = "ranger", subclassId = "ranger-fey", level = 3, hitDie = 10))
+        )
+        val feySkill = GameEngine.dispatch(fey3, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:ranger-fey:glamour-skill:3", secondaryId = "feat-skill-prof:persuasion"))
+        assertTrue(feySkill.sheet.skills.first { it.key == "persuasion" }.isProficient)
+        val rangerDw = GameEngine.dispatch(feySkill.character, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "ranger:fighting-style:1", secondaryId = "fs-druidic-warrior"))
+        assertEquals(2, rangerDw.sheet.spellGrantSlots.count { it.slotId.startsWith("class:ranger:druidic-warrior:cantrip:") })
+
+        val pal2 = Character(
+            id = 2106, name = "Turalyon", raceId = "human", level = 2, cha = 16, hpCurrent = 20, hpMax = 20,
+            classes = arrayOf(CharacterClass(characterId = 2106, classId = "paladin", level = 2, hitDie = 10))
+        )
+        val palBw = GameEngine.dispatch(pal2, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "paladin:fighting-style:1", secondaryId = "fs-blessed-warrior"))
+        assertEquals(2, palBw.sheet.spellGrantSlots.count { it.slotId.startsWith("class:paladin:blessed-warrior:cantrip:") })
+
+        // 6. Champion Fighter Lv 7 Additional Fighting Style + Lv 10 Heroic Warrior; Battle Master Lv 3 Student of War + 20 maneuvers
+        val champ7 = Character(
+            id = 2107, name = "Achilles", raceId = "human", level = 7, str = 18, hpCurrent = 65, hpMax = 65,
+            classes = arrayOf(CharacterClass(characterId = 2107, classId = "fighter", subclassId = "fighter-champion", level = 7, hitDie = 10))
+        )
+        assertTrue(GameEngine.resolve(champ7, catalog).featureChoiceSlots.any { it.slotId == "fighter:fighting-style:2" && it.unlockLevel == 7 })
+        val champ10 = champ7.copy(level = 10, inspiration = false, classes = arrayOf(CharacterClass(characterId = 2107, classId = "fighter", subclassId = "fighter-champion", level = 10, hitDie = 10)))
+        val hwRes = GameEngine.dispatch(champ10, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "champion-heroic-warrior")))
+        assertTrue(hwRes.character.inspiration)
+
+        val bm3 = Character(
+            id = 2108, name = "Hector", raceId = "human", level = 3, str = 16, hpCurrent = 30, hpMax = 30,
+            classes = arrayOf(CharacterClass(characterId = 2108, classId = "fighter", subclassId = "fighter-battlemaster", level = 3, hitDie = 10))
+        )
+        val bmSlot = GameEngine.resolve(bm3, catalog).featureChoiceSlots.first { it.slotId == "fighter:maneuver:1" }
+        assertEquals(20, bmSlot.options.size)
+        val bmTool = GameEngine.dispatch(bm3, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:fighter-battlemaster:student-tool:3", secondaryId = "tool-art-smith"))
+        assertTrue(bmTool.sheet.proficiencies.tools.any { it.name == "Smith's Tools" })
+        val bmSkill = GameEngine.dispatch(bmTool.character, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "subclass:fighter-battlemaster:student-skill:3", secondaryId = "feat-skill-prof:history"))
+        assertTrue(bmSkill.sheet.skills.first { it.key == "history" }.isProficient)
+
+        // 7. Persistent Expertise Slots (Rogue 4, Bard 4, Ranger 3) + Wizard School Savant SpellGrantSlots
+        val rogue6 = Character(
+            id = 2109, name = "Vex", raceId = "human", level = 6, dex = 18, hpCurrent = 42, hpMax = 42,
+            classes = arrayOf(CharacterClass(characterId = 2109, classId = "rogue", level = 6, hitDie = 8))
+        )
+        assertEquals(4, GameEngine.resolve(rogue6, catalog).featureChoiceSlots.count { it.slotId.startsWith("class:rogue:expertise:") })
+        val rogueExp = GameEngine.dispatch(rogue6, catalog, GameCommandPayload(type = "SELECT_FEATURE_CHOICE", targetId = "class:rogue:expertise:1", secondaryId = "feat-skill-exp:stealth"))
+        assertTrue(rogueExp.sheet.skills.first { it.key == "stealth" }.isExpertise)
+
+        val bard9 = Character(
+            id = 2110, name = "Scanlan", raceId = "human", level = 9, cha = 18, hpCurrent = 60, hpMax = 60,
+            classes = arrayOf(CharacterClass(characterId = 2110, classId = "bard", level = 9, hitDie = 8))
+        )
+        assertEquals(4, GameEngine.resolve(bard9, catalog).featureChoiceSlots.count { it.slotId.startsWith("class:bard:expertise:") })
+        assertEquals(3, GameEngine.resolve(hunter7.copy(level = 9, classes = arrayOf(CharacterClass(characterId = 2104, classId = "ranger", subclassId = "ranger-hunter", level = 9, hitDie = 10))), catalog).featureChoiceSlots.count { it.slotId.startsWith("class:ranger:expertise:") })
+
+        val evoker5 = Character(
+            id = 2111, name = "Caleb", raceId = "human", level = 5, int = 18, hpCurrent = 32, hpMax = 32,
+            classes = arrayOf(CharacterClass(characterId = 2111, classId = "wizard", subclassId = "wizard-evoker", level = 5, hitDie = 6))
+        )
+        val savantSlots = GameEngine.resolve(evoker5, catalog).spellGrantSlots.filter { it.slotId.startsWith("subclass:wizard-savant:") }
+        assertEquals(3, savantSlots.size) // 2 at Lv 3 (<=2) + 1 at Lv 5 (<=3)!
+        assertEquals("wizard:school:evocation:maxlevel:2", savantSlots.first { it.slotId == "subclass:wizard-savant:3:1" }.spellClassFilter)
+        assertEquals("wizard:school:evocation:maxlevel:3", savantSlots.first { it.slotId == "subclass:wizard-savant:5:1" }.spellClassFilter)
+    }
 }

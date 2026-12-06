@@ -204,26 +204,7 @@
             "class_id": "druid",
             "name": "Circle of the Land",
             "description": "Features: Circle of the Land Spells, Land's Aid, Natural Recovery, Nature's Ward, Nature's Sanctuary",
-            "granted_spells": {
-                "3": [
-                    "aid",
-                    "blur",
-                    "burning-hands",
-                    "hold-person"
-                ],
-                "5": [
-                    "fireball",
-                    "lightning-bolt"
-                ],
-                "7": [
-                    "blight",
-                    "ice-storm"
-                ],
-                "9": [
-                    "cone-of-cold",
-                    "scrying"
-                ]
-            },
+            "granted_spells": {},
             "combat_riders": []
         },
         {

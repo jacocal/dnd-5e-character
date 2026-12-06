@@ -21,6 +21,60 @@ internal object FeatureChoiceRules {
         FeatureChoiceOption("fs-blind-fighting", "Blind Fighting", "You have Blindsight with a range of 10 feet.", "10 ft. Blindsight")
     )
 
+    private val PALADIN_FIGHTING_STYLE_OPTIONS = FIGHTING_STYLE_OPTIONS + arrayOf(
+        FeatureChoiceOption(
+            "fs-blessed-warrior",
+            "Blessed Warrior",
+            "Learn two Cleric cantrips of your choice (using Charisma as your spellcasting ability); swappable on Paladin level-up.",
+            "+2 Cleric Cantrips (CHA)"
+        )
+    )
+
+    private val RANGER_FIGHTING_STYLE_OPTIONS = FIGHTING_STYLE_OPTIONS + arrayOf(
+        FeatureChoiceOption(
+            "fs-druidic-warrior",
+            "Druidic Warrior",
+            "Learn two Druid cantrips of your choice (using Wisdom as your spellcasting ability); swappable on Ranger level-up.",
+            "+2 Druid Cantrips (WIS)"
+        )
+    )
+
+    internal val ARTISAN_TOOL_OPTIONS = arrayOf(
+        FeatureChoiceOption("tool-art-alchemist", "Alchemist's Supplies", "Gain proficiency with Alchemist's Supplies.", "Tool: Alchemist's Supplies"),
+        FeatureChoiceOption("tool-art-brewer", "Brewer's Supplies", "Gain proficiency with Brewer's Supplies.", "Tool: Brewer's Supplies"),
+        FeatureChoiceOption("tool-art-calligrapher", "Calligrapher's Supplies", "Gain proficiency with Calligrapher's Supplies.", "Tool: Calligrapher's Supplies"),
+        FeatureChoiceOption("tool-art-carpenter", "Carpenter's Tools", "Gain proficiency with Carpenter's Tools.", "Tool: Carpenter's Tools"),
+        FeatureChoiceOption("tool-art-cartographer", "Cartographer's Tools", "Gain proficiency with Cartographer's Tools.", "Tool: Cartographer's Tools"),
+        FeatureChoiceOption("tool-art-cobbler", "Cobbler's Tools", "Gain proficiency with Cobbler's Tools.", "Tool: Cobbler's Tools"),
+        FeatureChoiceOption("tool-art-cook", "Cook's Utensils", "Gain proficiency with Cook's Utensils.", "Tool: Cook's Utensils"),
+        FeatureChoiceOption("tool-art-glassblower", "Glassblower's Tools", "Gain proficiency with Glassblower's Tools.", "Tool: Glassblower's Tools"),
+        FeatureChoiceOption("tool-art-jeweler", "Jeweler's Tools", "Gain proficiency with Jeweler's Tools.", "Tool: Jeweler's Tools"),
+        FeatureChoiceOption("tool-art-leatherworker", "Leatherworker's Tools", "Gain proficiency with Leatherworker's Tools.", "Tool: Leatherworker's Tools"),
+        FeatureChoiceOption("tool-art-mason", "Mason's Tools", "Gain proficiency with Mason's Tools.", "Tool: Mason's Tools"),
+        FeatureChoiceOption("tool-art-painter", "Painter's Supplies", "Gain proficiency with Painter's Supplies.", "Tool: Painter's Supplies"),
+        FeatureChoiceOption("tool-art-potter", "Potter's Tools", "Gain proficiency with Potter's Tools.", "Tool: Potter's Tools"),
+        FeatureChoiceOption("tool-art-smith", "Smith's Tools", "Gain proficiency with Smith's Tools.", "Tool: Smith's Tools"),
+        FeatureChoiceOption("tool-art-tinker", "Tinker's Tools", "Gain proficiency with Tinker's Tools.", "Tool: Tinker's Tools"),
+        FeatureChoiceOption("tool-art-weaver", "Weaver's Tools", "Gain proficiency with Weaver's Tools.", "Tool: Weaver's Tools"),
+        FeatureChoiceOption("tool-art-woodcarver", "Woodcarver's Tools", "Gain proficiency with Woodcarver's Tools.", "Tool: Woodcarver's Tools")
+    )
+
+    internal val INSTRUMENT_TOOL_OPTIONS = arrayOf(
+        FeatureChoiceOption("tool-inst-bagpipes", "Bagpipes", "Musical Instrument proficiency (Musician).", "Instrument: Bagpipes"),
+        FeatureChoiceOption("tool-inst-drum", "Drum", "Musical Instrument proficiency (Musician).", "Instrument: Drum"),
+        FeatureChoiceOption("tool-inst-dulcimer", "Dulcimer", "Musical Instrument proficiency (Musician).", "Instrument: Dulcimer"),
+        FeatureChoiceOption("tool-inst-flute", "Flute", "Musical Instrument proficiency (Musician).", "Instrument: Flute"),
+        FeatureChoiceOption("tool-inst-horn", "Horn", "Musical Instrument proficiency (Musician).", "Instrument: Horn"),
+        FeatureChoiceOption("tool-inst-lute", "Lute", "Musical Instrument proficiency (Musician).", "Instrument: Lute"),
+        FeatureChoiceOption("tool-inst-lyre", "Lyre", "Musical Instrument proficiency (Musician).", "Instrument: Lyre"),
+        FeatureChoiceOption("tool-inst-pan-flute", "Pan Flute", "Musical Instrument proficiency (Musician).", "Instrument: Pan Flute"),
+        FeatureChoiceOption("tool-inst-shawm", "Shawm", "Musical Instrument proficiency (Musician).", "Instrument: Shawm"),
+        FeatureChoiceOption("tool-inst-viol", "Viol", "Musical Instrument proficiency (Musician).", "Instrument: Viol")
+    )
+
+    internal val TOOL_CHOICE_NAME_MAP: Map<String, String> =
+        (ARTISAN_TOOL_OPTIONS + INSTRUMENT_TOOL_OPTIONS).associate { it.id to it.name }
+
     private val ELDRITCH_INVOCATION_OPTIONS = arrayOf(
         FeatureChoiceOption("inv-agonizing-blast", "Agonizing Blast", "Add your Charisma modifier to the damage rolls of your Warlock damaging cantrips.", "+CHA Mod to Warlock Cantrip Damage"),
         FeatureChoiceOption("inv-pact-of-the-blade", "Pact of the Blade", "Conjure or bond a melee Pact weapon and use your Charisma modifier for its attack and damage rolls.", "Use CHA for melee weapon Hit & Dmg"),
@@ -70,7 +124,11 @@ internal object FeatureChoiceRules {
         FeatureChoiceOption("man-lunging-attack", "Lunging Attack", "Bonus Action Dash + add Superiority Die to melee weapon damage if you move 5+ ft.", "BA Dash + Superiority Die Dmg"),
         FeatureChoiceOption("man-parry", "Parry", "Reaction: Reduce melee damage taken by Superiority Die + DEX modifier.", "Reaction Damage Reduction"),
         FeatureChoiceOption("man-sweeping-attack", "Sweeping Attack", "On a melee hit, deal Superiority Die damage to a second creature within 5 ft.", "Cleave Superiority Die Dmg"),
-        FeatureChoiceOption("man-tactical-assessment", "Tactical Assessment", "Add Superiority Die to an Investigation, History, or Insight check.", "+Superiority Die to Knowledge Check")
+        FeatureChoiceOption("man-tactical-assessment", "Tactical Assessment", "Add Superiority Die to an Investigation, History, or Insight check.", "+Superiority Die to Knowledge Check"),
+        FeatureChoiceOption("man-commanding-presence", "Commanding Presence", "Add Superiority Die to an Intimidation, Performance, or Persuasion check.", "+Superiority Die to Social Check"),
+        FeatureChoiceOption("man-distracting-strike", "Distracting Strike", "Add Superiority Die to damage; the next attack roll against the target by an ally has Advantage.", "+Superiority Die Dmg + Ally Adv"),
+        FeatureChoiceOption("man-maneuvering-attack", "Maneuvering Attack", "Add Superiority Die to damage and let an ally move half their Speed as a Reaction without Opportunity Attacks.", "+Superiority Die Dmg + Ally Move"),
+        FeatureChoiceOption("man-rally", "Rally", "Bonus Action: Bolster an ally within 30 ft. with Temporary HP equal to Superiority Die + half your Fighter level.", "BA Ally Temp HP (Die + ½ Lv)")
     )
 
     fun buildFeatureChoiceSlots(char: Character): Array<FeatureChoiceSlot> {
@@ -94,14 +152,37 @@ internal object FeatureChoiceRules {
             )
         }
 
+        val allSkillProfOptions = SKILLS_META.map { (name, key, ab) ->
+            FeatureChoiceOption("feat-skill-prof:$key", name, "Gain proficiency in $name (${ab.uppercase()}).", "$name Proficiency")
+        }.toTypedArray()
+        val allSkillExpOptions = SKILLS_META.map { (name, key, ab) ->
+            FeatureChoiceOption("feat-skill-exp:$key", name, "Gain Expertise (2× PB) in $name (${ab.uppercase()}).", "$name Expertise")
+        }.toTypedArray()
+
         char.classes?.forEach { cls ->
             val lvl = cls.level
             when (cls.classId.lowercase()) {
+                "barbarian" -> {
+                    if (lvl >= 3) {
+                        val barbSkillKeys = setOf("animal_handling", "athletics", "intimidation", "nature", "perception", "survival")
+                        val barbSkillOptions = SKILLS_META
+                            .filter { it.second in barbSkillKeys }
+                            .map { (name, key, ab) ->
+                                FeatureChoiceOption(
+                                    "feat-skill-prof:$key",
+                                    name,
+                                    "Primal Knowledge: Gain proficiency in $name (${ab.uppercase()}). While Raging, you can use STR for Acrobatics, Intimidation, Perception, Stealth, and Survival.",
+                                    "$name Proficiency"
+                                )
+                            }.toTypedArray()
+                        addSlot("class:barbarian:primal-knowledge:3", "Primal Knowledge — Bonus Skill", "Barbarian", 3, barbSkillOptions)
+                    }
+                }
                 "fighter" -> {
                     addSlot("fighter:fighting-style:1", "Fighting Style", "Fighter", 1, FIGHTING_STYLE_OPTIONS, "fs-defense")
-                    // 2024 PHB: Champion Fighter Additional Fighting Style unlocks at Level 10
-                    if (cls.subclassId?.contains("champion", ignoreCase = true) == true && lvl >= 10) {
-                        addSlot("fighter:fighting-style:2", "Additional Fighting Style (Champion)", "Fighter (Champion)", 10, FIGHTING_STYLE_OPTIONS)
+                    // 2024 PHB: Champion Fighter Additional Fighting Style unlocks at Level 7
+                    if (cls.subclassId?.contains("champion", ignoreCase = true) == true && lvl >= 7) {
+                        addSlot("fighter:fighting-style:2", "Additional Fighting Style (Champion)", "Fighter (Champion)", 7, FIGHTING_STYLE_OPTIONS)
                     }
                     if (cls.subclassId?.contains("battle", ignoreCase = true) == true && lvl >= 3) {
                         val manCount = if (lvl >= 15) 9 else if (lvl >= 10) 7 else if (lvl >= 7) 5 else 3
@@ -110,16 +191,48 @@ internal object FeatureChoiceRules {
                             val unlock = if (i <= 3) 3 else if (i <= 5) 7 else if (i <= 7) 10 else 15
                             addSlot("fighter:maneuver:$i", "Battle Master Maneuver #$i", "Fighter (Battle Master)", unlock, MANEUVER_OPTIONS, defaults.getOrNull(i - 1))
                         }
+                        // 2024 PHB Battle Master Lv 3 Student of War: 1 Artisan's Tool + 1 Fighter skill proficiency
+                        addSlot("subclass:fighter-battlemaster:student-tool:3", "Student of War — Artisan's Tool", "Fighter (Battle Master)", 3, ARTISAN_TOOL_OPTIONS)
+                        val fighterSkillKeys = setOf("acrobatics", "animal_handling", "athletics", "history", "insight", "intimidation", "persuasion", "perception", "survival")
+                        val fighterSkillOptions = SKILLS_META
+                            .filter { it.second in fighterSkillKeys }
+                            .map { (name, key, ab) ->
+                                FeatureChoiceOption("feat-skill-prof:$key", name, "Student of War: Gain proficiency in $name (${ab.uppercase()}).", "$name Proficiency")
+                            }.toTypedArray()
+                        addSlot("subclass:fighter-battlemaster:student-skill:3", "Student of War — Bonus Skill", "Fighter (Battle Master)", 3, fighterSkillOptions)
                     }
                 }
                 "paladin" -> {
                     if (lvl >= 2) {
-                        addSlot("paladin:fighting-style:1", "Fighting Style", "Paladin", 2, FIGHTING_STYLE_OPTIONS, "fs-defense")
+                        addSlot("paladin:fighting-style:1", "Fighting Style", "Paladin", 2, PALADIN_FIGHTING_STYLE_OPTIONS, "fs-defense")
                     }
                 }
                 "ranger" -> {
                     if (lvl >= 2) {
-                        addSlot("ranger:fighting-style:1", "Fighting Style", "Ranger", 2, FIGHTING_STYLE_OPTIONS, "fs-archery")
+                        addSlot("ranger:fighting-style:1", "Fighting Style", "Ranger", 2, RANGER_FIGHTING_STYLE_OPTIONS, "fs-archery")
+                        addSlot("class:ranger:expertise:1", "Deft Explorer — Expertise #1", "Ranger", 2, allSkillExpOptions)
+                    }
+                    if (lvl >= 9) {
+                        addSlot("class:ranger:expertise:2", "Expertise — Skill #2", "Ranger", 9, allSkillExpOptions)
+                        addSlot("class:ranger:expertise:3", "Expertise — Skill #3", "Ranger", 9, allSkillExpOptions)
+                    }
+                }
+                "rogue" -> {
+                    addSlot("class:rogue:expertise:1", "Expertise — Skill #1", "Rogue", 1, allSkillExpOptions)
+                    addSlot("class:rogue:expertise:2", "Expertise — Skill #2", "Rogue", 1, allSkillExpOptions)
+                    if (lvl >= 6) {
+                        addSlot("class:rogue:expertise:3", "Expertise — Skill #3", "Rogue", 6, allSkillExpOptions)
+                        addSlot("class:rogue:expertise:4", "Expertise — Skill #4", "Rogue", 6, allSkillExpOptions)
+                    }
+                }
+                "bard" -> {
+                    if (lvl >= 2) {
+                        addSlot("class:bard:expertise:1", "Expertise — Skill #1", "Bard", 2, allSkillExpOptions)
+                        addSlot("class:bard:expertise:2", "Expertise — Skill #2", "Bard", 2, allSkillExpOptions)
+                    }
+                    if (lvl >= 9) {
+                        addSlot("class:bard:expertise:3", "Expertise — Skill #3", "Bard", 9, allSkillExpOptions)
+                        addSlot("class:bard:expertise:4", "Expertise — Skill #4", "Bard", 9, allSkillExpOptions)
                     }
                 }
                 "warlock" -> {
@@ -231,18 +344,11 @@ internal object FeatureChoiceRules {
             }
         }
 
-        // Subclass Sub-Choices (Lore Bard Bonus Proficiencies, Gloom Stalker Iron Mind fallback, Fiend Warlock Fiendish Resilience)
-        val allSkillProfOptions = SKILLS_META.map { (name, key, ab) ->
-            FeatureChoiceOption("feat-skill-prof:$key", name, "Gain proficiency in $name (${ab.uppercase()}).", "$name Proficiency")
-        }.toTypedArray()
-        val allSkillExpOptions = SKILLS_META.map { (name, key, ab) ->
-            FeatureChoiceOption("feat-skill-exp:$key", name, "Gain Expertise (2× PB) in $name (${ab.uppercase()}).", "$name Expertise")
-        }.toTypedArray()
-
-        val isWildHeart3Plus = char.classes?.any {
-            it.classId.equals("barbarian", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("wildheart", ignoreCase = true) == true)
-        } == true
-        if (isWildHeart3Plus) {
+        // Subclass Sub-Choices (Wild Heart, Land Druid, Hunter, Fey Wanderer, Draconic Sorcerer, Lore Bard, Fiend Warlock, Gloom Stalker)
+        val wildHeartLvl = char.classes?.find {
+            it.classId.equals("barbarian", ignoreCase = true) && (it.subclassId?.contains("wildheart", ignoreCase = true) == true)
+        }?.level ?: 0
+        if (wildHeartLvl >= 3) {
             addSlot(
                 "subclass:barbarian-wildheart:rage:3",
                 "Rage of the Wilds (Wild Heart)",
@@ -269,6 +375,191 @@ internal object FeatureChoiceRules {
                     )
                 ),
                 "wildheart-bear"
+            )
+        }
+        if (wildHeartLvl >= 6) {
+            addSlot(
+                "subclass:barbarian-wildheart:aspect:6",
+                "Aspect of the Wilds (Swap on LR)",
+                "Barbarian (Path of the Wild Heart)",
+                6,
+                arrayOf(
+                    FeatureChoiceOption(
+                        "wildheart-aspect-owl",
+                        "Owl (+60 ft. Darkvision)",
+                        "You have Darkvision with a range of 60 feet. If you already have Darkvision, its range increases by 60 feet.",
+                        "+60 ft. Darkvision"
+                    ),
+                    FeatureChoiceOption(
+                        "wildheart-aspect-panther",
+                        "Panther (Climb Speed)",
+                        "You have a Climb Speed equal to your Speed.",
+                        "Climb Speed = Walk Speed"
+                    ),
+                    FeatureChoiceOption(
+                        "wildheart-aspect-salmon",
+                        "Salmon (Swim Speed)",
+                        "You have a Swim Speed equal to your Speed.",
+                        "Swim Speed = Walk Speed"
+                    )
+                )
+            )
+        }
+        if (wildHeartLvl >= 14) {
+            addSlot(
+                "subclass:barbarian-wildheart:power:14",
+                "Power of the Wilds (Swap on LR)",
+                "Barbarian (Path of the Wild Heart)",
+                14,
+                arrayOf(
+                    FeatureChoiceOption(
+                        "wildheart-power-falcon",
+                        "Falcon (Fly While Raging)",
+                        "While your Rage is active, you have a Fly Speed equal to your Speed if you aren't wearing any armor.",
+                        "Fly Speed = Walk Speed (Unarmored Rage)"
+                    ),
+                    FeatureChoiceOption(
+                        "wildheart-power-lion",
+                        "Lion (Protective Roar Aura)",
+                        "While your Rage is active, any of your enemies within 5 feet of you have Disadvantage on attack rolls against targets other than you or another Barbarian with this option.",
+                        "5 ft. Aura: Enemies Disadv vs Allies"
+                    ),
+                    FeatureChoiceOption(
+                        "wildheart-power-ram",
+                        "Ram (Knock Prone on Hit)",
+                        "While your Rage is active, you can cause a Large or smaller creature to have the Prone condition when you hit it with a melee attack.",
+                        "Melee Hit Knocks Large/Smaller Prone"
+                    )
+                )
+            )
+        }
+
+        val landDruidLvl = char.classes?.find {
+            it.classId.equals("druid", ignoreCase = true) && (it.subclassId?.contains("land", ignoreCase = true) == true)
+        }?.level ?: 0
+        if (landDruidLvl >= 3) {
+            addSlot(
+                "subclass:druid-land:terrain:3",
+                "Circle of the Land Terrain (Swap on LR)",
+                "Druid (Circle of the Land)",
+                3,
+                arrayOf(
+                    FeatureChoiceOption(
+                        "land-terrain-arid",
+                        "Arid Land (Fire)",
+                        "Spells: Fire Bolt, Blur, Burning Hands (Lv 3), Fireball (Lv 5), Blight (Lv 7), Wall of Stone (Lv 9). Lv 10 Nature's Ward: Fire Resistance.",
+                        "Arid Spells • Lv 10 Fire Resistance"
+                    ),
+                    FeatureChoiceOption(
+                        "land-terrain-polar",
+                        "Polar Land (Cold)",
+                        "Spells: Ray of Frost, Fog Cloud, Hold Person (Lv 3), Sleet Storm (Lv 5), Ice Storm (Lv 7), Cone of Cold (Lv 9). Lv 10 Nature's Ward: Cold Resistance.",
+                        "Polar Spells • Lv 10 Cold Resistance"
+                    ),
+                    FeatureChoiceOption(
+                        "land-terrain-temperate",
+                        "Temperate Land (Lightning)",
+                        "Spells: Shocking Grasp, Misty Step, Sleep (Lv 3), Lightning Bolt (Lv 5), Freedom of Movement (Lv 7), Tree Stride (Lv 9). Lv 10 Nature's Ward: Lightning Resistance.",
+                        "Temperate Spells • Lv 10 Lightning Resistance"
+                    ),
+                    FeatureChoiceOption(
+                        "land-terrain-tropical",
+                        "Tropical Land (Poison)",
+                        "Spells: Acid Splash, Ray of Sickness, Web (Lv 3), Stinking Cloud (Lv 5), Polymorph (Lv 7), Insect Plague (Lv 9). Lv 10 Nature's Ward: Poison Resistance.",
+                        "Tropical Spells • Lv 10 Poison Resistance"
+                    )
+                ),
+                "land-terrain-arid"
+            )
+        }
+
+        val hunterRangerLvl = char.classes?.find {
+            it.classId.equals("ranger", ignoreCase = true) && (it.subclassId?.contains("hunter", ignoreCase = true) == true)
+        }?.level ?: 0
+        if (hunterRangerLvl >= 3) {
+            addSlot(
+                "subclass:ranger-hunter:prey:3",
+                "Hunter's Prey (Swap on Rest)",
+                "Ranger (Hunter)",
+                3,
+                arrayOf(
+                    FeatureChoiceOption(
+                        "hunter-colossus-slayer",
+                        "Colossus Slayer",
+                        "Once per turn when you hit a creature with a weapon, deal an extra +1d8 damage if the target is missing any Hit Points.",
+                        "+1d8 Weapon Damage vs Wounded (1/Turn)"
+                    ),
+                    FeatureChoiceOption(
+                        "hunter-horde-breaker",
+                        "Horde Breaker",
+                        "Once on each of your turns when you make a weapon attack, make another attack with the same weapon against a different creature within 5 ft. of the original target.",
+                        "Extra Attack vs Adjacent Target (1/Turn)"
+                    )
+                ),
+                "hunter-colossus-slayer"
+            )
+        }
+        if (hunterRangerLvl >= 7) {
+            addSlot(
+                "subclass:ranger-hunter:defense:7",
+                "Defensive Tactics (Swap on Rest)",
+                "Ranger (Hunter)",
+                7,
+                arrayOf(
+                    FeatureChoiceOption(
+                        "hunter-escape-horde",
+                        "Escape the Horde",
+                        "Opportunity Attacks have Disadvantage against you.",
+                        "Opportunity Attacks vs You Have Disadv"
+                    ),
+                    FeatureChoiceOption(
+                        "hunter-multiattack-defense",
+                        "Multiattack Defense",
+                        "When a creature hits you with an attack roll, that creature has Disadvantage on all other attack rolls against you this turn.",
+                        "Attacker Has Disadv After First Hit"
+                    )
+                ),
+                "hunter-multiattack-defense"
+            )
+        }
+
+        val isFeyWanderer3Plus = char.classes?.any {
+            it.classId.equals("ranger", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("fey", ignoreCase = true) == true)
+        } == true
+        if (isFeyWanderer3Plus) {
+            addSlot(
+                "subclass:ranger-fey:glamour-skill:3",
+                "Otherworldly Glamour — Bonus Skill",
+                "Ranger (Fey Wanderer)",
+                3,
+                arrayOf(
+                    FeatureChoiceOption("feat-skill-prof:deception", "Deception", "Gain proficiency in Deception (CHA).", "Deception Proficiency"),
+                    FeatureChoiceOption("feat-skill-prof:performance", "Performance", "Gain proficiency in Performance (CHA).", "Performance Proficiency"),
+                    FeatureChoiceOption("feat-skill-prof:persuasion", "Persuasion", "Gain proficiency in Persuasion (CHA).", "Persuasion Proficiency")
+                )
+            )
+        }
+
+        val isDraconicSorc6Plus = char.classes?.any {
+            it.classId.equals("sorcerer", ignoreCase = true) && it.level >= 6 && (it.subclassId?.contains("draconic", ignoreCase = true) == true)
+        } == true
+        if (isDraconicSorc6Plus) {
+            val draconicElems = listOf("acid", "cold", "fire", "lightning", "poison")
+            addSlot(
+                "subclass:sorcerer-draconic:element:6",
+                "Elemental Affinity (Damage & Resistance)",
+                "Sorcerer (Draconic Sorcery)",
+                6,
+                draconicElems.map { dt ->
+                    val label = dt.replaceFirstChar { it.uppercase() }
+                    FeatureChoiceOption(
+                        "draconic-elem:$dt",
+                        label,
+                        "Gain Resistance to $label damage and add your Charisma modifier (+CHA) to one damage roll of any spell you cast that deals $label damage.",
+                        "$label Resistance & +CHA Spell Dmg"
+                    )
+                }.toTypedArray(),
+                "draconic-elem:fire"
             )
         }
 
@@ -476,51 +767,25 @@ internal object FeatureChoiceRules {
         }
 
         if (char.feats?.any { it.id.equals("musician", ignoreCase = true) } == true) {
-            val instrumentOptions = arrayOf(
-                FeatureChoiceOption("tool-inst-bagpipes", "Bagpipes", "Musical Instrument proficiency (Musician).", "Instrument: Bagpipes"),
-                FeatureChoiceOption("tool-inst-drum", "Drum", "Musical Instrument proficiency (Musician).", "Instrument: Drum"),
-                FeatureChoiceOption("tool-inst-dulcimer", "Dulcimer", "Musical Instrument proficiency (Musician).", "Instrument: Dulcimer"),
-                FeatureChoiceOption("tool-inst-flute", "Flute", "Musical Instrument proficiency (Musician).", "Instrument: Flute"),
-                FeatureChoiceOption("tool-inst-horn", "Horn", "Musical Instrument proficiency (Musician).", "Instrument: Horn"),
-                FeatureChoiceOption("tool-inst-lute", "Lute", "Musical Instrument proficiency (Musician).", "Instrument: Lute"),
-                FeatureChoiceOption("tool-inst-lyre", "Lyre", "Musical Instrument proficiency (Musician).", "Instrument: Lyre"),
-                FeatureChoiceOption("tool-inst-pan-flute", "Pan Flute", "Musical Instrument proficiency (Musician).", "Instrument: Pan Flute"),
-                FeatureChoiceOption("tool-inst-shawm", "Shawm", "Musical Instrument proficiency (Musician).", "Instrument: Shawm"),
-                FeatureChoiceOption("tool-inst-viol", "Viol", "Musical Instrument proficiency (Musician).", "Instrument: Viol")
-            )
             for (pick in 1..3) {
                 addSlot(
                     "feat:musician:instrument:$pick",
                     "Musician — Musical Instrument $pick/3",
                     "Feat: Musician",
                     1,
-                    instrumentOptions
+                    INSTRUMENT_TOOL_OPTIONS
                 )
             }
         }
 
         if (char.feats?.any { it.id.equals("crafter", ignoreCase = true) } == true) {
-            val artisanToolOptions = arrayOf(
-                FeatureChoiceOption("tool-art-carpenter", "Carpenter's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Carpenter's Tools"),
-                FeatureChoiceOption("tool-art-leatherworker", "Leatherworker's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Leatherworker's Tools"),
-                FeatureChoiceOption("tool-art-mason", "Mason's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Mason's Tools"),
-                FeatureChoiceOption("tool-art-potter", "Potter's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Potter's Tools"),
-                FeatureChoiceOption("tool-art-smith", "Smith's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Smith's Tools"),
-                FeatureChoiceOption("tool-art-tinker", "Tinker's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Tinker's Tools"),
-                FeatureChoiceOption("tool-art-weaver", "Weaver's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Weaver's Tools"),
-                FeatureChoiceOption("tool-art-woodcarver", "Woodcarver's Tools", "Artisan's Tool proficiency & Fast Crafting (Crafter).", "Tool: Woodcarver's Tools"),
-                FeatureChoiceOption("tool-art-alchemist", "Alchemist's Supplies", "Artisan's Tool proficiency (Crafter).", "Tool: Alchemist's Supplies"),
-                FeatureChoiceOption("tool-art-cook", "Cook's Utensils", "Artisan's Tool proficiency (Crafter).", "Tool: Cook's Utensils"),
-                FeatureChoiceOption("tool-art-jeweler", "Jeweler's Tools", "Artisan's Tool proficiency (Crafter).", "Tool: Jeweler's Tools"),
-                FeatureChoiceOption("tool-art-painter", "Painter's Supplies", "Artisan's Tool proficiency (Crafter).", "Tool: Painter's Supplies")
-            )
             for (pick in 1..3) {
                 addSlot(
                     "feat:crafter:tool:$pick",
                     "Crafter — Artisan's Tool $pick/3",
                     "Feat: Crafter",
                     1,
-                    artisanToolOptions
+                    ARTISAN_TOOL_OPTIONS
                 )
             }
         }

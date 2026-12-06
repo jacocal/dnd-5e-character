@@ -122,6 +122,42 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
     if (isAberrant6Plus) {
         out.push({ type: "psychic", source: "Psychic Defenses" });
     }
+    const isDraconic6Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "sorcerer" &&
+            (c.level ?? 0) >= 6 &&
+            String(c.subclassId || "").toLowerCase().includes("draconic")
+    );
+    if (isDraconic6Plus) {
+        const dracRaw = String(
+            character?.proficiencies?.featureChoices?.["subclass:sorcerer-draconic:element:6"] || "draconic-elem:fire"
+        );
+        const dracType = dracRaw.replace(/^draconic-elem:/i, "").toLowerCase();
+        if (dracType) {
+            out.push({ type: dracType, source: "Elemental Affinity" });
+        }
+    }
+    const isLandDruid10Plus = classesList.some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "druid" &&
+            (c.level ?? 0) >= 10 &&
+            String(c.subclassId || "").toLowerCase().includes("land")
+    );
+    if (isLandDruid10Plus) {
+        const landRaw = String(
+            character?.proficiencies?.featureChoices?.["subclass:druid-land:terrain:3"] || "land-terrain-arid"
+        ).toLowerCase();
+        const landResMap: Record<string, string> = {
+            "land-terrain-arid": "fire",
+            "land-terrain-polar": "cold",
+            "land-terrain-temperate": "lightning",
+            "land-terrain-tropical": "poison"
+        };
+        const landType = landResMap[landRaw];
+        if (landType) {
+            out.push({ type: landType, source: "Nature's Ward" });
+        }
+    }
     const isCelestial6Plus = classesList.some(
         (c: any) =>
             String(c.classId).toLowerCase() === "warlock" &&

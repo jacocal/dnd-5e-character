@@ -271,6 +271,8 @@ object GameEngine {
         val isChampionFighter3Plus = char.classes?.any {
             it.classId.equals("fighter", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("champion", ignoreCase = true) == true)
         } == true
+        val isBarbarian3Plus = (char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0) >= 3
+        val primalKnowledgeSkills = setOf("acrobatics", "intimidation", "perception", "stealth", "survival")
         val featSkillProfKeys = activeChosenFeatureIds
             .filter { it.startsWith("feat-skill-prof:") }
             .map { it.removePrefix("feat-skill-prof:").lowercase() }
@@ -284,8 +286,13 @@ object GameEngine {
             .map { it.removePrefix("feat-skill-upgrade:").lowercase() }
             .toSet()
 
-        val skills = SKILLS_META.map { (name, key, ability) ->
-            val abilityMod = effModMap[ability] ?: 0
+        val skills = SKILLS_META.map { (name, key, baseAbility) ->
+            val baseAbilityMod = effModMap[baseAbility] ?: 0
+            val strSkillMod = effModMap["str"] ?: 0
+            // 2024 PHB Barbarian Lv 3+ Primal Knowledge: While Raging, can make Acrobatics/Intimidation/Perception/Stealth/Survival checks as Strength checks
+            val usesPrimalStr = isBarbarian3Plus && isRaging && key in primalKnowledgeSkills && strSkillMod > baseAbilityMod
+            val ability = if (usesPrimalStr) "str" else baseAbility
+            val abilityMod = if (usesPrimalStr) strSkillMod else baseAbilityMod
             val skillVal = char.proficiencies?.skills?.entries?.find {
                 it.key.equals(name, ignoreCase = true) || it.key.equals(key, ignoreCase = true)
             }?.value
@@ -558,7 +565,7 @@ object GameEngine {
             }
         }.sortedWith(compareBy({ it.level }, { it.name })).toTypedArray()
 
-        val spellGrantSlots = SpellcastingRules.buildSpellGrantSlots(char, catalog, pb)
+        val spellGrantSlots = SpellcastingRules.buildSpellGrantSlots(char, catalog, pb, activeChosenFeatureIds)
         // Only count non-granted class cantrips & non-always-prepared leveled spells against class preparation caps!
         val knownCantripsCount = knownSpells.count {
             it.spell.level == 0 && !it.alwaysPrepared && !it.source.startsWith("choice:") && !it.source.endsWith("_fixed")
@@ -1194,16 +1201,22 @@ object GameEngine {
             .filter { it.modifier.type.equals("fly_speed", ignoreCase = true) }
             .maxOfOrNull { it.modifier.value ?: it.modifier.valueString?.toIntOrNull() ?: speed } ?: 0
 
+        val hasWildHeartPanther = activeChosenFeatureIds.contains("wildheart-aspect-panther")
+        val hasWildHeartSalmon = activeChosenFeatureIds.contains("wildheart-aspect-salmon")
+        val hasWildHeartFalcon = activeChosenFeatureIds.contains("wildheart-power-falcon")
+
         val climbSpeed = if (speed == 0) 0 else maxOf(
             0,
             if (rangerLvlForMobility >= 6 && effectiveNoHeavyArmor) speed else 0,
             if (isThief3Plus) speed else 0,
+            if (hasWildHeartPanther) speed else 0,
             activeClimbModMax
         )
         val swimSpeed = if (speed == 0) 0 else maxOf(
             0,
             if (rangerLvlForMobility >= 6 && effectiveNoHeavyArmor) speed else 0,
             if (isSeaDruid6Plus) speed else 0,
+            if (hasWildHeartSalmon) speed else 0,
             activeSwimModMax
         )
         val flySpeed = if (speed == 0) 0 else maxOf(
@@ -1211,6 +1224,7 @@ object GameEngine {
             if (isDraconicFlightActive) speed else 0,
             if (isSeaDruid10Plus && isWrathOfSeaActive) speed else 0,
             if (isStarsDruid10Plus && activeCompIdLower == "starry-dragon") 20 else 0,
+            if (hasWildHeartFalcon && isRaging && !conditionContext.isWearingArmor) speed else 0,
             if (isFlySpellActive) 60 else 0,
             activeFlyModMax
         )

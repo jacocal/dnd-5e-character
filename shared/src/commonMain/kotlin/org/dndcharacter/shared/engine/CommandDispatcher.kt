@@ -160,6 +160,9 @@ internal object CommandDispatcher {
                     updatedSlots["free:searing-vengeance"] = 1
                     char = char.copy(usedSpellSlots = SpellSlotMap(updatedSlots))
                 }
+                if (req.rollType == "feature" && req.targetId.equals("champion-heroic-warrior", ignoreCase = true)) {
+                    char = char.copy(inspiration = true)
+                }
                 if (req.rollType == "feature" && req.targetId.equals("boon-escape-artist", ignoreCase = true)) {
                     val clearedConds = (char.conditions ?: emptyArray()).filterNot {
                         it.conditionId.equals("grappled", ignoreCase = true) ||
@@ -684,6 +687,18 @@ internal object CommandDispatcher {
                 }
                 val wildHeartPick = preSheet.featureChoiceSlots
                     .find { it.slotId == "subclass:barbarian-wildheart:rage:3" }?.selectedOptionId ?: "wildheart-bear"
+                val draconicElemChoice = preSheet.featureChoiceSlots
+                    .find { it.slotId == "subclass:sorcerer-draconic:element:6" }?.selectedOptionId
+                    ?.removePrefix("draconic-elem:")?.lowercase()
+                val landTerrainChoice = preSheet.featureChoiceSlots
+                    .find { it.slotId == "subclass:druid-land:terrain:3" }?.selectedOptionId?.lowercase()
+                val landTerrainResist = when (landTerrainChoice) {
+                    "land-terrain-polar" -> "cold"
+                    "land-terrain-temperate" -> "lightning"
+                    "land-terrain-tropical" -> "poison"
+                    "land-terrain-arid" -> "fire"
+                    else -> null
+                }
                 val subclassResistReason = run {
                     val classes = char.classes ?: emptyArray()
                     when {
@@ -696,6 +711,12 @@ internal object CommandDispatcher {
                             "Aura of Warding (Oath of the Ancients Lv 7+)"
                         dmgType == "psychic" && classes.any { it.classId == "sorcerer" && it.level >= 6 && it.subclassId?.contains("aberrant", ignoreCase = true) == true } ->
                             "Psychic Defenses (Aberrant Sorcerer Lv 6+)"
+                        draconicElemChoice != null && dmgType == draconicElemChoice &&
+                            classes.any { it.classId == "sorcerer" && it.level >= 6 && it.subclassId?.contains("draconic", ignoreCase = true) == true } ->
+                            "Elemental Affinity (Draconic Sorcerer Lv 6+: ${draconicElemChoice.replaceFirstChar { it.uppercase() }})"
+                        landTerrainResist != null && dmgType == landTerrainResist &&
+                            classes.any { it.classId == "druid" && it.level >= 10 && it.subclassId?.contains("land", ignoreCase = true) == true } ->
+                            "Nature's Ward (Land Druid Lv 10+: ${landTerrainResist.replaceFirstChar { it.uppercase() }})"
                         dmgType == "radiant" && classes.any { it.classId == "warlock" && it.level >= 6 && it.subclassId?.contains("celestial", ignoreCase = true) == true } ->
                             "Radiant Soul (Celestial Warlock Lv 6+)"
                         dmgType == "psychic" && classes.any { it.classId == "warlock" && it.level >= 10 && (it.subclassId?.contains("greatoldone", ignoreCase = true) == true || it.subclassId?.contains("great-old-one", ignoreCase = true) == true) } ->
