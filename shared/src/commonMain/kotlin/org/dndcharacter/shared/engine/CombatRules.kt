@@ -302,13 +302,18 @@ internal object CombatRules {
             .toTypedArray()
         val hpPerLevel = ModifierCalculator.getHpPerLevelBonus(staticSources)
         val flatBonus = ModifierCalculator.getHpMaxBonus(staticSources)
+        val hasBoonFortitude = char.feats?.any { it.id.equals("boon-fortitude", ignoreCase = true) } == true
+        val boonFortitudeInMods = staticSources.any { src ->
+            src.id.equals("boon-fortitude", ignoreCase = true) && src.modifiers.any { it.target.equals("hp_max", ignoreCase = true) }
+        }
+        val boonFortitudeFallback = if (hasBoonFortitude && !boonFortitudeInMods) 40 else 0
         val totalLevel = (char.classes?.sumOf { it.level } ?: char.level).coerceAtLeast(1)
         // Compute deterministically from class hit dice + CON + static bonuses (Tough, Dwarven Toughness, Boon of Fortitude)
         // so active buffs like Aid never compound/ratchet hpMax across repeated resolve() calls.
         val baseline = if (baseHp > 0) {
-            (baseHp + (hpPerLevel * totalLevel) + flatBonus).coerceAtLeast(1)
+            (baseHp + (hpPerLevel * totalLevel) + flatBonus + boonFortitudeFallback).coerceAtLeast(1)
         } else {
-            char.hpMax.coerceAtLeast(1)
+            (char.hpMax + boonFortitudeFallback).coerceAtLeast(1)
         }
 
         val activeBonus = (char.activeModifiers ?: emptyArray())
@@ -897,11 +902,57 @@ internal object CombatRules {
         }
 
         // 2. Feat Riders
+        val charFeatIdsForRiders = (char.feats?.map { it.id.lowercase() } ?: emptyList()).toSet()
         char.feats?.forEach { cf ->
             val rf = catalog.feats.find { it.id == cf.id }
             rf?.combatRiders?.forEach {
                 riders.add(it.copy(source = "Feat: ${rf.name}"))
             }
+        }
+        if (charFeatIdsForRiders.contains("charger") && riders.none { it.id.equals("rider-charger", ignoreCase = true) }) {
+            riders.add(
+                CombatRider(
+                    id = "rider-charger",
+                    name = "Charge Attack (+1d8)",
+                    source = "Feat: Charger",
+                    dice = "1d8",
+                    damageType = "weapon",
+                    appliesTo = "melee_damage"
+                )
+            )
+        }
+        if (charFeatIdsForRiders.contains("mage-slayer")) {
+            riders.add(
+                CombatRider(
+                    id = "rider-guarded-mind",
+                    name = "Guarded Mind (1/SR: Auto-Succeed INT/WIS/CHA Save)",
+                    source = "Feat: Mage Slayer",
+                    appliesTo = "save",
+                    consumesResourceId = "mage-slayer-guarded-mind"
+                )
+            )
+        }
+        if (charFeatIdsForRiders.contains("boon-fate")) {
+            riders.add(
+                CombatRider(
+                    id = "rider-boon-fate",
+                    name = "Boon of Fate (+2d4 D20 Test)",
+                    source = "Epic Boon: Fate",
+                    dice = "2d4",
+                    appliesTo = "d20_test",
+                    consumesResourceId = "boon-fate"
+                )
+            )
+        }
+        if (charFeatIdsForRiders.contains("boon-combat-prowess")) {
+            riders.add(
+                CombatRider(
+                    id = "rider-boon-combat-prowess",
+                    name = "Boon of Combat Prowess (1/Turn: Turn Missed Attack into Hit)",
+                    source = "Epic Boon: Combat Prowess",
+                    appliesTo = "attack_roll"
+                )
+            )
         }
 
         // 3. Trait Riders (deduplicate against chosen Goliath / Aasimar riders)
@@ -1301,7 +1352,272 @@ internal object CombatRules {
                         effectSummary = "While holding a Finesse weapon, use your Reaction to add +Proficiency Bonus to AC against melee attacks until the start of your next turn."
                     )
                 )
+                "fighting-style-interception" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-fs-interception",
+                        sourceType = "Fighting Style",
+                        sourceName = "Interception",
+                        triggerCondition = "Reaction When Adjacent Ally Is Hit",
+                        effectSummary = "Reduce damage dealt to an ally within 5 ft. by 1d10 + Proficiency Bonus (use the Interception action roller)."
+                    )
+                )
+                "fighting-style-protection" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-fs-protection",
+                        sourceType = "Fighting Style",
+                        sourceName = "Protection",
+                        triggerCondition = "Reaction When Adjacent Ally Is Attacked (Shield)",
+                        effectSummary = "Impose Disadvantage on attack rolls against an ally within 5 ft. until the start of your next turn while wielding a Shield."
+                    )
+                )
+                "musician" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-musician",
+                        sourceType = "Origin Feat",
+                        sourceName = "Musician (Encouraging Song)",
+                        triggerCondition = "After Short or Long Rest",
+                        effectSummary = "Play a musical instrument to grant Heroic Inspiration to a number of allies equal to your Proficiency Bonus."
+                    )
+                )
+                "crafter" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-crafter",
+                        sourceType = "Origin Feat",
+                        sourceName = "Crafter (Discount & Fast Crafting)",
+                        triggerCondition = "Shopping / Long Rest Crafting",
+                        effectSummary = "20% discount on nonmagical items and craft one adventuring gear item after a Long Rest (lasts until your next Long Rest)."
+                    )
+                )
+                "crusher" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-crusher",
+                        sourceType = "Feat",
+                        sourceName = "Crusher",
+                        triggerCondition = "On Bludgeoning Hit / Critical Hit",
+                        effectSummary = "Move a creature 5 ft. on a Bludgeoning hit (1/turn); Critical Hits grant Advantage on all attacks against the target until the start of your next turn."
+                    )
+                )
+                "mage-slayer" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-mage-slayer",
+                        sourceType = "Feat",
+                        sourceName = "Mage Slayer",
+                        triggerCondition = "Concentration Breaker / Guarded Mind (1/SR)",
+                        effectSummary = "Creatures you damage have Disadvantage on Concentration saves; 1/Short Rest auto-succeed a failed INT, WIS, or CHA saving throw."
+                    )
+                )
+                "inspiring-leader" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-inspiring-leader",
+                        sourceType = "Feat",
+                        sourceName = "Inspiring Leader",
+                        triggerCondition = "After Short or Long Rest",
+                        effectSummary = "Grant yourself and up to 6 allies Temporary HP equal to Character Level + WIS or CHA modifier."
+                    )
+                )
+                "chef" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-chef",
+                        sourceType = "Feat",
+                        sourceName = "Chef",
+                        triggerCondition = "Short Rest Meal / Bonus Action Treats",
+                        effectSummary = "Allies regain +1d8 extra HP when spending Hit Dice on a Short Rest; craft PB treats per Long Rest (+PB Temp HP each)."
+                    )
+                )
+                "sharpshooter" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-sharpshooter",
+                        sourceType = "Feat",
+                        sourceName = "Sharpshooter",
+                        triggerCondition = "On Ranged Weapon Attacks",
+                        effectSummary = "Ignores Half and Three-Quarters Cover; no Disadvantage at long range or when firing within 5 ft. of an enemy."
+                    )
+                )
+                "sentinel" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-sentinel",
+                        sourceType = "Feat",
+                        sourceName = "Sentinel",
+                        triggerCondition = "Opportunity Attacks (Reaction)",
+                        effectSummary = "Reaction attack when an adjacent enemy Disengages or attacks an ally; Opportunity Attack hits reduce target Speed to 0."
+                    )
+                )
+                "grappler" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-grappler",
+                        sourceType = "Feat",
+                        sourceName = "Grappler",
+                        triggerCondition = "Unarmed Strike / While Grappling",
+                        effectSummary = "Punch & Grab (damage + Grapple on 1 Unarmed hit 1/turn), Advantage on attacks against grappled targets, and full Speed while dragging."
+                    )
+                )
+                "skulker" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-skulker",
+                        sourceType = "Feat",
+                        sourceName = "Skulker",
+                        triggerCondition = "10 ft. Blindsight / Stealth & Ranged Misses",
+                        effectSummary = "Gain 10 ft. Blindsight, Advantage on Stealth checks to Hide during combat, and missed ranged attacks don't reveal your location."
+                    )
+                )
+                "mounted-combatant" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-mounted-combatant",
+                        sourceType = "Feat",
+                        sourceName = "Mounted Combatant",
+                        triggerCondition = "While Mounted",
+                        effectSummary = "Advantage on melee attacks vs unmounted creatures smaller than your mount; redirect attacks targeting your mount and grant mount Evasion on DEX saves."
+                    )
+                )
+                "actor" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-actor",
+                        sourceType = "Feat",
+                        sourceName = "Actor",
+                        triggerCondition = "While Disguised / Mimicking",
+                        effectSummary = "Advantage on Deception and Performance checks to pass yourself off as someone else, and mimic voices/sounds heard for 1 minute."
+                    )
+                )
+                "athlete" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "feat-athlete",
+                        sourceType = "Feat",
+                        sourceName = "Athlete",
+                        triggerCondition = "Climbing / Standing / Jumping",
+                        effectSummary = "Climb Speed equal to Walking Speed, stand from Prone using only 5 ft. of movement, and running jumps need only 5 ft. of movement."
+                    )
+                )
+                "boon-combat-prowess" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "epic-boon-combat-prowess",
+                        sourceType = "Epic Boon",
+                        sourceName = "Boon of Combat Prowess",
+                        triggerCondition = "On Missed Attack Roll (1/Turn)",
+                        effectSummary = "Select the Combat Prowess rider to turn any missed attack roll into an automatic Hit once per turn."
+                    )
+                )
+                "boon-dimensional-travel" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "epic-boon-dimensional-travel",
+                        sourceType = "Epic Boon",
+                        sourceName = "Boon of Dimensional Travel",
+                        triggerCondition = "Immediately After Attack or Magic Action",
+                        effectSummary = "Teleport up to 30 ft. to an unoccupied space you can see immediately after taking the Attack or Magic action."
+                    )
+                )
+                "boon-energy-resistance" -> {
+                    val picks = activeChosenFeatureIds.filter { it.startsWith("boon-res:") }
+                        .map { it.removePrefix("boon-res:").replaceFirstChar { c -> c.uppercase() } }
+                        .ifEmpty { listOf("Fire", "Cold") }
+                    triggers.add(
+                        CausalTriggerInfo(
+                            id = "epic-boon-energy-resistance",
+                            sourceType = "Epic Boon",
+                            sourceName = "Boon of Energy Resistance",
+                            triggerCondition = "Passive / Reaction Redirect (Swappable on LR)",
+                            effectSummary = "Automatic Resistance to ${picks.joinToString(" & ")} damage; Reaction when taking chosen damage to redirect 2d12 + CON energy damage within 60 ft."
+                        )
+                    )
+                }
+                "boon-fate" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "epic-boon-fate",
+                        sourceType = "Epic Boon",
+                        sourceName = "Boon of Fate",
+                        triggerCondition = "On Any D20 Test (1/Initiative or Rest)",
+                        effectSummary = "Add or subtract 2d4 to any D20 Test within 60 ft. (select the Boon of Fate rider in the Roll Composer)."
+                    )
+                )
+                "boon-fortitude" -> {
+                    val conModBf = max(1, floor((char.con - 10) / 2.0).toInt())
+                    triggers.add(
+                        CausalTriggerInfo(
+                            id = "epic-boon-fortitude",
+                            sourceType = "Epic Boon",
+                            sourceName = "Boon of Fortitude",
+                            triggerCondition = "Max HP (+40) & On Regaining HP",
+                            effectSummary = "+40 Maximum HP and automatically adds +$conModBf (CON mod) extra HP whenever you regain Hit Points."
+                        )
+                    )
+                }
+                "boon-irresistible-offense" -> {
+                    val topScore = max(char.str, char.dex)
+                    triggers.add(
+                        CausalTriggerInfo(
+                            id = "epic-boon-irresistible-offense",
+                            sourceType = "Epic Boon",
+                            sourceName = "Boon of Irresistible Offense",
+                            triggerCondition = "B/P/S Attacks & Natural 20 Attack Rolls",
+                            effectSummary = "Your Bludgeoning, Piercing, and Slashing damage ignores Resistance; rolling a Natural 20 automatically adds +$topScore (STR/DEX score) extra damage."
+                        )
+                    )
+                }
+                "boon-recovery" -> {
+                    val brUsed = (char.usedSpellSlots?.slots?.get("free:boon-recovery") ?: 0) > 0
+                    triggers.add(
+                        CausalTriggerInfo(
+                            id = "epic-boon-recovery",
+                            sourceType = "Epic Boon",
+                            sourceName = "Boon of Recovery (Last Stand + 10d10 Pool)",
+                            triggerCondition = "On Dropping to 0 HP (1/LR) / Bonus Action Pool",
+                            effectSummary = if (brUsed) "Last Stand used this Long Rest. 10d10 Recover Vitality pool tracked in Resources."
+                            else "Last Stand Ready: Dropping to 0 HP automatically restores ${max(1, char.hpMax / 2)} HP (½ Max HP) instead of 0! Plus 10d10 heal pool.",
+                            isActive = !brUsed
+                        )
+                    )
+                }
+                "boon-speed" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "epic-boon-speed",
+                        sourceType = "Epic Boon",
+                        sourceName = "Boon of Speed",
+                        triggerCondition = "Passive (+30 ft.) & Bonus Action Escape Artist",
+                        effectSummary = "+30 ft. Speed and Bonus Action Escape Artist to Disengage and automatically end Grappled & Restrained."
+                    )
+                )
+                "boon-spell-recall" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "epic-boon-spell-recall",
+                        sourceType = "Epic Boon",
+                        sourceName = "Boon of Spell Recall",
+                        triggerCondition = "On Casting a Level 1–4 Spell",
+                        effectSummary = "Automatically rolls 1d4 on Level 1–4 spell casts and logs a heads-up reminder whenever d4 matches the spell level (slot not expended)."
+                    )
+                )
+                "boon-night-spirit" -> {
+                    val shadowyOn = char.activeModifiers?.any { it.sourceId.equals("shadowy-form", ignoreCase = true) } == true
+                    triggers.add(
+                        CausalTriggerInfo(
+                            id = "epic-boon-night-spirit",
+                            sourceType = "Epic Boon",
+                            sourceName = "Boon of the Night Spirit",
+                            triggerCondition = "Dim Light / Darkness (Shadowy Form)",
+                            effectSummary = "Bonus Action to become Invisible in Dim Light/Darkness and gain automatic Resistance to all damage except Psychic & Radiant.",
+                            isActive = shadowyOn
+                        )
+                    )
+                }
+                "boon-truesight" -> triggers.add(
+                    CausalTriggerInfo(
+                        id = "epic-boon-truesight",
+                        sourceType = "Epic Boon",
+                        sourceName = "Boon of Truesight",
+                        triggerCondition = "Passive Sense",
+                        effectSummary = "You have Truesight out to 60 feet (see in darkness, invisibility, illusions, and into the Ethereal Plane)."
+                    )
+                )
             }
+        }
+        if (activeChosenFeatureIds.contains("fs-protection") && triggers.none { it.id == "feat-fs-protection" }) {
+            triggers.add(
+                CausalTriggerInfo(
+                    id = "feat-fs-protection",
+                    sourceType = "Fighting Style",
+                    sourceName = "Protection",
+                    triggerCondition = "Reaction When Adjacent Ally Is Attacked (Shield)",
+                    effectSummary = "Impose Disadvantage on attack rolls against an ally within 5 ft. until the start of your next turn while wielding a Shield."
+                )
+            )
         }
 
         // 3. Species Trait Triggers
@@ -2071,6 +2387,16 @@ internal object CombatRules {
                 if (hasGwm && isHeavy) add("Feat: Great Weapon Master (+$pb Dmg / Hew on Crit)")
                 if (hasPiercer && dmgTypeLower == "piercing") add("Feat: Piercer (+1 Crit Die & Reroll 1 Die/Turn)")
                 if (hasSlasher && dmgTypeLower == "slashing") add("Feat: Slasher (-10 ft. Speed / Crit Disadv)")
+                if (char.feats?.any { it.id.equals("crusher", ignoreCase = true) } == true && dmgTypeLower == "bludgeoning") {
+                    add("Feat: Crusher (5 ft. Push / Crit Grants Adv vs Target)")
+                }
+                if (char.feats?.any { it.id.equals("sharpshooter", ignoreCase = true) } == true && isRanged) {
+                    add("Feat: Sharpshooter (Ignore Cover, No Long-Range/Melee Disadv)")
+                }
+                if (char.feats?.any { it.id.equals("boon-irresistible-offense", ignoreCase = true) } == true) {
+                    val topScore = max(char.str, char.dex)
+                    add("Epic Boon: Irresistible Offense (Ignore B/P/S Res • Nat 20 +$topScore Dmg)")
+                }
                 if (paladinLvl >= 11 && !isRanged) add("Feature: Radiant Strikes (+1d8 Radiant)")
                 if (isChampion) add(if (fighterLvlForCrit >= 15) "Feature: Superior Critical (18-20)" else "Feature: Improved Critical (19-20)")
                 if (hasHalflingLucky) add("Trait: Halfling Lucky (Reroll Nat 1)")
@@ -3071,6 +3397,55 @@ internal object CombatRules {
                     healingBonus = survHeal,
                     activeTriggers = arrayOf("Subclass: Champion (Lv 18+) — At the start of each turn when Bloodied (1 to ${char.hpMax / 2} HP), automatically regain $survHeal HP (5 + CON)"),
                     breakdown = "0 Cost (When ≤ ${char.hpMax / 2} HP) • Heal: +$survHeal HP"
+                )
+            )
+        }
+        // Batch 6 Feat & Epic Boon Actions: Interception, Boon of Speed Escape Artist, Boon of the Night Spirit Shadowy Form
+        val hasInterception = activeChosenFeatureIds.contains("fs-interception") ||
+            (char.feats?.any { it.id.equals("fighting-style-interception", ignoreCase = true) } == true)
+        if (hasInterception) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "feat-interception",
+                    name = "Interception (Reduce Ally Dmg 1d10+$pb)",
+                    actionCategory = "feature",
+                    castingTime = "1 Reaction",
+                    range = "5 ft.",
+                    isProficient = true,
+                    baseDamageDice = "1d10",
+                    damageBonus = pb,
+                    damageType = "reduction",
+                    activeTriggers = arrayOf("Fighting Style: Interception — Reduce damage dealt to an ally within 5 ft. by 1d10 + $pb (PB)"),
+                    breakdown = "Reaction • Ally Damage Reduction: 1d10 + $pb"
+                )
+            )
+        }
+        if (char.feats?.any { it.id.equals("boon-speed", ignoreCase = true) } == true) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "boon-escape-artist",
+                    name = "Escape Artist (BA Disengage & End Grapple)",
+                    actionCategory = "feature",
+                    castingTime = "1 Bonus Action",
+                    range = "Self",
+                    isProficient = true,
+                    activeTriggers = arrayOf("Epic Boon: Boon of Speed — Take the Disengage action and automatically end the Grappled & Restrained conditions"),
+                    breakdown = "Bonus Action • Disengage + Auto-Clear Grappled/Restrained"
+                )
+            )
+        }
+        if (char.feats?.any { it.id.equals("boon-night-spirit", ignoreCase = true) } == true) {
+            val shadowyOn = char.activeModifiers?.any { it.sourceId.equals("shadowy-form", ignoreCase = true) } == true
+            actions.add(
+                ResolvedAttackAction(
+                    id = "boon-shadowy-form",
+                    name = if (shadowyOn) "Shadowy Form (Active — Click to End)" else "Shadowy Form (BA Shadow Resistance)",
+                    actionCategory = "feature",
+                    castingTime = "1 Bonus Action",
+                    range = "Self",
+                    isProficient = true,
+                    activeTriggers = arrayOf("Epic Boon: Boon of the Night Spirit — Become Invisible in Dim Light/Darkness and gain Resistance to all damage except Psychic & Radiant"),
+                    breakdown = if (shadowyOn) "ACTIVE • Invisible + Res All (Except Psychic/Radiant)" else "Bonus Action • Toggle Shadowy Form"
                 )
             )
         }

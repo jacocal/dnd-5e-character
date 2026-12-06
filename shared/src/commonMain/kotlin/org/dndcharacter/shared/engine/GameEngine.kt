@@ -846,6 +846,104 @@ object GameEngine {
                 trackedResources.add(TrackedResource(resource = res, used = used, max = maxUses))
             }
         }
+        // Batch 6 Synthetic Feat & Epic Boon Resources
+        if (charFeatIds.contains("mage-slayer") && addedResourceIds.add("mage-slayer-guarded-mind")) {
+            val used = existingResourceUsage["mage-slayer-guarded-mind"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "mage-slayer-guarded-mind",
+                        sourceType = "feat",
+                        sourceId = "mage-slayer",
+                        name = "Guarded Mind (Mage Slayer)",
+                        description = "2024 PHB: If you fail an INT, WIS, or CHA saving throw, cause yourself to succeed instead (1/Short or Long Rest).",
+                        maxFormula = "1",
+                        rechargeOn = "short",
+                        unlockLevel = 4
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        if (charFeatIds.contains("inspiring-leader") && addedResourceIds.add("inspiring-leader-bolster")) {
+            val used = existingResourceUsage["inspiring-leader-bolster"]?.usedUses ?: 0
+            val ilMod = max(effModMap["cha"] ?: 0, effModMap["wis"] ?: 0)
+            val ilTemp = max(1, totalLevel + ilMod)
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "inspiring-leader-bolster",
+                        sourceType = "feat",
+                        sourceId = "inspiring-leader",
+                        name = "Inspiring Leader (+$ilTemp Temp HP)",
+                        description = "2024 PHB: After a Short or Long Rest, bolster yourself and up to 6 allies with $ilTemp Temporary HP (Level + WIS/CHA mod).",
+                        maxFormula = "1",
+                        rechargeOn = "short",
+                        unlockLevel = 4
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        if (charFeatIds.contains("chef") && addedResourceIds.add("chef-treats")) {
+            val used = existingResourceUsage["chef-treats"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "chef-treats",
+                        sourceType = "feat",
+                        sourceId = "chef",
+                        name = "Chef's Bolstering Treats (+$pb Temp HP)",
+                        description = "2024 PHB: Craft $pb treats per Long Rest (Bonus Action to eat for +$pb Temp HP). Allies also heal +1d8 extra HP when spending Hit Dice on a Short Rest.",
+                        maxFormula = "proficiency",
+                        rechargeOn = "long",
+                        unlockLevel = 4
+                    ),
+                    used = used,
+                    max = pb
+                )
+            )
+        }
+        if (charFeatIds.contains("boon-fate") && addedResourceIds.add("boon-fate")) {
+            val used = existingResourceUsage["boon-fate"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "boon-fate",
+                        sourceType = "feat",
+                        sourceId = "boon-fate",
+                        name = "Boon of Fate (±2d4 D20 Test)",
+                        description = "2024 PHB Epic Boon: Add or subtract 2d4 to any D20 Test within 60 ft. (recharges on Initiative or Short/Long Rest).",
+                        maxFormula = "1",
+                        rechargeOn = "short",
+                        unlockLevel = 19
+                    ),
+                    used = used,
+                    max = 1
+                )
+            )
+        }
+        if (charFeatIds.contains("boon-recovery") && addedResourceIds.add("boon-recovery-pool")) {
+            val used = existingResourceUsage["boon-recovery-pool"]?.usedUses ?: 0
+            trackedResources.add(
+                TrackedResource(
+                    resource = RuleResource(
+                        id = "boon-recovery-pool",
+                        sourceType = "feat",
+                        sourceId = "boon-recovery",
+                        name = "Recover Vitality (Boon of Recovery • d10 Pool)",
+                        description = "2024 PHB Epic Boon: Bonus Action to spend any number of d10s (10d10/Long Rest) to regain HP. Also grants Last Stand (1/LR revive at ½ Max HP when dropping to 0 HP).",
+                        maxFormula = "10",
+                        rechargeOn = "long",
+                        unlockLevel = 19
+                    ),
+                    used = used,
+                    max = 10
+                )
+            )
+        }
 
         // 12. Resolve Combat Stats (AC, Initiative, Speed, Darkvision, Encumbrance)
         val acResult = ArmorClassCalculator.calculateArmorClass(effChar, resolvedInventory, modSources, conditionContext)
@@ -900,10 +998,15 @@ object GameEngine {
             it.classId.equals("paladin", ignoreCase = true) && it.level >= 7 && (it.subclassId?.contains("glory", ignoreCase = true) == true)
         } == true
         val gloryAuraSpeed = if (isGloryPaladin7Plus && !isIncapacitated) 10 else 0
+        val hasBoonSpeed = charFeatIds.contains("boon-speed")
+        val boonSpeedInMods = filteredSpeedSources.any { src ->
+            src.id.equals("boon-speed", ignoreCase = true) && src.modifiers.any { it.target.equals("speed", ignoreCase = true) }
+        }
+        val boonSpeedFallback = if (hasBoonSpeed && !boonSpeedInMods) 30 else 0
         val rawSpeedBase = if (activeWildShape != null) {
-            ModifierCalculator.calculateStatWithModifiers(activeWildShape.speedFt, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed + gloryAuraSpeed
+            ModifierCalculator.calculateStatWithModifiers(activeWildShape.speedFt, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed + gloryAuraSpeed + boonSpeedFallback
         } else {
-            ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed + gloryAuraSpeed - heavyArmorStrPenalty
+            ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed + gloryAuraSpeed + boonSpeedFallback - heavyArmorStrPenalty
         }
         val speedMultiplier = (char.activeModifiers ?: emptyArray())
             .filter { it.modifier.type.equals("speed_multiplier", ignoreCase = true) }

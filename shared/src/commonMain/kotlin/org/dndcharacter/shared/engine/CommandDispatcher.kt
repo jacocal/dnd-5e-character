@@ -15,12 +15,19 @@ internal object CommandDispatcher {
      */
     fun dispatch(rawCharacter: Character, catalog: RulesCatalog, command: GameCommandPayload): EngineResult {
         val preSheet = GameEngine.resolve(rawCharacter, catalog)
-        var char = preSheet.character
+        return DispatchSession(preSheet.character, preSheet, catalog).execute(command)
+    }
+
+    private class DispatchSession(
+        var char: Character,
+        val preSheet: ResolvedCharacterSheet,
+        val catalog: RulesCatalog
+    ) {
         val emittedEvents = mutableListOf<CharacterEvent>()
         var rollOutcome: RollOutcome? = null
         var concDcRequired: Int? = null
 
-        fun logEvent(type: String, title: String, summary: String) {
+        private fun logEvent(type: String, title: String, summary: String) {
             val evt = CharacterEvent(
                 id = 0,
                 characterId = char.id,
@@ -31,7 +38,7 @@ internal object CommandDispatcher {
             emittedEvents.add(evt)
         }
 
-        fun clearUnconsciousIfRevived(c: Character, prevHp: Int, nextHp: Int): Character {
+        private fun clearUnconsciousIfRevived(c: Character, prevHp: Int, nextHp: Int): Character {
             if (prevHp == 0 && nextHp > 0) {
                 val cleanedConds = (c.conditions ?: emptyArray()).filterNot {
                     it.conditionId.equals("unconscious", ignoreCase = true)
@@ -46,7 +53,7 @@ internal object CommandDispatcher {
             return c.copy(hpCurrent = nextHp)
         }
 
-        fun ensureCondition(c: Character, condId: String): Character {
+        private fun ensureCondition(c: Character, condId: String): Character {
             val existing = c.conditions ?: emptyArray()
             if (existing.any { it.conditionId.equals(condId, ignoreCase = true) }) return c
             val ruleCond = catalog.conditions.find { it.id.equals(condId, ignoreCase = true) }
@@ -60,7 +67,7 @@ internal object CommandDispatcher {
             return c.copy(conditions = existing + added)
         }
 
-        fun dropConcentrationAndRage(c: Character, dropConc: Boolean = true, dropRage: Boolean = true): Character {
+        private fun dropConcentrationAndRage(c: Character, dropConc: Boolean = true, dropRage: Boolean = true): Character {
             var next = c
             if (dropConc) {
                 val clearedSpells = (next.spells ?: emptyArray()).map { it.copy(isConcentrating = false) }.toTypedArray()
@@ -86,7 +93,7 @@ internal object CommandDispatcher {
             return next
         }
 
-        fun hasHeavyArmorEquipped(inv: Array<CharacterInventoryItem>?): Boolean {
+        private fun hasHeavyArmorEquipped(inv: Array<CharacterInventoryItem>?): Boolean {
             return (inv ?: emptyArray()).any { entry ->
                 if (!entry.equipped) return@any false
                 val rItem = entry.item ?: catalog.items.find { it.id == entry.itemId }
@@ -97,7 +104,28 @@ internal object CommandDispatcher {
             }
         }
 
-        when (command.type.uppercase()) {
+        fun execute(command: GameCommandPayload): EngineResult {
+            val type = command.type.uppercase()
+            val early = dispatchCombatAndRests(type, command)
+                ?: dispatchResourcesAndEffects(type, command)
+                ?: dispatchSpellsInventoryAndChar(type, command)
+            if (early != null) return early
+
+            val allEvents = (emittedEvents + (char.events?.toList() ?: emptyList())).take(50).toTypedArray()
+            val finalChar = char.copy(events = allEvents)
+            val postSheet = GameEngine.resolve(finalChar, catalog)
+
+            return EngineResult(
+                character = postSheet.character,
+                sheet = postSheet,
+                events = emittedEvents.toTypedArray(),
+                lastRollOutcome = rollOutcome,
+                concentrationCheckRequiredDc = concDcRequired
+            )
+        }
+
+        private fun dispatchCombatAndRests(type: String, command: GameCommandPayload): EngineResult? {
+            when (type) {
             "EXECUTE_ROLL" -> {
                 val req = command.rollRequest ?: return EngineResult(char, preSheet)
                 val outcome = RollResolver.executeRoll(preSheet, req)
@@ -126,6 +154,31 @@ internal object CommandDispatcher {
                     val updatedSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
                     updatedSlots["free:searing-vengeance"] = 1
                     char = char.copy(usedSpellSlots = SpellSlotMap(updatedSlots))
+                }
+                if (req.rollType == "feature" && req.targetId.equals("boon-escape-artist", ignoreCase = true)) {
+                    val clearedConds = (char.conditions ?: emptyArray()).filterNot {
+                        it.conditionId.equals("grappled", ignoreCase = true) ||
+                            it.conditionId.equals("restrained", ignoreCase = true)
+                    }.toTypedArray()
+                    char = char.copy(conditions = clearedConds)
+                }
+                if (req.rollType == "feature" && req.targetId.equals("boon-shadowy-form", ignoreCase = true)) {
+                    val existingShadow = (char.activeModifiers ?: emptyArray()).any {
+                        it.sourceId.equals("shadowy-form", ignoreCase = true)
+                    }
+                    val nextMods = if (existingShadow) {
+                        (char.activeModifiers ?: emptyArray()).filterNot {
+                            it.sourceId.equals("shadowy-form", ignoreCase = true)
+                        }.toTypedArray()
+                    } else {
+                        ((char.activeModifiers ?: emptyArray()).toList() + ActiveModifier(
+                            sourceId = "shadowy-form",
+                            sourceName = "Shadowy Form (Night Spirit)",
+                            modifier = Modifier(type = "state", target = "shadowy_form", value = 1, duration = "manual_disable"),
+                            expiresOn = "manual_disable"
+                        )).toTypedArray()
+                    }
+                    char = char.copy(activeModifiers = nextMods)
                 }
                 if (req.rollType == "weapon_attack" && outcome.isSuccess == true &&
                     req.selectedRiderIds.any { it.equals("spell-searing-smite", ignoreCase = true) }
@@ -574,6 +627,14 @@ internal object CommandDispatcher {
                 val fiendResChoice = preSheet.featureChoiceSlots
                     .find { it.slotId == "subclass:warlock-fiend:resilience:10" }?.selectedOptionId
                     ?.removePrefix("fiend-res:")?.lowercase()
+                val boonEnergyResChoices = preSheet.featureChoiceSlots
+                    .filter { it.slotId.startsWith("feat:boon-energy-resistance:") }
+                    .mapNotNull { it.selectedOptionId?.removePrefix("boon-res:")?.lowercase() }
+                    .toSet()
+                val isShadowyFormActive = char.activeModifiers?.any {
+                    it.sourceId.equals("shadowy-form", ignoreCase = true) ||
+                        it.modifier.target.equals("shadowy_form", ignoreCase = true)
+                } == true
                 val isIncapacitatedForAura = preSheet.activeConditions.any {
                     it.condition.id.lowercase() in setOf("incapacitated", "unconscious", "paralyzed", "stunned", "petrified")
                 }
@@ -604,6 +665,10 @@ internal object CommandDispatcher {
                             "Full of Stars (Circle of the Stars Lv 14+)"
                         fiendResChoice != null && dmgType == fiendResChoice ->
                             "Fiendish Resilience (${fiendResChoice.replaceFirstChar { it.uppercase() }} Resistance)"
+                        dmgType in boonEnergyResChoices ->
+                            "Boon of Energy Resistance (${dmgType.replaceFirstChar { it.uppercase() }})"
+                        isShadowyFormActive && dmgType !in setOf("psychic", "radiant") ->
+                            "Shadowy Form (Boon of the Night Spirit)"
                         else -> null
                     }
                 }
@@ -706,6 +771,18 @@ internal object CommandDispatcher {
                 var addedDeathFailures = 0
                 var droppedToZero = false
 
+                // Epic Boon: Boon of Recovery — Last Stand (1/LR: regain ½ Max HP instead of dropping to 0 HP; blocked by Massive Damage)
+                val hasBoonRecovery = char.feats?.any { it.id.equals("boon-recovery", ignoreCase = true) } == true
+                val boonRecoveryUsed = (char.usedSpellSlots?.slots?.get("free:boon-recovery") ?: 0) > 0
+                var boonRecoveryTriggered = false
+                if (!massiveDamageDeath && newHp == 0 && prevHp > 0 && hasBoonRecovery && !boonRecoveryUsed) {
+                    newHp = max(1, char.hpMax / 2)
+                    boonRecoveryTriggered = true
+                    val updatedSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
+                    updatedSlots["free:boon-recovery"] = 1
+                    char = char.copy(usedSpellSlots = SpellSlotMap(updatedSlots))
+                }
+
                 // Oath of the Ancients Paladin Lv 15+ Undying Sentinel (Drop to min(hpMax, 3 × Paladin Lv) instead of 0 HP, 1/LR; blocked by Massive Damage)
                 val ancientsPaladin15 = char.classes?.find {
                     it.classId.equals("paladin", ignoreCase = true) && it.level >= 15 && (it.subclassId?.contains("ancients", ignoreCase = true) == true)
@@ -781,6 +858,7 @@ internal object CommandDispatcher {
                         }
                         add("Fire Shield: Melee attacker within 5 ft. takes 2d8 ${if (isChill) "Cold" else "Fire"} damage!")
                     }
+                    if (boonRecoveryTriggered) add("Boon of Recovery — Last Stand Triggered ($newHp HP instead of 0)!")
                     if (undyingTriggered) add("Undying Sentinel Triggered ($newHp HP instead of 0)!")
                     if (relentlessTriggered) add("Relentless Endurance Triggered (1 HP instead of 0)!")
                     if (massiveDamageDeath) add("MASSIVE DAMAGE — INSTANT DEATH (3/3 Death Save Failures)!")
@@ -807,11 +885,17 @@ internal object CommandDispatcher {
             }
 
             "HEAL" -> {
-                val healAmt = (command.amount ?: 0).coerceAtLeast(0)
+                val baseHealAmt = (command.amount ?: 0).coerceAtLeast(0)
+                val hasBoonFortitude = char.feats?.any { it.id.equals("boon-fortitude", ignoreCase = true) } == true
+                val bfBonus = if (hasBoonFortitude && baseHealAmt > 0) {
+                    max(1, preSheet.abilityScores.find { it.ability == "con" }?.modifier ?: 0)
+                } else 0
+                val healAmt = baseHealAmt + bfBonus
                 val prevHp = char.hpCurrent
                 val newHp = (char.hpCurrent + healAmt).coerceAtMost(char.hpMax)
                 char = clearUnconsciousIfRevived(char, prevHp, newHp)
-                logEvent("heal", "Healed $healAmt HP", "HP restored to ${char.hpCurrent}/${char.hpMax}")
+                val bfNote = if (bfBonus > 0) " (incl. +$bfBonus Boon of Fortitude)" else ""
+                logEvent("heal", "Healed $healAmt HP", "HP restored to ${char.hpCurrent}/${char.hpMax}$bfNote")
             }
 
             "SET_TEMP_HP" -> {
@@ -1087,7 +1171,12 @@ internal object CommandDispatcher {
                     "Restored full HP ($postRestMaxHp), all $totalLvlForHd Hit Dice, Spell Slots, Charged Gear & Class Resources${if (isHumanResourceful) " • Human Resourceful: Gained Heroic Inspiration!" else ""}."
                 )
             }
+            }
+            return null
+        }
 
+        private fun dispatchResourcesAndEffects(type: String, command: GameCommandPayload): EngineResult? {
+            when (type) {
             "USE_RESOURCE" -> {
                 val resId = command.targetId ?: return EngineResult(char, preSheet)
                 val tracked = preSheet.trackedResources.find { it.resource.id == resId } ?: return EngineResult(char, preSheet)
@@ -1537,6 +1626,37 @@ internal object CommandDispatcher {
                             )
                             extraEffectSummary = "Rolled ${spendAmount}d12 → Restored +$healed HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
                         }
+                        "inspiring-leader-bolster" -> {
+                            val chaModIl = preSheet.abilityScores.find { it.ability == "cha" }?.modifier ?: 0
+                            val wisModIl = preSheet.abilityScores.find { it.ability == "wis" }?.modifier ?: 0
+                            val grant = max(1, char.level + max(chaModIl, wisModIl))
+                            newTempHp = max(char.tempHp, grant)
+                            extraEffectSummary = "Bolstered self & up to 6 allies with +$grant Temp HP (now $newTempHp Temp HP) • $extraEffectSummary"
+                        }
+                        "chef-treats" -> {
+                            val pbChef = preSheet.combatStats.proficiencyBonus
+                            newTempHp = max(char.tempHp, pbChef)
+                            extraEffectSummary = "Ate Chef's Bolstering Treat for +$pbChef Temp HP (now $newTempHp Temp HP) • $extraEffectSummary"
+                        }
+                        "boon-recovery-pool" -> {
+                            val brOutcome = RollResolver.executeRoll(
+                                preSheet,
+                                RollRequest(rollType = "custom_dice", targetId = "${spendAmount}d10", diceMode = "SIMULATED")
+                            )
+                            val bfBonusBr = if (char.feats?.any { it.id.equals("boon-fortitude", ignoreCase = true) } == true) {
+                                max(1, preSheet.abilityScores.find { it.ability == "con" }?.modifier ?: 0)
+                            } else 0
+                            val healed = max(1, brOutcome.totalDamage) + bfBonusBr
+                            newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
+                            val bfTag = if (bfBonusBr > 0) " (+$bfBonusBr Fortitude)" else ""
+                            rollOutcome = brOutcome.copy(
+                                title = "Recover Vitality (${spendAmount}d10)",
+                                totalDamage = 0,
+                                totalHealing = healed,
+                                summary = "Recover Vitality (${spendAmount}d10): Rolled ${brOutcome.detailedFormula}$bfTag → Restored +$healed HP ($newHp/${char.hpMax} HP)"
+                            )
+                            extraEffectSummary = "Rolled ${spendAmount}d10$bfTag → Restored +$healed HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
+                        }
                     }
 
                     char = clearUnconsciousIfRevived(
@@ -1926,7 +2046,12 @@ internal object CommandDispatcher {
                 char = char.copy(inspiration = !char.inspiration)
                 logEvent("resource", if (char.inspiration) "Gained Heroic Inspiration" else "Spent Heroic Inspiration", "")
             }
+            }
+            return null
+        }
 
+        private fun dispatchSpellsInventoryAndChar(type: String, command: GameCommandPayload): EngineResult? {
+            when (type) {
             "CONSUME_SPELL_SLOT" -> {
                 val lvl = (command.intValue ?: 1).coerceIn(1, 9).toString()
                 val slots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
@@ -2669,15 +2794,19 @@ internal object CommandDispatcher {
                             when (eff.kind.lowercase()) {
                                 "heal" -> {
                                     val expr = eff.dice?.takeIf { it.isNotBlank() }
+                                    val bfBonusItem = if (char.feats?.any { it.id.equals("boon-fortitude", ignoreCase = true) } == true) {
+                                        max(1, preSheet.abilityScores.find { it.ability == "con" }?.modifier ?: 0)
+                                    } else 0
                                     val healed = if (expr != null) {
                                         val out = RollResolver.executeRoll(
                                             preSheet,
                                             RollRequest(rollType = "custom_dice", targetId = expr, diceMode = "SIMULATED")
                                         )
-                                        rollOutcome = out.copy(title = "Used $itemName", totalHealing = max(1, out.totalDamage + (eff.flatAmount ?: 0)))
-                                        max(1, out.totalDamage + (eff.flatAmount ?: 0))
+                                        val tot = max(1, out.totalDamage + (eff.flatAmount ?: 0)) + bfBonusItem
+                                        rollOutcome = out.copy(title = "Used $itemName", totalHealing = tot)
+                                        tot
                                     } else {
-                                        max(1, eff.flatAmount ?: 5)
+                                        max(1, eff.flatAmount ?: 5) + bfBonusItem
                                     }
                                     val prevHp = char.hpCurrent
                                     val newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
@@ -2777,7 +2906,10 @@ internal object CommandDispatcher {
                                     diceMode = "SIMULATED"
                                 )
                             )
-                            val healed = max(1, outcome.totalDamage)
+                            val bfBonusPot = if (char.feats?.any { it.id.equals("boon-fortitude", ignoreCase = true) } == true) {
+                                max(1, preSheet.abilityScores.find { it.ability == "con" }?.modifier ?: 0)
+                            } else 0
+                            val healed = max(1, outcome.totalDamage) + bfBonusPot
                             val prevHp = char.hpCurrent
                             val newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
                             char = clearUnconsciousIfRevived(char, prevHp, newHp)
@@ -2815,18 +2947,8 @@ internal object CommandDispatcher {
                     char = char.copy(inventory = currentInv.toTypedArray())
                 }
             }
+            }
+            return null
         }
-
-        val allEvents = (emittedEvents + (char.events?.toList() ?: emptyList())).take(50).toTypedArray()
-        val finalChar = char.copy(events = allEvents)
-        val postSheet = GameEngine.resolve(finalChar, catalog)
-
-        return EngineResult(
-            character = postSheet.character,
-            sheet = postSheet,
-            events = emittedEvents.toTypedArray(),
-            lastRollOutcome = rollOutcome,
-            concentrationCheckRequiredDc = concDcRequired
-        )
     }
 }

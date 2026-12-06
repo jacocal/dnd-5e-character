@@ -476,10 +476,24 @@ object RollResolver {
                 val (d20Rolls, chosenD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
                 val total = if (save?.autoFail == true) 0 else (chosenD20 + mod + riderD20Bonus)
                 val dc = request.targetAcOrDc ?: (if (isConc) 10 else null)
-                val success = if (save?.autoFail == true) false else dc?.let { total >= it }
+                var success = if (save?.autoFail == true) false else dc?.let { total >= it }
+                // Batch 6: Mage Slayer Guarded Mind (1/SR auto-succeed failed INT, WIS, or CHA saving throw)
+                val wantsGuardedMind = selectedRiders.any { it.id.equals("rider-guarded-mind", ignoreCase = true) }
+                if (wantsGuardedMind) {
+                    if (targetAb in setOf("int", "wis", "cha")) {
+                        if (consumedD20Resources.any { it.equals("mage-slayer-guarded-mind", ignoreCase = true) }) {
+                            success = true
+                            triggeredEffects.add("Guarded Mind (Mage Slayer, 1/SR): Automatically succeeded on ${targetAb.uppercase()} Saving Throw!")
+                        }
+                    } else {
+                        consumedD20Resources.removeAll { it.equals("mage-slayer-guarded-mind", ignoreCase = true) }
+                        triggeredEffects.add("Guarded Mind (Mage Slayer): Only applies to INT, WIS, or CHA saving throws (charge preserved).")
+                    }
+                }
                 val riderSuffix = if (riderD20Strings.isNotEmpty()) " + " + riderD20Strings.joinToString(" + ") else ""
                 val formula = if (save?.autoFail == true) "AUTO-FAIL (Condition)" else "d20($chosenD20) ${if (mod >= 0) "+ $mod" else "- ${-mod}"}$riderSuffix = $total"
-                val dcText = dc?.let { " vs DC $it (${if (success == true) "SUCCESS" else "FAILURE"})" } ?: ""
+                val dcText = dc?.let { " vs DC $it (${if (success == true) "SUCCESS" else "FAILURE"})" }
+                    ?: if (wantsGuardedMind && success == true) " (AUTO-SUCCESS — Guarded Mind)" else ""
                 return RollOutcome(
                     rollType = request.rollType,
                     targetId = targetAb,
@@ -786,11 +800,16 @@ object RollResolver {
                 }
                 val isFumble = chosenD20 == 1
                 val totalAttack = chosenD20 + hitMod + riderD20Bonus
-                val isHit = when {
+                var isHit = when {
                     isCrit -> true
                     isFumble -> false
                     request.targetAcOrDc != null -> totalAttack >= request.targetAcOrDc
                     else -> true
+                }
+                // Batch 6: Epic Boon — Boon of Combat Prowess (1/Turn: turn a missed attack roll into a Hit!)
+                if (!isHit && selectedRiders.any { it.id.equals("rider-boon-combat-prowess", ignoreCase = true) }) {
+                    isHit = true
+                    triggeredEffects.add("Boon of Combat Prowess (Epic Boon, 1/Turn): Turned missed attack ($totalAttack) into an automatic HIT!")
                 }
 
                 // Damage Roll (Weapon + Riders + Savage Attacker + Tavern Brawler + Piercer + Slasher + Weapon Masteries)
@@ -920,6 +939,40 @@ object RollResolver {
                                 "Slasher (Feat): Slashing Hit! Once per turn, reduce target's Speed by 10 ft. until the start of your next turn."
                             }
                         )
+                    }
+
+                    // Batch 6: Crusher Feat (Bludgeoning 5 ft. Push & Critical Hit Advantage)
+                    val hasCrusherFeat = char.feats?.any { it.id.equals("crusher", ignoreCase = true) } == true
+                    if (hasCrusherFeat && baseDmgType.equals("bludgeoning", ignoreCase = true)) {
+                        triggeredEffects.add(
+                            if (isCrit) {
+                                "Crusher (Critical Hit): Move target 5 ft. AND all attack rolls against the target have Advantage until the start of your next turn!"
+                            } else {
+                                "Crusher (Feat): Bludgeoning Hit! Once per turn, move the target 5 ft. to an unoccupied space."
+                            }
+                        )
+                    }
+
+                    // Batch 6: Epic Boon — Boon of Irresistible Offense (Ignore B/P/S Res + Nat 20 extra damage = max(STR, DEX) score!)
+                    val hasIrresistibleOffense = char.feats?.any { it.id.equals("boon-irresistible-offense", ignoreCase = true) } == true
+                    if (hasIrresistibleOffense) {
+                        if (baseDmgType.lowercase() in setOf("bludgeoning", "piercing", "slashing")) {
+                            triggeredEffects.add("Boon of Irresistible Offense: Your $baseDmgType damage ignores Resistance!")
+                        }
+                        if (chosenD20 == 20) {
+                            val topAbilScore = max(char.str, char.dex)
+                            damageParts.add(
+                                DamageBreakdownPart(
+                                    source = "Boon of Irresistible Offense (Nat 20)",
+                                    diceFormula = "+$topAbilScore",
+                                    rolledValues = emptyArray(),
+                                    flatBonus = topAbilScore,
+                                    subtotal = topAbilScore,
+                                    damageType = baseDmgType
+                                )
+                            )
+                            triggeredEffects.add("Boon of Irresistible Offense (Natural 20): Added +$topAbilScore extra $baseDmgType damage (STR/DEX score)!")
+                        }
                     }
 
                     // Paladin Level 11+ Radiant Strikes (+1d8 Radiant on every melee weapon / unarmed hit)
@@ -1912,6 +1965,11 @@ object RollResolver {
                         }
                     } else emptyArray()
                     totalHealing = max(1, rolled.sum() + flat)
+                    if (char.feats?.any { it.id.equals("boon-fortitude", ignoreCase = true) } == true) {
+                        val bfConBonus = max(1, sheet.abilityScores.find { it.ability.equals("con", ignoreCase = true) }?.modifier ?: 0)
+                        totalHealing += bfConBonus
+                        triggeredEffects.add("Boon of Fortitude (Fortified Self): Added +$bfConBonus (CON mod) bonus healing!")
+                    }
                 }
 
                 // Consume 1/Long Rest Free Cast ONLY when explicitly requested via request.useFreeCast
@@ -1945,6 +2003,16 @@ object RollResolver {
                 } == true
                 if (isAbjurer10Plus && spellIdLower in setOf("counterspell", "dispel-magic")) {
                     triggeredEffects.add("Spell Breaker (Heads-Up): Add +$pb (PB) to ability checks; if Counterspell fails, its slot is not expended (restore manually if needed)!")
+                }
+                // Batch 6: Epic Boon — Boon of Spell Recall (Heads-Up Banner Only on Lv 1–4 Spell Casts)
+                val hasBoonSpellRecall = char.feats?.any { it.id.equals("boon-spell-recall", ignoreCase = true) } == true
+                if (hasBoonSpellRecall && (consumedSlot != null || consumedPact) && castSlotLevel in 1..4) {
+                    val recallD4 = Random.nextInt(1, 5)
+                    if (recallD4 == castSlotLevel) {
+                        triggeredEffects.add("Boon of Spell Recall (Heads-Up): Rolled d4($recallD4) == Spell Level $castSlotLevel! This slot is NOT expended (restore manually if desired)!")
+                    } else {
+                        triggeredEffects.add("Boon of Spell Recall: Rolled d4($recallD4) vs Spell Level $castSlotLevel (slot expended normally).")
+                    }
                 }
                 val summaryParts = mutableListOf<String>()
                 summaryParts.add(
@@ -2492,6 +2560,16 @@ object RollResolver {
                         triggeredEffects.add("Survivor: Heroic Rally requires being Bloodied (1 to $bloodiedCap HP; currently ${char.hpCurrent}/${char.hpMax} HP).")
                     }
                 }
+                if (request.targetId == "boon-escape-artist") {
+                    triggeredEffects.add("Boon of Speed — Escape Artist (Bonus Action): Took the Disengage action and ended Grappled & Restrained conditions!")
+                }
+                if (request.targetId == "boon-shadowy-form") {
+                    val wasOn = char.activeModifiers?.any { it.sourceId.equals("shadowy-form", ignoreCase = true) } == true
+                    triggeredEffects.add(
+                        if (wasOn) "Boon of the Night Spirit: Ended Shadowy Form."
+                        else "Boon of the Night Spirit — Shadowy Form (Bonus Action): Invisible in Dim Light/Darkness + Resistance to all damage except Psychic & Radiant!"
+                    )
+                }
                 if (request.targetId == "fiend-dark-ones-blessing") {
                     totalTempHp = max(1, action?.damageBonus ?: 1)
                     triggeredEffects.add("Dark One's Blessing (Fiend Patron): Granted +$totalTempHp Temporary HP upon reducing an enemy within 10 ft. to 0 HP!")
@@ -2526,6 +2604,8 @@ object RollResolver {
                                 triggeredEffects.add("Bastion of Law (Clockwork Sorcerer): Rolled ${spec.count}d${spec.sides} [${rolled.joinToString("+")}] → Reduced incoming damage by $sub! Ward expended.")
                             } else if (request.targetId == "bard-cutting-words") {
                                 triggeredEffects.add("Cutting Words (College of Lore, 1 Bardic Inspiration): Subtracted -$sub ([${rolled.joinToString("+")}]) from target's attack roll, ability check, or damage roll!")
+                            } else if (request.targetId == "feat-interception") {
+                                triggeredEffects.add("Interception (Fighting Style Reaction): Reduced incoming damage to adjacent ally by $sub ([${rolled.joinToString("+")}] + $flat PB)!")
                             } else if (action.saveAbility != null && action.saveDC != null) {
                                 triggeredEffects.add("$title: Target makes DC ${action.saveDC} ${action.saveAbility} Save (${if (action.saveHalfDamage) "half on success" else "negates on success"}). Rolled $sub $dType damage!")
                             }
@@ -2597,11 +2677,16 @@ object RollResolver {
                 val isCrit = chosenD20 == 20
                 val isFumble = chosenD20 == 1
                 val totalAttack = chosenD20 + hitMod + riderD20Bonus
-                val isHit = when {
+                var isHit = when {
                     isCrit -> true
                     isFumble -> false
                     request.targetAcOrDc != null -> totalAttack >= request.targetAcOrDc
                     else -> true
+                }
+                // Batch 6: Epic Boon — Boon of Combat Prowess (1/Turn: turn a missed attack roll into a Hit!)
+                if (!isHit && selectedRiders.any { it.id.equals("rider-boon-combat-prowess", ignoreCase = true) }) {
+                    isHit = true
+                    triggeredEffects.add("Boon of Combat Prowess (Epic Boon, 1/Turn): Turned missed attack ($totalAttack) into an automatic HIT!")
                 }
 
                 val damageParts = mutableListOf<DamageBreakdownPart>()
@@ -2843,7 +2928,12 @@ object RollResolver {
                 // 2024 PHB: Durable no longer imposes a 2x CON Hit Die minimum (instead grants Death Save Advantage + BA Hit Die spend)
                 val rawDie = rolledArr.firstOrNull() ?: ((hdSides / 2) + 1)
 
-                val healed = max(1, rawDie + conMod)
+                val hasBoonFortitudeHd = char.feats?.any { it.id.equals("boon-fortitude", ignoreCase = true) } == true
+                val bfBonusHd = if (hasBoonFortitudeHd) max(1, conMod) else 0
+                val healed = max(1, rawDie + conMod + bfBonusHd)
+                if (bfBonusHd > 0) {
+                    triggeredEffects.add("Boon of Fortitude (Fortified Self): Added +$bfBonusHd (CON mod) extra HP to Hit Die recovery!")
+                }
                 val conStr = if (conMod >= 0) "+$conMod" else "$conMod"
                 val formulaStr = "1d$hdSides$conStr"
                 val part = DamageBreakdownPart(
