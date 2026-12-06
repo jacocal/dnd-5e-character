@@ -517,31 +517,14 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                         )}
                     >
                         <div className="bg-card p-4 rounded-2xl shadow-xs border border-border">
-                            <div className="flex items-center justify-between mb-3">
-                                <h2 className="text-[11px] font-semibold uppercase text-muted-foreground tracking-wider">
-                                    Abilities
-                                </h2>
-                                <span className="text-[10px] text-muted-foreground">Tap to roll</span>
-                            </div>
                             <KmpAbilityScoreList />
                         </div>
 
                         <div className="bg-card p-4 rounded-2xl shadow-xs border border-border">
-                            <h2 className="text-[11px] font-semibold uppercase text-muted-foreground mb-3 tracking-wider">
-                                Saving Throws, Defenses &amp; Senses
-                            </h2>
                             <KmpCombatStats />
                         </div>
 
                         <div className="bg-card p-4 rounded-2xl shadow-xs border border-border">
-                            <div className="flex items-center justify-between mb-2.5">
-                                <h2 className="text-[11px] font-semibold uppercase text-muted-foreground tracking-wider">
-                                    Skills
-                                </h2>
-                                <span className="text-[10px] text-muted-foreground">
-                                    {editMode ? "Tap row to edit prof" : "Tap to roll"}
-                                </span>
-                            </div>
                             <KmpSkillsPanel />
                         </div>
                     </aside>
