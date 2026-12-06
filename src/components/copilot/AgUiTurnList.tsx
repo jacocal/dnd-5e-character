@@ -10,7 +10,7 @@ interface AgUiTurnListProps {
     turns: AgUiChatTurn[];
     isStreaming: boolean;
     streamingLabel?: string;
-    accent?: "indigo" | "amber";
+    accent?: "primary" | "indigo" | "amber";
     entities?: CoPilotEntityHints;
     onDismissSurface: (turnId: string, surfaceId: string) => void;
     onMarkSurfaceUsed: (turnId: string, surfaceId: string) => void;
@@ -61,9 +61,14 @@ export function AgUiTurnList({
     onCommitBulkItems,
     onDispatchDmQuest
 }: AgUiTurnListProps) {
-    const userBubbleBg = accent === "amber" ? "bg-amber-600" : "bg-indigo-600";
-    const wrenchColor = accent === "amber" ? "text-amber-400" : "text-indigo-400";
-    const streamColor = accent === "amber" ? "text-amber-400" : "text-indigo-400";
+    const userBubbleBg =
+        accent === "amber"
+            ? "bg-amber-600 text-white"
+            : "bg-primary text-primary-foreground";
+    const wrenchColor =
+        accent === "amber" ? "text-amber-600 dark:text-amber-400" : "text-primary";
+    const streamColor =
+        accent === "amber" ? "text-amber-700 dark:text-amber-400" : "text-primary";
 
     return (
         <>
@@ -72,7 +77,7 @@ export function AgUiTurnList({
                     {turn.role === "user" ? (
                         <div className="flex justify-end">
                             <div
-                                className={`max-w-[88%] sm:max-w-[85%] rounded-2xl rounded-tr-sm px-3.5 py-2 ${userBubbleBg} text-white text-xs`}
+                                className={`max-w-[88%] sm:max-w-[85%] rounded-2xl rounded-tr-sm px-3.5 py-2 ${userBubbleBg} text-xs shadow-xs`}
                             >
                                 {turn.content}
                             </div>
@@ -84,7 +89,7 @@ export function AgUiTurnList({
                                     {turn.toolCalls.map((tc, i) => (
                                         <span
                                             key={i}
-                                            className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-mono"
+                                            className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-muted border border-border text-muted-foreground font-mono"
                                         >
                                             <Wrench className={`w-2.5 h-2.5 ${wrenchColor}`} />
                                             {tc}()
@@ -95,7 +100,7 @@ export function AgUiTurnList({
 
                             {/* Model Answer FIRST (Rich Markdown + D&D Entity Pills) */}
                             {turn.content && (
-                                <div className="rounded-2xl rounded-tl-sm p-3.5 bg-slate-900/95 border border-slate-800 shadow-sm">
+                                <div className="rounded-2xl rounded-tl-sm p-3.5 bg-card border border-border text-card-foreground shadow-xs">
                                     <CoPilotMarkdown content={turn.content} entities={entities} />
                                 </div>
                             )}
@@ -109,7 +114,7 @@ export function AgUiTurnList({
                                                 type="button"
                                                 onClick={() => onDismissSurface(turn.id, surface.surfaceId)}
                                                 title="Dismiss card"
-                                                className="absolute top-2 right-2 z-10 p-1 rounded-md bg-slate-950/80 border border-slate-700/80 text-slate-400 hover:text-white hover:bg-slate-800"
+                                                className="absolute top-2 right-2 z-10 p-1 rounded-md bg-card/90 border border-border text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
                                             >
                                                 <X className="w-3 h-3" />
                                             </button>

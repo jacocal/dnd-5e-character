@@ -88,7 +88,7 @@ export function CoPilotSidebar({
             <SheetTrigger asChild>
                 <Button
                     size="sm"
-                    className="h-8 px-2.5 sm:px-3 gap-1.5 text-xs bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-sm"
+                    className="h-8 px-2.5 sm:px-3 gap-1.5 text-xs bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
                 >
                     <Bot className="w-4 h-4 shrink-0" />
                     <span>Mind Goblin</span>
@@ -97,22 +97,22 @@ export function CoPilotSidebar({
 
             <SheetContent
                 side="right"
-                className="w-full sm:max-w-lg bg-slate-950 border-slate-800 text-slate-100 flex flex-col p-0"
+                className="w-full sm:max-w-lg bg-background border-border text-foreground flex flex-col p-0"
             >
-                <SheetHeader className="p-3 sm:p-4 pb-2.5 sm:pb-3 border-b border-slate-800 bg-slate-900/60 space-y-0 text-left">
+                <SheetHeader className="p-3 sm:p-4 pb-2.5 sm:pb-3 border-b border-border bg-card/80 space-y-0 text-left">
                     <div className="flex items-center justify-between gap-2 pr-8">
                         <div className="flex items-center gap-2 min-w-0">
-                            <div className="p-1.5 rounded-lg bg-indigo-500/20 border border-indigo-500/30 text-indigo-400 shrink-0">
+                            <div className="p-1.5 rounded-lg bg-primary/10 border border-primary/25 text-primary shrink-0">
                                 <Bot className="w-4 h-4" />
                             </div>
                             <div className="min-w-0">
-                                <SheetTitle className="text-sm font-bold text-white flex items-center gap-1.5 truncate">
+                                <SheetTitle className="font-display text-sm font-bold text-foreground flex items-center gap-1.5 truncate">
                                     <span className="truncate">Mind Goblin</span>
-                                    <Badge variant="outline" className="hidden sm:inline-flex text-[9px] border-indigo-500/40 text-indigo-300 shrink-0">
-                                        AG-UI + A2UI
+                                    <Badge variant="secondary" className="hidden sm:inline-flex text-[9px] font-mono shrink-0">
+                                        Advisor
                                     </Badge>
                                 </SheetTitle>
-                                <p className="hidden sm:block text-[11px] text-slate-400 truncate">
+                                <p className="hidden sm:block text-[11px] text-muted-foreground truncate">
                                     Rules &amp; Turn Advisor for {characterName} (Player Assistant • No AI DM)
                                 </p>
                             </div>
@@ -124,7 +124,7 @@ export function CoPilotSidebar({
                                     type="button"
                                     variant="ghost"
                                     size="sm"
-                                    className="h-8 sm:h-7 px-2 text-[11px] text-slate-400 hover:text-white"
+                                    className="h-8 sm:h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground"
                                     onClick={clearTurns}
                                     title="Clear conversation"
                                 >
@@ -140,45 +140,45 @@ export function CoPilotSidebar({
                         <Button
                             size="sm"
                             variant="outline"
-                            className="h-7 sm:h-6 text-[11px] sm:text-[10px] px-2.5 sm:px-2 shrink-0 whitespace-nowrap border-indigo-500/30 bg-indigo-950/40 text-indigo-200 hover:bg-indigo-900/50"
+                            className="h-7 sm:h-6 text-[11px] sm:text-[10px] px-2.5 sm:px-2 shrink-0 whitespace-nowrap bg-background hover:bg-accent border-border text-foreground"
                             onClick={() => sendQuery(`What is my highest-damage turn action against AC ${targetAc}?`, "tactical_advisor")}
                             disabled={isStreaming}
                         >
-                            <Swords className="w-3 h-3 mr-1" />
+                            <Swords className="w-3 h-3 mr-1 text-primary" />
                             Best Turn
                         </Button>
                         <Button
                             size="sm"
                             variant="outline"
-                            className="h-7 sm:h-6 text-[11px] sm:text-[10px] px-2.5 sm:px-2 shrink-0 whitespace-nowrap border-emerald-500/30 bg-emerald-950/40 text-emerald-200 hover:bg-emerald-900/50"
+                            className="h-7 sm:h-6 text-[11px] sm:text-[10px] px-2.5 sm:px-2 shrink-0 whitespace-nowrap bg-background hover:bg-accent border-border text-foreground"
                             onClick={() => sendQuery("Break down my Armor Class, Initiative, and Save DC.", "stat_breakdown")}
                             disabled={isStreaming}
                         >
-                            <Shield className="w-3 h-3 mr-1" />
+                            <Shield className="w-3 h-3 mr-1 text-emerald-600 dark:text-emerald-400" />
                             Stats
                         </Button>
                         <Button
                             size="sm"
                             variant="outline"
-                            className="h-7 sm:h-6 text-[11px] sm:text-[10px] px-2.5 sm:px-2 shrink-0 whitespace-nowrap border-purple-500/30 bg-purple-950/40 text-purple-200 hover:bg-purple-900/50"
+                            className="h-7 sm:h-6 text-[11px] sm:text-[10px] px-2.5 sm:px-2 shrink-0 whitespace-nowrap bg-background hover:bg-accent border-border text-foreground"
                             onClick={() => sendQuery("Which spells should I prepare and which are always prepared?", "spell_prep")}
                             disabled={isStreaming}
                         >
-                            <BookOpen className="w-3 h-3 mr-1" />
+                            <BookOpen className="w-3 h-3 mr-1 text-primary" />
                             Spells
                         </Button>
                         <Button
                             size="sm"
                             variant="outline"
-                            className="h-7 sm:h-6 text-[11px] sm:text-[10px] px-2.5 sm:px-2 shrink-0 whitespace-nowrap border-amber-500/30 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50"
+                            className="h-7 sm:h-6 text-[11px] sm:text-[10px] px-2.5 sm:px-2 shrink-0 whitespace-nowrap bg-background hover:bg-accent border-border text-foreground"
                             onClick={() => sendQuery("Analyze my active quests and recommend the best skill checks, spells, and next objectives.", "quest_advisor")}
                             disabled={isStreaming}
                         >
-                            <Compass className="w-3 h-3 mr-1" />
+                            <Compass className="w-3 h-3 mr-1 text-amber-600 dark:text-amber-400" />
                             Quests
                         </Button>
 
-                        <div className="sm:ml-auto flex items-center gap-1 text-[10px] text-slate-400 shrink-0 pl-1">
+                        <div className="sm:ml-auto flex items-center gap-1 text-[10px] text-muted-foreground shrink-0 pl-1">
                             <span className="whitespace-nowrap">AC:</span>
                             <input
                                 type="number"
@@ -189,7 +189,7 @@ export function CoPilotSidebar({
                                 placeholder="15"
                                 onChange={(e) => setTargetAcInput(e.target.value)}
                                 onBlur={() => setTargetAcInput(String(targetAc))}
-                                className="w-12 h-7 sm:h-6 px-1 text-center rounded bg-slate-900 border border-slate-700 text-white font-mono font-bold text-base sm:text-xs"
+                                className="w-12 h-7 sm:h-6 px-1 text-center rounded bg-background border border-input text-foreground font-mono font-bold text-base sm:text-xs"
                             />
                         </div>
                     </div>
@@ -200,13 +200,13 @@ export function CoPilotSidebar({
                     {turns.length === 0 && !isStreaming && (
                         <div className="h-full flex flex-col items-center justify-center text-center px-3 py-6 space-y-5">
                             <div className="space-y-2 max-w-sm">
-                                <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-indigo-500/20 to-purple-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-300 shadow-inner">
+                                <div className="w-12 h-12 mx-auto rounded-2xl bg-primary/10 border border-primary/25 flex items-center justify-center text-primary shadow-xs">
                                     <Sparkles className="w-6 h-6" />
                                 </div>
-                                <h3 className="text-sm font-bold text-white">
+                                <h3 className="font-display text-sm font-bold text-foreground">
                                     How can I help {characterName} right now?
                                 </h3>
-                                <p className="text-xs text-slate-400 leading-relaxed">
+                                <p className="text-xs text-muted-foreground leading-relaxed">
                                     Ask any 5e (2024) rules question, check how your spells or gear work, or pick a quick suggestion below.
                                 </p>
                             </div>
@@ -217,7 +217,7 @@ export function CoPilotSidebar({
                                         title: "Best Move This Turn",
                                         desc: `Rank my attacks & spells vs AC ${targetAc}`,
                                         icon: Swords,
-                                        accent: "border-indigo-500/30 hover:border-indigo-400/70 bg-indigo-950/25 text-indigo-300",
+                                        iconColor: "text-primary",
                                         prompt: `What is my highest-damage turn action against AC ${targetAc}?`,
                                         helper: "tactical_advisor"
                                     },
@@ -225,7 +225,7 @@ export function CoPilotSidebar({
                                         title: "Explain My Stats",
                                         desc: "How are my AC, Initiative & Save DC calculated?",
                                         icon: Shield,
-                                        accent: "border-emerald-500/30 hover:border-emerald-400/70 bg-emerald-950/25 text-emerald-300",
+                                        iconColor: "text-emerald-600 dark:text-emerald-400",
                                         prompt: "Break down my Armor Class, Initiative, and Save DC.",
                                         helper: "stat_breakdown"
                                     },
@@ -233,7 +233,7 @@ export function CoPilotSidebar({
                                         title: "Spell Prep Ideas",
                                         desc: "Review prepared spells & top picks for today",
                                         icon: BookOpen,
-                                        accent: "border-purple-500/30 hover:border-purple-400/70 bg-purple-950/25 text-purple-300",
+                                        iconColor: "text-primary",
                                         prompt: "Which spells should I prepare and which are always prepared?",
                                         helper: "spell_prep"
                                     },
@@ -241,7 +241,7 @@ export function CoPilotSidebar({
                                         title: "Quest Strategy",
                                         desc: "Match my best skills & utility spells to quests",
                                         icon: Compass,
-                                        accent: "border-amber-500/30 hover:border-amber-400/70 bg-amber-950/25 text-amber-300",
+                                        iconColor: "text-amber-600 dark:text-amber-400",
                                         prompt: "Analyze my active quests and recommend the best skill checks, spells, and next objectives.",
                                         helper: "quest_advisor"
                                     }
@@ -252,13 +252,13 @@ export function CoPilotSidebar({
                                             key={rec.title}
                                             type="button"
                                             onClick={() => sendQuery(rec.prompt, rec.helper)}
-                                            className={`p-3 rounded-xl border transition-all text-left space-y-1 group ${rec.accent}`}
+                                            className="p-3 rounded-xl border border-border bg-card hover:bg-accent/60 hover:border-primary/40 transition-all text-left space-y-1 group shadow-2xs"
                                         >
-                                            <div className="flex items-center gap-1.5 text-xs font-bold text-white group-hover:text-indigo-200">
-                                                <Icon className="w-3.5 h-3.5 shrink-0" />
+                                            <div className="flex items-center gap-1.5 text-xs font-bold text-foreground group-hover:text-primary transition-colors">
+                                                <Icon className={`w-3.5 h-3.5 shrink-0 ${rec.iconColor}`} />
                                                 <span>{rec.title}</span>
                                             </div>
-                                            <p className="text-[11px] text-slate-400 leading-snug">{rec.desc}</p>
+                                            <p className="text-[11px] text-muted-foreground leading-snug">{rec.desc}</p>
                                         </button>
                                     );
                                 })}
@@ -270,7 +270,7 @@ export function CoPilotSidebar({
                         turns={turns}
                         isStreaming={isStreaming}
                         streamingLabel="Mind Goblin is analyzing sheet & simulating dice outcomes..."
-                        accent="indigo"
+                        accent="primary"
                         entities={knownEntities}
                         onDismissSurface={dismissSurface}
                         onMarkSurfaceUsed={markSurfaceUsed}
@@ -292,20 +292,20 @@ export function CoPilotSidebar({
                         e.preventDefault();
                         sendQuery(input);
                     }}
-                    className="p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-800 bg-slate-900/70 flex items-center gap-2 shrink-0"
+                    className="p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-border bg-card/80 flex items-center gap-2 shrink-0"
                 >
                     <Input
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
                         placeholder="Ask about your best attack, rules, or spells..."
-                        className="bg-slate-950 border-slate-800 text-base sm:text-xs h-10 sm:h-9 text-slate-100"
+                        className="bg-background border-input text-base sm:text-xs h-10 sm:h-9 text-foreground"
                         disabled={isStreaming}
                     />
                     <Button
                         type="submit"
                         size="icon"
                         disabled={!input.trim() || isStreaming}
-                        className="bg-indigo-600 hover:bg-indigo-500 text-white shrink-0 h-10 w-10 sm:h-9 sm:w-9"
+                        className="bg-primary hover:bg-primary/90 text-primary-foreground shrink-0 h-10 w-10 sm:h-9 sm:w-9"
                     >
                         <Send className="w-4 h-4" />
                     </Button>

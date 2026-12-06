@@ -249,32 +249,32 @@ export function LlmSettingsModal({
                 <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 sm:h-7 px-2 text-xs text-slate-300 hover:text-white hover:bg-slate-800 gap-1.5"
+                    className="h-8 sm:h-7 px-2 text-xs text-muted-foreground hover:text-foreground hover:bg-accent gap-1.5"
                     title={`LLM Settings (${config.provider}: ${config.model})`}
                 >
-                    <Settings2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-indigo-400 shrink-0" />
+                    <Settings2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-primary shrink-0" />
                     <span className="hidden sm:inline truncate max-w-[110px]">{config.provider}: {config.model}</span>
                 </Button>
             </DialogTrigger>
-            <DialogContent usePortal={false} className="sm:max-w-md max-h-[88dvh] overflow-y-auto bg-slate-950 border-slate-800 text-slate-100">
+            <DialogContent usePortal={false} className="sm:max-w-md max-h-[88dvh] overflow-y-auto bg-card border-border text-foreground">
                 <DialogHeader>
-                    <DialogTitle className="flex items-center gap-2 text-base">
-                        <Settings2 className="w-4 h-4 text-indigo-400" />
+                    <DialogTitle className="font-display flex items-center gap-2 text-base text-foreground">
+                        <Settings2 className="w-4 h-4 text-primary" />
                         Mind Goblin LLM Connection
                     </DialogTitle>
                 </DialogHeader>
 
                 <div className="space-y-4 py-2 text-xs">
                     <div className="space-y-1.5">
-                        <Label className="text-slate-300">Provider (Local LAN or BYOK Cloud)</Label>
+                        <Label className="text-foreground">Provider (Local LAN or BYOK Cloud)</Label>
                         <Select
                             value={draft.provider}
                             onValueChange={(v) => handleProviderChange(v as LlmConnectionConfig["provider"])}
                         >
-                            <SelectTrigger className="bg-slate-900 border-slate-700 text-slate-100">
+                            <SelectTrigger className="bg-background border-input text-foreground">
                                 <SelectValue />
                             </SelectTrigger>
-                            <SelectContent className="z-[70] bg-slate-900 border-slate-700 text-slate-100">
+                            <SelectContent className="z-[70] bg-popover border-border text-popover-foreground">
                                 <SelectItem value="ollama">Local Network — Ollama (LAN / .env Default)</SelectItem>
                                 <SelectItem value="openai-compatible">Local Network — LM Studio / vLLM / llama.cpp</SelectItem>
                                 <SelectItem value="ollama-cloud">Cloud BYOK — Ollama Cloud (ollama.com)</SelectItem>
@@ -288,8 +288,8 @@ export function LlmSettingsModal({
 
                     {isLocalLan ? (
                         <div className="space-y-1.5">
-                            <Label className="text-slate-300 flex items-center gap-1.5">
-                                <Server className="w-3.5 h-3.5 text-emerald-400" />
+                            <Label className="text-foreground flex items-center gap-1.5">
+                                <Server className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                                 Local Network Base URL
                             </Label>
                             <div className="flex gap-2">
@@ -297,7 +297,7 @@ export function LlmSettingsModal({
                                     value={draft.baseUrl}
                                     onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
                                     placeholder="http://192.168.1.50:11434"
-                                    className="bg-slate-900 border-slate-700 text-slate-100 font-mono text-base sm:text-xs"
+                                    className="bg-background border-input text-foreground font-mono text-base sm:text-xs"
                                 />
                                 <Button
                                     type="button"
@@ -305,20 +305,20 @@ export function LlmSettingsModal({
                                     size="sm"
                                     onClick={handleDiscover}
                                     disabled={discovering}
-                                    className="bg-slate-800 hover:bg-slate-700 text-slate-200 shrink-0"
+                                    className="shrink-0"
                                 >
                                     <RefreshCw className={`w-3.5 h-3.5 mr-1 ${discovering ? "animate-spin" : ""}`} />
                                     Discover
                                 </Button>
                             </div>
-                            <p className="text-[10px] text-slate-400">
+                            <p className="text-[10px] text-muted-foreground">
                                 Point to any machine on your LAN running Ollama (:11434) or LM Studio (:1234/v1).
                             </p>
                         </div>
                     ) : (
                         <div className="space-y-1.5">
-                            <Label className="text-slate-300 flex items-center gap-1.5">
-                                <Cloud className="w-3.5 h-3.5 text-indigo-400" />
+                            <Label className="text-foreground flex items-center gap-1.5">
+                                <Cloud className="w-3.5 h-3.5 text-primary" />
                                 Bring Your Own API Key (Stored in Browser LocalStorage)
                             </Label>
                             <div className="flex gap-2">
@@ -327,7 +327,7 @@ export function LlmSettingsModal({
                                     value={draft.apiKey || ""}
                                     onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
                                     placeholder="sk-... or AIza..."
-                                    className="bg-slate-900 border-slate-700 text-slate-100 font-mono text-base sm:text-xs"
+                                    className="bg-background border-input text-foreground font-mono text-base sm:text-xs"
                                 />
                                 <Button
                                     type="button"
@@ -335,7 +335,7 @@ export function LlmSettingsModal({
                                     size="sm"
                                     onClick={handleDiscover}
                                     disabled={discovering}
-                                    className="bg-slate-800 hover:bg-slate-700 text-slate-200 shrink-0"
+                                    className="shrink-0"
                                 >
                                     Load Models
                                 </Button>
@@ -345,12 +345,12 @@ export function LlmSettingsModal({
 
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
-                            <Label className="text-slate-300">Model Name</Label>
+                            <Label className="text-foreground">Model Name</Label>
                             {!isLocalLan && discoveredModels.length > 0 && (
                                 <button
                                     type="button"
                                     onClick={() => setUseCustomCloudModel((v) => !v)}
-                                    className="text-[10px] text-indigo-400 hover:text-indigo-300 underline"
+                                    className="text-[10px] text-primary hover:underline"
                                 >
                                     {useCustomCloudModel ? "Pick from list" : "Type custom model"}
                                 </button>
@@ -361,10 +361,10 @@ export function LlmSettingsModal({
                                 value={discoveredModels.includes(draft.model) ? draft.model : discoveredModels[0]}
                                 onValueChange={(v) => setDraft({ ...draft, model: v })}
                             >
-                                <SelectTrigger className="bg-slate-900 border-slate-700 text-slate-100">
+                                <SelectTrigger className="bg-background border-input text-foreground">
                                     <SelectValue placeholder="Pick a discovered model..." />
                                 </SelectTrigger>
-                                <SelectContent className="z-[70] bg-slate-900 border-slate-700 text-slate-100">
+                                <SelectContent className="z-[70] bg-popover border-border text-popover-foreground">
                                     {discoveredModels.map((m) => (
                                         <SelectItem key={m} value={m}>
                                             {m}
@@ -377,7 +377,7 @@ export function LlmSettingsModal({
                                 value={draft.model}
                                 onChange={(e) => setDraft({ ...draft, model: e.target.value })}
                                 placeholder={draft.provider === "ollama-cloud" ? "gpt-oss:120b or qwen3-coder:480b" : "qwen3.5:4b or gemini-2.5-flash"}
-                                className="bg-slate-900 border-slate-700 text-slate-100 font-mono text-base sm:text-xs"
+                                className="bg-background border-input text-foreground font-mono text-base sm:text-xs"
                             />
                         )}
                     </div>
@@ -386,8 +386,8 @@ export function LlmSettingsModal({
                         <div
                             className={`p-2.5 rounded-md border flex items-center gap-2 text-xs ${
                                 statusMsg.ok
-                                    ? "bg-emerald-950/50 border-emerald-700/50 text-emerald-300"
-                                    : "bg-amber-950/50 border-amber-700/50 text-amber-300"
+                                    ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-800 dark:text-emerald-300"
+                                    : "bg-amber-500/10 border-amber-500/35 text-amber-800 dark:text-amber-300"
                             }`}
                         >
                             {statusMsg.ok ? (
@@ -399,14 +399,14 @@ export function LlmSettingsModal({
                         </div>
                     )}
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800 flex-wrap">
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-border flex-wrap">
                         <Button
                             type="button"
                             variant="outline"
                             size="sm"
                             onClick={handleResetLanDefault}
                             disabled={discovering}
-                            className="border-slate-700 bg-slate-900 text-slate-300 hover:text-white text-[11px]"
+                            className="text-[11px]"
                         >
                             Use LAN Default
                         </Button>
@@ -416,7 +416,7 @@ export function LlmSettingsModal({
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => setOpen(false)}
-                                className="text-slate-400"
+                                className="text-muted-foreground"
                             >
                                 Cancel
                             </Button>
@@ -424,7 +424,7 @@ export function LlmSettingsModal({
                                 type="button"
                                 size="sm"
                                 onClick={handleSave}
-                                className="bg-indigo-600 hover:bg-indigo-500 text-white"
+                                className="bg-primary hover:bg-primary/90 text-primary-foreground"
                             >
                                 Save Connection
                             </Button>
