@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { useKmpCharacter } from "@/components/character/kmp/KmpCharacterProvider";
+import { getAutomaticImmunities, getAutomaticResistances } from "@/components/character/kmp/KmpCombatStats";
 import { CONDITIONS_LIST } from "@/components/character/kmp/KmpConditionsPanel";
 import { KmpPortentEditorPanel } from "@/components/character/kmp/KmpPortentControls";
 import { Button } from "@/components/ui/button";
@@ -209,6 +210,105 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
             else handleApplyTempHp();
         };
 
+        // Live Resistance / Immunity / Vulnerability, Ward & Temp HP Absorption, and Concentration DC Preview
+        const damagePreview = (() => {
+            if (hpPopoverTab !== "damage" || parsedAmount <= 0) return null;
+            const dmgLower = damageType.toLowerCase();
+            const isPhysical = ["physical", "bludgeoning", "piercing", "slashing"].includes(dmgLower);
+
+            const hasHam = (character.feats || []).some(
+                (f: any) => String(f?.id || "").toLowerCase() === "heavy-armor-master"
+            );
+            const wearingHeavy = (character.inventory || []).some(
+                (inv: any) =>
+                    inv?.equipped &&
+                    String(inv?.item?.type || inv?.item?.category || "").toLowerCase().includes("heavy")
+            );
+            const pb = combatStats?.proficiencyBonus ?? 2;
+            const hamReduction = hasHam && wearingHeavy && isPhysical ? pb : 0;
+            const afterHam = Math.max(0, parsedAmount - hamReduction);
+
+            const manualImm: string[] = Array.isArray(character.immunities)
+                ? character.immunities.map((s: string) => s.toLowerCase())
+                : [];
+            const autoImm = getAutomaticImmunities(character);
+            const isImmune =
+                manualImm.some((t) => t === dmgLower || t === "all" || (isPhysical && t === "physical")) ||
+                autoImm.some((a) => a.type === dmgLower || a.type === "all");
+
+            const manualRes: string[] = Array.isArray(character.resistances)
+                ? character.resistances.map((s: string) => s.toLowerCase())
+                : [];
+            const autoRes = getAutomaticResistances(character, activeConditions);
+            const matchedAutoRes = autoRes.find(
+                (r) =>
+                    r.type === dmgLower ||
+                    r.type === "all" ||
+                    (isPhysical && r.type === "physical") ||
+                    (dmgLower === "physical" && ["bludgeoning", "piercing", "slashing"].includes(r.type)) ||
+                    (r.type === "all (except force)" && dmgLower !== "force") ||
+                    (r.type === "all (except psychic & radiant)" &&
+                        dmgLower !== "psychic" &&
+                        dmgLower !== "radiant")
+            );
+            const isResistant =
+                !isImmune &&
+                (manualRes.some(
+                    (t) =>
+                        t === dmgLower ||
+                        t === "all" ||
+                        (isPhysical && t === "physical") ||
+                        (dmgLower === "physical" && ["bludgeoning", "piercing", "slashing"].includes(t))
+                ) ||
+                    !!matchedAutoRes);
+
+            const manualVuln: string[] = Array.isArray(character.vulnerabilities)
+                ? character.vulnerabilities.map((s: string) => s.toLowerCase())
+                : [];
+            const isVulnerable =
+                !isImmune &&
+                manualVuln.some((t) => t === dmgLower || t === "all" || (isPhysical && t === "physical"));
+
+            const isUncannyDodge = groupedModifiers.some(
+                (g) => g.sourceId.toLowerCase() === "uncanny-dodge"
+            );
+
+            let effectiveDmg = isImmune ? 0 : afterHam;
+            if (!isImmune && isResistant && effectiveDmg > 0) effectiveDmg = Math.floor(effectiveDmg / 2);
+            if (!isImmune && isVulnerable && effectiveDmg > 0) effectiveDmg *= 2;
+            if (!isImmune && isUncannyDodge && effectiveDmg > 0) effectiveDmg = Math.floor(effectiveDmg / 2);
+
+            let rem = effectiveDmg;
+            const wardAbsorbed = arcaneWardCur > 0 && rem > 0 ? Math.min(rem, arcaneWardCur) : 0;
+            rem -= wardAbsorbed;
+            const damageForConc = rem; // Damage remaining after Arcane Ward triggers Concentration
+            const tempAbsorbed = tempHp > 0 && rem > 0 ? Math.min(rem, tempHp) : 0;
+            rem -= tempAbsorbed;
+            const hpLost = rem;
+            const nextHp = Math.max(0, hpCurrent - hpLost);
+            const concDc = concSpellName && damageForConc > 0 ? Math.max(10, Math.floor(damageForConc / 2)) : null;
+
+            const modifierTags: string[] = [];
+            if (hamReduction > 0) modifierTags.push(`-${hamReduction} Heavy Armor Master`);
+            if (isImmune) modifierTags.push("Immune → 0");
+            else if (isResistant) modifierTags.push(`Resistant${matchedAutoRes ? ` (${matchedAutoRes.source})` : ""}`);
+            if (isVulnerable) modifierTags.push("Vulnerable ×2");
+            if (isUncannyDodge) modifierTags.push("Uncanny Dodge ÷2");
+
+            return {
+                effectiveDmg,
+                wardAbsorbed,
+                tempAbsorbed,
+                hpLost,
+                nextHp,
+                concDc,
+                isImmune,
+                isResistant,
+                isVulnerable,
+                modifierTags
+            };
+        })();
+
         return (
             <div className="space-y-3.5">
                 {/* HP Readout + Bar */}
@@ -313,6 +413,86 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
                         )}
                     </div>
 
+                    {/* Live Damage / Heal / Temp HP Outcome Preview */}
+                    {damagePreview && (
+                        <div className="p-2 rounded-lg bg-muted/60 border border-border/80 space-y-1 text-[11px]">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="font-mono text-muted-foreground">
+                                    {parsedAmount} {damageType}
+                                    {damagePreview.effectiveDmg !== parsedAmount && (
+                                        <>
+                                            {" → "}
+                                            <strong className="text-foreground">{damagePreview.effectiveDmg}</strong>
+                                        </>
+                                    )}
+                                </span>
+                                <span
+                                    className={cn(
+                                        "font-mono font-bold tabular-nums",
+                                        damagePreview.nextHp === 0 && hpCurrent > 0
+                                            ? "text-destructive"
+                                            : "text-foreground"
+                                    )}
+                                >
+                                    HP: {hpCurrent} → {damagePreview.nextHp}
+                                    {damagePreview.nextHp === 0 && hpCurrent > 0 ? " (0 HP!)" : ""}
+                                </span>
+                            </div>
+
+                            {damagePreview.modifierTags.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                    {damagePreview.modifierTags.map((tag, idx) => (
+                                        <span
+                                            key={idx}
+                                            className={cn(
+                                                "text-[9px] font-semibold px-1.5 py-0.5 rounded-full border",
+                                                damagePreview.isImmune
+                                                    ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+                                                    : damagePreview.isVulnerable
+                                                      ? "bg-destructive/15 border-destructive/40 text-destructive"
+                                                      : "bg-sky-500/15 border-sky-500/40 text-sky-700 dark:text-sky-300"
+                                            )}
+                                        >
+                                            {tag}
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+
+                            {(damagePreview.wardAbsorbed > 0 || damagePreview.tempAbsorbed > 0) && (
+                                <div className="text-[10px] text-muted-foreground font-mono">
+                                    {damagePreview.wardAbsorbed > 0 && `Arcane Ward absorbs ${damagePreview.wardAbsorbed}`}
+                                    {damagePreview.wardAbsorbed > 0 && damagePreview.tempAbsorbed > 0 && " • "}
+                                    {damagePreview.tempAbsorbed > 0 && `Temp HP absorbs ${damagePreview.tempAbsorbed}`}
+                                    {damagePreview.hpLost > 0 ? ` • -${damagePreview.hpLost} HP` : " • 0 HP lost"}
+                                </div>
+                            )}
+
+                            {damagePreview.concDc != null && (
+                                <div className="text-[10px] px-1.5 py-1 rounded bg-purple-500/15 border border-purple-500/35 text-purple-800 dark:text-purple-200 font-medium">
+                                    ⚡ Triggers <strong>DC {damagePreview.concDc} CON Save</strong> ({concSpellName})
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {hpPopoverTab === "heal" && parsedAmount > 0 && (
+                        <div className="px-2 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-[11px] font-mono text-emerald-800 dark:text-emerald-300">
+                            <span>Healing Preview</span>
+                            <strong>
+                                {hpCurrent} → {Math.min(effectiveMaxHp, hpCurrent + parsedAmount)} / {effectiveMaxHp} HP
+                            </strong>
+                        </div>
+                    )}
+
+                    {hpPopoverTab === "temp" && parsedAmount > 0 && tempHp > 0 && (
+                        <div className="px-2 py-1.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-[10px] text-sky-800 dark:text-sky-300">
+                            {parsedAmount > tempHp
+                                ? `Replaces current ${tempHp} Temp HP with ${parsedAmount} Temp HP (Temp HP doesn't stack).`
+                                : `Current ${tempHp} Temp HP is higher — will stay at ${tempHp}.`}
+                        </div>
+                    )}
+
                     <Button
                         type="button"
                         size="sm"
@@ -326,7 +506,9 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
                         )}
                     >
                         {hpPopoverTab === "damage"
-                            ? `Take ${parsedAmount || 0} ${damageType} Damage`
+                            ? damagePreview && damagePreview.effectiveDmg !== parsedAmount
+                                ? `Take ${damagePreview.effectiveDmg} Effective ${damageType} Damage`
+                                : `Take ${parsedAmount || 0} ${damageType} Damage`
                             : hpPopoverTab === "heal"
                               ? `Heal +${parsedAmount || 0} HP`
                               : `Set ${parsedAmount || 0} Temporary HP`}

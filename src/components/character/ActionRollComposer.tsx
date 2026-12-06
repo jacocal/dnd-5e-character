@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
     Dialog,
     DialogContent,
@@ -27,8 +27,10 @@ import { cn } from "@/lib/utils";
 import {
     BONUS_ACTION_SMITE_IDS,
     computeExpectedPhysicalDiceGroups,
+    evaluateRiderDiceClient,
     getCritThreshold,
     getDamageTypeBadgeClass,
+    parseDiceSpec,
     PhysicalDiceGroup
 } from "./rollComposerDice";
 import { RollOutcomeBreakdown } from "./RollOutcomeBreakdown";
@@ -101,8 +103,10 @@ export function ActionRollComposer({
     const [physD20First, setPhysD20First] = useState<string>("");
     const [physD20Second, setPhysD20Second] = useState<string>("");
     const [physGroupValues, setPhysGroupValues] = useState<Record<string, string[]>>({});
+    const [showDamageOnMiss, setShowDamageOnMiss] = useState(false);
     const [customDiceFormula, setCustomDiceFormula] = useState<string>("1d20");
     const [submitting, setSubmitting] = useState(false);
+    const d20FirstRef = useRef<HTMLInputElement | null>(null);
 
     const matchedAction = (sheet?.actions || []).find(
         (a: any) => a.id === initialRequest?.targetId
@@ -158,6 +162,7 @@ export function ActionRollComposer({
         setPhysD20First("");
         setPhysD20Second("");
         setPhysGroupValues({});
+        setShowDamageOnMiss(false);
     }, [initialRequest, matchedAction?.id, matchedSkill?.key, matchedSave?.ability, matchingGrantSlot?.slotId]);
 
     useEffect(() => {
@@ -165,6 +170,15 @@ export function ActionRollComposer({
             onOpenChange(true);
         }
     }, [concentrationRequiredDc]);
+
+    useEffect(() => {
+        if (!open || diceMode !== "PHYSICAL") return;
+        const raf = requestAnimationFrame(() => {
+            d20FirstRef.current?.focus();
+            d20FirstRef.current?.select();
+        });
+        return () => cancelAnimationFrame(raf);
+    }, [open, initialRequest?.targetId, diceMode]);
 
     const effectiveRollType = concentrationRequiredDc && !initialRequest
         ? "concentration_save"
@@ -251,6 +265,66 @@ export function ActionRollComposer({
             transmutedElement
         ]
     );
+
+    // Live Miss Detection (accounts for Nat 1, Target AC, and any active bonus check dice like Bless)
+    const parsedTargetAcNum = targetAcOrDc.trim() !== "" ? parseInt(targetAcOrDc, 10) : null;
+    const validTargetAc = parsedTargetAcNum != null && !isNaN(parsedTargetAcNum) ? parsedTargetAcNum : null;
+    const checkBonusGroups = physicalDiceGroups.filter((g) => g.category === "check_bonus");
+    const nonCheckDiceGroups = physicalDiceGroups.filter((g) => g.category !== "check_bonus");
+    const checkBonusEnteredSum = checkBonusGroups.reduce((sum, g) => {
+        const vals = physGroupValues[g.key] || [];
+        let s = 0;
+        for (let i = 0; i < g.count; i++) {
+            const n = parseInt((vals[i] ?? "").trim(), 10);
+            if (!isNaN(n) && n >= 1) s += Math.max(1, Math.min(g.sides, n));
+        }
+        return sum + s;
+    }, 0);
+    const checkBonusMaxPossible = checkBonusGroups.reduce((sum, g) => {
+        const vals = physGroupValues[g.key] || [];
+        let s = 0;
+        for (let i = 0; i < g.count; i++) {
+            const n = parseInt((vals[i] ?? "").trim(), 10);
+            s += !isNaN(n) && n >= 1 ? Math.max(1, Math.min(g.sides, n)) : g.sides;
+        }
+        return sum + s;
+    }, 0);
+
+    const liveToHitTotal =
+        effectiveLiveD20 != null && matchedAction?.toHitBonus != null
+            ? effectiveLiveD20 + matchedAction.toHitBonus + checkBonusEnteredSum
+            : null;
+    const isLiveAutoMiss = Boolean(canCritRoll && effectiveLiveD20 === 1);
+    const isLiveAcMiss = Boolean(
+        canCritRoll &&
+            !isLiveCrit &&
+            effectiveLiveD20 != null &&
+            validTargetAc != null &&
+            matchedAction?.toHitBonus != null &&
+            effectiveLiveD20 + matchedAction.toHitBonus + checkBonusMaxPossible < validTargetAc
+    );
+    const isLiveMiss = isLiveAutoMiss || isLiveAcMiss;
+    const isLiveConfirmedHit = Boolean(
+        canCritRoll &&
+            effectiveLiveD20 != null &&
+            (isLiveCrit ||
+                (validTargetAc != null && liveToHitTotal != null && !isLiveAutoMiss && liveToHitTotal >= validTargetAc))
+    );
+
+    const grazeMasteryDamage = (() => {
+        if (
+            !isLiveMiss ||
+            effectiveRollType !== "weapon_attack" ||
+            String(matchedAction?.weaponMastery || "").toLowerCase() !== "graze"
+        ) {
+            return null;
+        }
+        const abilKey = String(matchedAction?.attackAbility || "STR").toLowerCase();
+        const abilMod =
+            (sheet?.abilityScores || []).find((a: any) => String(a.ability || "").toLowerCase() === abilKey)
+                ?.modifier ?? 0;
+        return Math.max(0, abilMod);
+    })();
 
     if (!initialRequest && !concentrationRequiredDc) return null;
 
@@ -773,10 +847,17 @@ export function ActionRollComposer({
                     {/* Multi-Skill & Combat Rider Stacking */}
                     {eligibleRiders.length > 0 && (
                         <div className="space-y-2">
-                            <Label className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
-                                <Zap className="w-3.5 h-3.5" />
-                                Stack Combat Riders & Class Skills ({selectedRiderIds.length} active)
-                            </Label>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <Label className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                                    <Zap className="w-3.5 h-3.5" />
+                                    Stack Combat Riders & Class Skills ({selectedRiderIds.length} active)
+                                </Label>
+                                {isLiveCrit && diceMode === "PHYSICAL" && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/50 text-amber-800 dark:text-amber-300">
+                                        ⚡ CRIT — Dice riders below double!
+                                    </span>
+                                )}
+                            </div>
                             <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto pr-1">
                                 {eligibleRiders.map((rider: any) => {
                                     const isChecked = selectedRiderIds.includes(rider.id);
@@ -795,6 +876,22 @@ export function ActionRollComposer({
                                         : 99;
                                     const isResourceBlocked =
                                         !isChecked && !!rider.consumesResourceId && remRes < requiredResCost;
+                                    const isDamageRider =
+                                        rider.appliesTo === "damage" ||
+                                        rider.appliesTo === "attack_damage" ||
+                                        rider.appliesTo === "weapon_damage" ||
+                                        rider.appliesTo === "melee_damage" ||
+                                        rider.appliesTo === "finesse_or_ranged_damage" ||
+                                        rider.appliesTo === "heavy_weapon_damage" ||
+                                        rider.appliesTo === "spell_damage";
+                                    const evaluatedSpec = isDamageRider
+                                        ? parseDiceSpec(evaluateRiderDiceClient(rider, sheet?.character))
+                                        : null;
+                                    const showCritDoubleBadge =
+                                        isLiveCrit &&
+                                        diceMode === "PHYSICAL" &&
+                                        !isResourceBlocked &&
+                                        evaluatedSpec != null;
                                     return (
                                         <label
                                             key={rider.id}
@@ -804,7 +901,9 @@ export function ActionRollComposer({
                                                     ? "opacity-45 cursor-not-allowed bg-muted/40 border-border text-muted-foreground"
                                                     : isChecked
                                                       ? "cursor-pointer bg-amber-500/15 border-amber-500/50 text-foreground"
-                                                      : "cursor-pointer bg-muted/40 border-border text-foreground hover:border-amber-500/40"
+                                                      : showCritDoubleBadge
+                                                        ? "cursor-pointer bg-amber-500/5 border-amber-500/35 text-foreground hover:border-amber-500/60"
+                                                        : "cursor-pointer bg-muted/40 border-border text-foreground hover:border-amber-500/40"
                                             )}
                                         >
                                             <div className="flex items-center gap-2.5 min-w-0">
@@ -833,11 +932,18 @@ export function ActionRollComposer({
                                                 </div>
                                             </div>
 
-                                            <div className="font-mono font-bold text-xs text-amber-700 dark:text-amber-400 shrink-0">
-                                                {rider.dice ? `+${rider.dice}` : ""}
-                                                {rider.diceFormula ? ` +${rider.diceFormula.replace("_", " ")}` : ""}
-                                                {rider.formula ? ` +${rider.formula.replace("_", " ")}` : ""}
-                                                {rider.damageType ? ` ${rider.damageType}` : ""}
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                {showCritDoubleBadge && evaluatedSpec && (
+                                                    <span className="text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-amber-500 text-slate-950">
+                                                        CRIT → {evaluatedSpec.count * 2}d{evaluatedSpec.sides}
+                                                    </span>
+                                                )}
+                                                <div className="font-mono font-bold text-xs text-amber-700 dark:text-amber-400">
+                                                    {rider.dice ? `+${rider.dice}` : ""}
+                                                    {rider.diceFormula ? ` +${rider.diceFormula.replace("_", " ")}` : ""}
+                                                    {rider.formula ? ` +${rider.formula.replace("_", " ")}` : ""}
+                                                    {rider.damageType ? ` ${rider.damageType}` : ""}
+                                                </div>
                                             </div>
                                         </label>
                                     );
@@ -1154,18 +1260,24 @@ export function ActionRollComposer({
                                                             "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border",
                                                             isLiveCrit
                                                                 ? "bg-amber-500/20 border-amber-500/60 text-amber-700 dark:text-amber-300"
-                                                                : effectiveLiveD20 === 1 && canCritRoll
+                                                                : isLiveMiss
                                                                   ? "bg-destructive/15 border-destructive/50 text-destructive"
-                                                                  : "bg-muted border-border text-foreground"
+                                                                  : isLiveConfirmedHit
+                                                                    ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-700 dark:text-emerald-300"
+                                                                    : "bg-muted border-border text-foreground"
                                                         )}
                                                     >
                                                         {isLiveCrit
                                                             ? `CRIT! (d20=${effectiveLiveD20})`
-                                                            : effectiveLiveD20 === 1 && canCritRoll
-                                                              ? "NAT 1 (Miss)"
-                                                              : matchedAction?.toHitBonus != null
-                                                                ? `To Hit: ${effectiveLiveD20 + matchedAction.toHitBonus}`
-                                                                : `d20 = ${effectiveLiveD20}`}
+                                                            : isLiveAutoMiss
+                                                              ? "NAT 1 (Auto-Miss)"
+                                                              : isLiveAcMiss && liveToHitTotal != null
+                                                                ? `Miss (${liveToHitTotal} vs AC ${validTargetAc})`
+                                                                : isLiveConfirmedHit && liveToHitTotal != null
+                                                                  ? `HIT! (${liveToHitTotal} vs AC ${validTargetAc})`
+                                                                  : liveToHitTotal != null
+                                                                    ? `To Hit: ${liveToHitTotal}`
+                                                                    : `d20 = ${effectiveLiveD20}`}
                                                     </span>
                                                 )}
                                                 {activePortentVal == null && (
@@ -1197,6 +1309,7 @@ export function ActionRollComposer({
                                             <div className="flex items-center gap-2">
                                                 <div className="relative flex-1 max-w-[110px]">
                                                     <Input
+                                                        ref={d20FirstRef}
                                                         type="number"
                                                         inputMode="numeric"
                                                         min={1}
@@ -1257,135 +1370,212 @@ export function ActionRollComposer({
                                     </div>
                                 )}
 
+                                {/* Smart Miss Banner (dims/skips damage inputs on confirmed Miss, shows Graze if mastered) */}
+                                {isLiveMiss && nonCheckDiceGroups.length > 0 && (
+                                    <div className="p-2.5 rounded-lg bg-destructive/10 border border-destructive/35 space-y-1.5">
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                            <span className="text-[11px] font-bold text-destructive">
+                                                {isLiveAutoMiss
+                                                    ? "Natural 1 — Attack Automatically Misses"
+                                                    : `Attack Misses (${liveToHitTotal} vs AC ${validTargetAc})`}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowDamageOnMiss((v) => !v)}
+                                                className="text-[10px] font-semibold underline text-muted-foreground hover:text-foreground"
+                                            >
+                                                {showDamageOnMiss ? "Hide damage dice" : "Enter damage dice anyway"}
+                                            </button>
+                                        </div>
+                                        {grazeMasteryDamage != null && (
+                                            <div className="text-[11px] px-2 py-1 rounded bg-amber-500/15 border border-amber-500/40 text-amber-800 dark:text-amber-300 font-medium">
+                                                ⚡ <strong>Graze Mastery:</strong> Still deals{" "}
+                                                <strong className="font-mono">{grazeMasteryDamage}</strong>{" "}
+                                                {matchedAction?.damageType || "physical"} damage on miss!
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
                                 {/* Dynamic Per-Source, Per-Die Physical Inputs */}
-                                {physicalDiceGroups.length > 0 && (
-                                    <div className="space-y-2">
-                                        {physicalDiceGroups.map((group) => {
-                                            const vals = physGroupValues[group.key] || [];
-                                            const flat = group.flatBonus ?? 0;
-                                            let filledCount = 0;
-                                            let groupDiceSum = 0;
-                                            for (let i = 0; i < group.count; i++) {
-                                                const n = parseInt((vals[i] ?? "").trim(), 10);
-                                                if (!isNaN(n) && n >= 1) {
-                                                    filledCount++;
-                                                    const clamped = Math.max(1, Math.min(group.sides, n));
-                                                    groupDiceSum +=
-                                                        group.applyGwfMin3 && (clamped === 1 || clamped === 2)
-                                                            ? 3
-                                                            : clamped;
-                                                }
+                                {(() => {
+                                    const groupsToShow =
+                                        isLiveMiss && !showDamageOnMiss ? checkBonusGroups : physicalDiceGroups;
+                                    if (groupsToShow.length === 0) return null;
+
+                                    let livePreviewTotal = 0;
+                                    let livePreviewHasAny = false;
+                                    let livePreviewCategory: string = "damage";
+                                    const livePreviewByType: Record<string, number> = {};
+
+                                    const renderedGroups = groupsToShow.map((group) => {
+                                        const vals = physGroupValues[group.key] || [];
+                                        const flat = group.flatBonus ?? 0;
+                                        let filledCount = 0;
+                                        let groupDiceSum = 0;
+                                        for (let i = 0; i < group.count; i++) {
+                                            const n = parseInt((vals[i] ?? "").trim(), 10);
+                                            if (!isNaN(n) && n >= 1) {
+                                                filledCount++;
+                                                const clamped = Math.max(1, Math.min(group.sides, n));
+                                                groupDiceSum +=
+                                                    group.applyGwfMin3 && (clamped === 1 || clamped === 2)
+                                                        ? 3
+                                                        : clamped;
                                             }
-                                            const groupSubtotal =
-                                                filledCount > 0 ? Math.max(0, groupDiceSum + flat) : null;
+                                        }
+                                        const groupSubtotal =
+                                            filledCount > 0 ? Math.max(0, groupDiceSum + flat) : null;
 
-                                            return (
-                                                <div
-                                                    key={group.key}
-                                                    className="p-2.5 rounded-lg bg-background/80 border border-border space-y-2"
-                                                >
-                                                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                                                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                                                            <span className="font-semibold text-[11px] text-foreground truncate">
-                                                                {group.label}
-                                                            </span>
-                                                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-muted text-foreground border border-border">
-                                                                {group.count}d{group.sides}
-                                                                {flat !== 0 ? (flat > 0 ? `+${flat}` : `${flat}`) : ""}
-                                                            </span>
-                                                            {group.isCritDoubled && (
-                                                                <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-amber-500 text-slate-950">
-                                                                    CRIT ×2
-                                                                </span>
-                                                            )}
-                                                            {group.damageType && (
-                                                                <span
-                                                                    className={cn(
-                                                                        "text-[9px] font-semibold px-1.5 py-0.2 rounded border capitalize",
-                                                                        getDamageTypeBadgeClass(group.damageType)
-                                                                    )}
-                                                                >
-                                                                    {group.damageType.replace("_", " ")}
-                                                                </span>
-                                                            )}
-                                                            {group.note && (
-                                                                <span className="text-[9px] text-amber-700 dark:text-amber-300 font-medium">
-                                                                    • {group.note}
-                                                                </span>
-                                                            )}
-                                                        </div>
+                                        if (groupSubtotal != null && group.category !== "check_bonus") {
+                                            livePreviewHasAny = true;
+                                            livePreviewTotal += groupSubtotal;
+                                            livePreviewCategory = group.category;
+                                            const dt = String(group.damageType || "physical").toLowerCase();
+                                            livePreviewByType[dt] = (livePreviewByType[dt] || 0) + groupSubtotal;
+                                        }
 
-                                                        <div className="flex items-center gap-1.5 shrink-0">
-                                                            {groupSubtotal != null && (
-                                                                <span className="text-[10px] font-mono font-bold text-foreground">
-                                                                    = {groupSubtotal}
-                                                                </span>
-                                                            )}
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => rollGroupDice(group)}
-                                                                className="p-1 rounded border border-border bg-muted/60 hover:border-amber-500/50 text-amber-600 dark:text-amber-400 transition-colors"
-                                                                title={`Roll ${group.count}d${group.sides} for ${group.label}`}
+                                        return (
+                                            <div
+                                                key={group.key}
+                                                className="p-2.5 rounded-lg bg-background/80 border border-border space-y-2"
+                                            >
+                                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                                        <span className="font-semibold text-[11px] text-foreground truncate">
+                                                            {group.label}
+                                                        </span>
+                                                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-muted text-foreground border border-border">
+                                                            {group.count}d{group.sides}
+                                                            {flat !== 0 ? (flat > 0 ? `+${flat}` : `${flat}`) : ""}
+                                                        </span>
+                                                        {group.isCritDoubled && (
+                                                            <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-amber-500 text-slate-950">
+                                                                CRIT ×2
+                                                            </span>
+                                                        )}
+                                                        {group.damageType && (
+                                                            <span
+                                                                className={cn(
+                                                                    "text-[9px] font-semibold px-1.5 py-0.2 rounded border capitalize",
+                                                                    getDamageTypeBadgeClass(group.damageType)
+                                                                )}
                                                             >
-                                                                <Dices className="w-3.5 h-3.5" />
-                                                            </button>
-                                                        </div>
-                                                    </div>
-
-                                                    <div className="flex flex-wrap items-center gap-1.5">
-                                                        {Array.from({ length: group.count }).map((_, dieIdx) => {
-                                                            const rawVal = vals[dieIdx] ?? "";
-                                                            const numVal = parseInt(rawVal.trim(), 10);
-                                                            const gwfUpgraded =
-                                                                group.applyGwfMin3 && (numVal === 1 || numVal === 2);
-                                                            return (
-                                                                <div key={dieIdx} className="flex flex-col items-center gap-0.5">
-                                                                    <Input
-                                                                        type="number"
-                                                                        inputMode="numeric"
-                                                                        min={1}
-                                                                        max={group.sides}
-                                                                        value={rawVal}
-                                                                        onFocus={(e) => e.currentTarget.select()}
-                                                                        onChange={(e) =>
-                                                                            setGroupDieValue(
-                                                                                group.key,
-                                                                                dieIdx,
-                                                                                e.target.value,
-                                                                                group.count
-                                                                            )
-                                                                        }
-                                                                        onKeyDown={(e) => {
-                                                                            if (e.key === "Enter") handleRoll("PHYSICAL");
-                                                                        }}
-                                                                        placeholder={`d${group.sides}`}
-                                                                        aria-label={`${group.label} die ${dieIdx + 1} (d${group.sides})`}
-                                                                        className={cn(
-                                                                            "h-8 w-14 px-1.5 text-center font-mono text-sm font-bold bg-background",
-                                                                            gwfUpgraded
-                                                                                ? "border-amber-500 text-amber-700 dark:text-amber-300"
-                                                                                : "border-amber-500/45 text-foreground"
-                                                                        )}
-                                                                    />
-                                                                    {gwfUpgraded && (
-                                                                        <span className="text-[9px] font-mono font-bold text-amber-600 dark:text-amber-400 leading-none">
-                                                                            →3
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-                                                            );
-                                                        })}
-                                                        {flat !== 0 && (
-                                                            <span className="px-1.5 text-xs font-mono font-bold text-muted-foreground">
-                                                                {flat > 0 ? `+ ${flat}` : `- ${Math.abs(flat)}`}
+                                                                {group.damageType.replace("_", " ")}
+                                                            </span>
+                                                        )}
+                                                        {group.note && (
+                                                            <span className="text-[9px] text-amber-700 dark:text-amber-300 font-medium">
+                                                                • {group.note}
                                                             </span>
                                                         )}
                                                     </div>
+
+                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                        {groupSubtotal != null && (
+                                                            <span className="text-[10px] font-mono font-bold text-foreground">
+                                                                = {groupSubtotal}
+                                                            </span>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => rollGroupDice(group)}
+                                                            className="p-1 rounded border border-border bg-muted/60 hover:border-amber-500/50 text-amber-600 dark:text-amber-400 transition-colors"
+                                                            title={`Roll ${group.count}d${group.sides} for ${group.label}`}
+                                                        >
+                                                            <Dices className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    </div>
                                                 </div>
-                                            );
-                                        })}
-                                    </div>
-                                )}
+
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    {Array.from({ length: group.count }).map((_, dieIdx) => {
+                                                        const rawVal = vals[dieIdx] ?? "";
+                                                        const numVal = parseInt(rawVal.trim(), 10);
+                                                        const gwfUpgraded =
+                                                            group.applyGwfMin3 && (numVal === 1 || numVal === 2);
+                                                        return (
+                                                            <div key={dieIdx} className="flex flex-col items-center gap-0.5">
+                                                                <Input
+                                                                    type="number"
+                                                                    inputMode="numeric"
+                                                                    min={1}
+                                                                    max={group.sides}
+                                                                    value={rawVal}
+                                                                    onFocus={(e) => e.currentTarget.select()}
+                                                                    onChange={(e) =>
+                                                                        setGroupDieValue(
+                                                                            group.key,
+                                                                            dieIdx,
+                                                                            e.target.value,
+                                                                            group.count
+                                                                        )
+                                                                    }
+                                                                    onKeyDown={(e) => {
+                                                                        if (e.key === "Enter") handleRoll("PHYSICAL");
+                                                                    }}
+                                                                    placeholder={`d${group.sides}`}
+                                                                    aria-label={`${group.label} die ${dieIdx + 1} (d${group.sides})`}
+                                                                    className={cn(
+                                                                        "h-8 w-14 px-1.5 text-center font-mono text-sm font-bold bg-background",
+                                                                        gwfUpgraded
+                                                                            ? "border-amber-500 text-amber-700 dark:text-amber-300"
+                                                                            : "border-amber-500/45 text-foreground"
+                                                                    )}
+                                                                />
+                                                                {gwfUpgraded && (
+                                                                    <span className="text-[9px] font-mono font-bold text-amber-600 dark:text-amber-400 leading-none">
+                                                                        →3
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                    {flat !== 0 && (
+                                                        <span className="px-1.5 text-xs font-mono font-bold text-muted-foreground">
+                                                            {flat > 0 ? `+ ${flat}` : `- ${Math.abs(flat)}`}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        );
+                                    });
+
+                                    const previewTypes = Object.entries(livePreviewByType).filter(([, s]) => s > 0);
+
+                                    return (
+                                        <div className="space-y-2">
+                                            {renderedGroups}
+                                            {livePreviewHasAny && (
+                                                <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/35 flex items-center justify-between gap-2 flex-wrap">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                                                            Live Preview
+                                                        </span>
+                                                        {previewTypes.map(([dt, sum]) => (
+                                                            <span
+                                                                key={dt}
+                                                                className={cn(
+                                                                    "text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded-full border capitalize",
+                                                                    getDamageTypeBadgeClass(dt)
+                                                                )}
+                                                            >
+                                                                {sum} {dt.replace("_", " ")}
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                    <span className="font-mono font-black text-sm text-amber-800 dark:text-amber-300 tabular-nums">
+                                                        {livePreviewCategory === "healing"
+                                                            ? `+${livePreviewTotal} HP`
+                                                            : livePreviewCategory === "temp_hp"
+                                                              ? `+${livePreviewTotal} Temp HP`
+                                                              : `${livePreviewTotal} total`}
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })()}
                             </div>
                         )}
 
