@@ -149,6 +149,46 @@ function applyOptimisticCommand(prevSheet: any, command: any, catalog: any): any
             ).length;
             break;
         }
+        case "LEARN_SPELL": {
+            const spellId = command.targetId;
+            const existing = (prevSheet.knownSpells || []).some((ks: any) => ks.spell?.id === spellId);
+            if (!existing && spellId) {
+                const ruleSpell =
+                    (catalog?.spells || []).find((s: any) => s.id === spellId) ||
+                    (prevSheet.availableClassSpells || []).find((s: any) => s.id === spellId);
+                if (ruleSpell) {
+                    const isCantrip = (ruleSpell.level ?? 0) === 0;
+                    nextSheet.knownSpells = [
+                        ...(prevSheet.knownSpells || []),
+                        {
+                            spell: ruleSpell,
+                            prepared: isCantrip,
+                            alwaysPrepared: false,
+                            isRitual: !!ruleSpell.isRitual,
+                            isConcentrating: false,
+                            source: "class"
+                        }
+                    ];
+                    if (isCantrip) {
+                        nextSheet.knownCantripsCount = (prevSheet.knownCantripsCount || 0) + 1;
+                    }
+                }
+            }
+            break;
+        }
+        case "FORGET_SPELL": {
+            const spellId = command.targetId;
+            nextSheet.knownSpells = (prevSheet.knownSpells || []).filter((ks: any) => ks.spell?.id !== spellId);
+            nextSheet.preparedSpellsCount = (nextSheet.knownSpells || []).filter(
+                (ks: any) =>
+                    ks.spell?.level > 0 &&
+                    ks.prepared &&
+                    !ks.alwaysPrepared &&
+                    !String(ks.source || "").startsWith("choice:") &&
+                    !String(ks.source || "").endsWith("_fixed")
+            ).length;
+            break;
+        }
         case "RESTORE_RESOURCE": {
             const resId = command.targetId;
             const amt = command.amount ?? 1;

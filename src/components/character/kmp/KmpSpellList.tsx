@@ -58,6 +58,7 @@ export function KmpSpellList() {
 
     // Slide-over "Prepare & Manage Spells" Drawer state
     const [prepDrawerOpen, setPrepDrawerOpen] = useState(false);
+    const [addSpellDialogOpen, setAddSpellDialogOpen] = useState(false);
     const [prepFilter, setPrepFilter] = useState<"all" | "prepared" | "unprepared">("all");
     const [prepSearch, setPrepSearch] = useState("");
     const [editingGrantSlotId, setEditingGrantSlotId] = useState<string | null>(null);
@@ -622,15 +623,19 @@ export function KmpSpellList() {
                     <SheetHeader className="px-5 pt-5 pb-3 border-b border-border space-y-2">
                         <div className="flex items-center justify-between gap-2 pr-6">
                             <SheetTitle className="text-base">Prepare &amp; Manage Spells</SheetTitle>
-                            <KmpAddContentDialog
-                                type="spell"
-                                trigger={
-                                    <Button size="sm" variant="outline" className="h-7 gap-1 text-xs">
-                                        <Plus className="w-3.5 h-3.5" />
-                                        Add Spell
-                                    </Button>
-                                }
-                            />
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 gap-1 text-xs"
+                                onClick={() => {
+                                    setPrepDrawerOpen(false);
+                                    setAddSpellDialogOpen(true);
+                                }}
+                            >
+                                <Plus className="w-3.5 h-3.5" />
+                                Add Spell
+                            </Button>
                         </div>
                         <SheetDescription className="text-xs">
                             Prepare daily spells up to your total limit, manage your spellbook, and pick Feat/Lineage grants.
@@ -956,6 +961,18 @@ export function KmpSpellList() {
                     </div>
                 </SheetContent>
             </Sheet>
+
+            {/* Mounted as sibling of Sheet (and never simultaneously modal) so scrolling is always native & smooth */}
+            <KmpAddContentDialog
+                type="spell"
+                open={addSpellDialogOpen}
+                onOpenChange={(nextOpen) => {
+                    setAddSpellDialogOpen(nextOpen);
+                    if (!nextOpen) {
+                        setPrepDrawerOpen(true);
+                    }
+                }}
+            />
         </TooltipProvider>
     );
 }
