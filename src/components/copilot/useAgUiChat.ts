@@ -147,46 +147,58 @@ export function useAgUiChat({
                 const decoder = new TextDecoder();
                 let buffer = "";
 
+                const processSseBlock = (block: string) => {
+                    const dataLine = block.split("\n").find((l) => l.startsWith("data: "));
+                    if (!dataLine) return;
+                    try {
+                        const evt = JSON.parse(dataLine.slice(6));
+                        setTurns((prev) =>
+                            prev.map((turn) => {
+                                if (turn.id !== assistantTurnId) return turn;
+                                if (evt.type === "TOOL_CALL_START" && evt.toolCallName) {
+                                    return {
+                                        ...turn,
+                                        toolCalls: [...(turn.toolCalls || []), evt.toolCallName]
+                                    };
+                                }
+                                if (evt.type === "CUSTOM" && evt.name === "a2ui_surface" && evt.value) {
+                                    return {
+                                        ...turn,
+                                        surfaces: [...(turn.surfaces || []), evt.value as A2UiSurfacePayload]
+                                    };
+                                }
+                                if (evt.type === "TEXT_MESSAGE_CONTENT" && evt.delta) {
+                                    return { ...turn, content: turn.content + evt.delta };
+                                }
+                                if (evt.type === "RUN_ERROR") {
+                                    return { ...turn, content: `Error: ${evt.message}` };
+                                }
+                                return turn;
+                            })
+                        );
+                    } catch {
+                        // ignore malformed SSE chunk
+                    }
+                };
+
                 while (true) {
                     const { done, value } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
+                    if (done) {
+                        buffer += decoder.decode().replace(/\r\n/g, "\n");
+                        if (buffer.trim()) {
+                            for (const block of buffer.split("\n\n")) {
+                                processSseBlock(block);
+                            }
+                        }
+                        break;
+                    }
+                    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
                     const blocks = buffer.split("\n\n");
                     buffer = blocks.pop() || "";
 
                     for (const block of blocks) {
-                        const dataLine = block.split("\n").find((l) => l.startsWith("data: "));
-                        if (!dataLine) continue;
-                        try {
-                            const evt = JSON.parse(dataLine.slice(6));
-                            setTurns((prev) =>
-                                prev.map((turn) => {
-                                    if (turn.id !== assistantTurnId) return turn;
-                                    if (evt.type === "TOOL_CALL_START" && evt.toolCallName) {
-                                        return {
-                                            ...turn,
-                                            toolCalls: [...(turn.toolCalls || []), evt.toolCallName]
-                                        };
-                                    }
-                                    if (evt.type === "CUSTOM" && evt.name === "a2ui_surface" && evt.value) {
-                                        return {
-                                            ...turn,
-                                            surfaces: [...(turn.surfaces || []), evt.value as A2UiSurfacePayload]
-                                        };
-                                    }
-                                    if (evt.type === "TEXT_MESSAGE_CONTENT" && evt.delta) {
-                                        return { ...turn, content: turn.content + evt.delta };
-                                    }
-                                    if (evt.type === "RUN_ERROR") {
-                                        return { ...turn, content: `Error: ${evt.message}` };
-                                    }
-                                    return turn;
-                                })
-                            );
-                        } catch {
-                            // ignore malformed SSE chunk
-                        }
+                        processSseBlock(block);
                     }
                 }
             } catch (err: any) {
