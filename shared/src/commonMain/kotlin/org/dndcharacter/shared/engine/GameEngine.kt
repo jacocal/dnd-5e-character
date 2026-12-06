@@ -728,6 +728,105 @@ object GameEngine {
                     )
                 )
             }
+            // 2024 PHB Land Druid Lv 6+: Natural Recovery (1/Long Rest Short-Rest slot recovery up to ceil(druidLvl / 2) levels, max Lv 5)
+            if (cls.classId.equals("druid", ignoreCase = true) && cls.level >= 6 &&
+                cls.subclassId?.contains("land", ignoreCase = true) == true &&
+                addedResourceIds.add("natural-recovery")
+            ) {
+                val used = existingResourceUsage["natural-recovery"]?.usedUses ?: 0
+                val maxRecLvls = (cls.level + 1) / 2
+                trackedResources.add(
+                    TrackedResource(
+                        resource = RuleResource(
+                            id = "natural-recovery",
+                            classId = "druid",
+                            subclassId = cls.subclassId,
+                            name = "Natural Recovery",
+                            description = "2024 PHB: Once per Long Rest on a Short Rest, recover expended spell slots with combined level up to $maxRecLvls (none higher than Level 5).",
+                            maxFormula = "1",
+                            rechargeOn = "long",
+                            unlockLevel = 6
+                        ),
+                        used = used,
+                        max = 1
+                    )
+                )
+            }
+            // 2024 PHB Zealot Barbarian Lv 3+: Warrior of the Gods (4/5/6/7 d12 healing dice per Long Rest)
+            if (cls.classId.equals("barbarian", ignoreCase = true) && cls.level >= 3 &&
+                cls.subclassId?.contains("zealot", ignoreCase = true) == true &&
+                addedResourceIds.add("warrior-of-the-gods")
+            ) {
+                val maxDice = when {
+                    cls.level >= 17 -> 7
+                    cls.level >= 12 -> 6
+                    cls.level >= 6 -> 5
+                    else -> 4
+                }
+                val used = existingResourceUsage["warrior-of-the-gods"]?.usedUses ?: 0
+                trackedResources.add(
+                    TrackedResource(
+                        resource = RuleResource(
+                            id = "warrior-of-the-gods",
+                            classId = "barbarian",
+                            subclassId = cls.subclassId,
+                            name = "Warrior of the Gods",
+                            description = "2024 PHB: Bonus Action to spend any number of d12 dice from this pool ($maxDice d12s/Long Rest) and regain HP equal to the roll.",
+                            maxFormula = maxDice.toString(),
+                            rechargeOn = "long",
+                            unlockLevel = 3
+                        ),
+                        used = used,
+                        max = maxDice
+                    )
+                )
+            }
+            // 2024 PHB Stars Druid Lv 6+: Cosmic Omen (PB uses per Long Rest — Weal/Woe ±1d6)
+            if (cls.classId.equals("druid", ignoreCase = true) && cls.level >= 6 &&
+                cls.subclassId?.contains("stars", ignoreCase = true) == true &&
+                addedResourceIds.add("cosmic-omen")
+            ) {
+                val used = existingResourceUsage["cosmic-omen"]?.usedUses ?: 0
+                trackedResources.add(
+                    TrackedResource(
+                        resource = RuleResource(
+                            id = "cosmic-omen",
+                            classId = "druid",
+                            subclassId = cls.subclassId,
+                            name = "Cosmic Omen",
+                            description = "2024 PHB: Reaction to add +1d6 (Weal) or subtract -1d6 (Woe) on a D20 Test within 30 ft. (PB/Long Rest).",
+                            maxFormula = "proficiency",
+                            rechargeOn = "long",
+                            unlockLevel = 6
+                        ),
+                        used = used,
+                        max = pb
+                    )
+                )
+            }
+            // 2024 PHB Evoker Wizard Lv 14+: Overchannel (1/Long Rest free max damage on a Lv 1–5 Wizard spell)
+            if (cls.classId.equals("wizard", ignoreCase = true) && cls.level >= 14 &&
+                cls.subclassId?.contains("evoker", ignoreCase = true) == true &&
+                addedResourceIds.add("overchannel")
+            ) {
+                val used = existingResourceUsage["overchannel"]?.usedUses ?: 0
+                trackedResources.add(
+                    TrackedResource(
+                        resource = RuleResource(
+                            id = "overchannel",
+                            classId = "wizard",
+                            subclassId = cls.subclassId,
+                            name = "Overchannel",
+                            description = "2024 PHB: Maximize all rolled damage dice of a Level 1–5 Wizard spell (1/Long Rest without necrotic backlash).",
+                            maxFormula = "1",
+                            rechargeOn = "long",
+                            unlockLevel = 14
+                        ),
+                        used = used,
+                        max = 1
+                    )
+                )
+            }
         }
 
         // 11b. Species & Feat Resources (2024 PHB: Dragonborn Breath Weapon, Goliath Giant Ancestry, Orc Adrenaline Rush, Aasimar, Lucky feat)

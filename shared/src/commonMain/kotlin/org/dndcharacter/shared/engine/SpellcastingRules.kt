@@ -183,6 +183,39 @@ internal object SpellcastingRules {
             ensureBoundChoiceSpell("summon-beast", "subclass:wizard-illusionist:phantasmal-creatures:summon-beast")
             ensureBoundChoiceSpell("summon-fey", "subclass:wizard-illusionist:phantasmal-creatures:summon-fey")
         }
+        // Glamour Bard Lv 6+ (2024 PHB): Mantle of Majesty always prepares Command + 1/LR Free Cast!
+        if (char.classes?.any {
+                it.classId.equals("bard", ignoreCase = true) && it.level >= 6 &&
+                    (it.subclassId?.contains("glamour", ignoreCase = true) == true)
+            } == true
+        ) {
+            ensureBoundChoiceSpell("command", "subclass:bard-glamour:mantle-of-majesty:command")
+        }
+        // Fey Wanderer Ranger Lv 11+ (2024 PHB): Fey Reinforcements always prepares Summon Fey + 1/LR Free Cast!
+        if (char.classes?.any {
+                it.classId.equals("ranger", ignoreCase = true) && it.level >= 11 &&
+                    (it.subclassId?.contains("fey", ignoreCase = true) == true)
+            } == true
+        ) {
+            ensureBoundChoiceSpell("summon-fey", "subclass:ranger-fey:fey-reinforcements:summon-fey")
+        }
+        // Draconic Sorcerer Lv 18+ (2024 PHB): Dragon Companion always prepares Summon Dragon + 1/LR Free Cast!
+        if (char.classes?.any {
+                it.classId.equals("sorcerer", ignoreCase = true) && it.level >= 18 &&
+                    (it.subclassId?.contains("draconic", ignoreCase = true) == true)
+            } == true
+        ) {
+            ensureBoundChoiceSpell("summon-dragon", "subclass:sorcerer-draconic:dragon-companion:summon-dragon")
+        }
+        // Abjurer Wizard Lv 10+ (2024 PHB): Spell Breaker always prepares Counterspell & Dispel Magic!
+        if (char.classes?.any {
+                it.classId.equals("wizard", ignoreCase = true) && it.level >= 10 &&
+                    (it.subclassId?.contains("abjurer", ignoreCase = true) == true)
+            } == true
+        ) {
+            ensureFixedSpellGranted("counterspell", "subclass_fixed")
+            ensureFixedSpellGranted("dispel-magic", "subclass_fixed")
+        }
         // Rogue Arcane Trickster Lv 3+ (2024 PHB): Always knows Mage Hand
         if (char.classes?.any {
                 it.classId.equals("rogue", ignoreCase = true) && it.level >= 3 &&
@@ -474,6 +507,51 @@ internal object SpellcastingRules {
                 sourceName = "Phantasmal Creatures — Summon Fey (1/LR Free Cast)",
                 spellClassFilter = "fixed:summon-fey",
                 spellLevel = 3,
+                grantsFreeCast = true
+            )
+        }
+        val glamourBard6PlusSlot = char.classes?.any {
+            it.classId.equals("bard", ignoreCase = true) && it.level >= 6 &&
+                (it.subclassId?.contains("glamour", ignoreCase = true) == true)
+        } == true
+        if (glamourBard6PlusSlot) {
+            addChoiceSlot(
+                slotId = "subclass:bard-glamour:mantle-of-majesty:command",
+                sourceType = "subclass",
+                sourceId = "bard-glamour",
+                sourceName = "Mantle of Majesty — Command (1/LR Free Cast)",
+                spellClassFilter = "fixed:command",
+                spellLevel = 1,
+                grantsFreeCast = true
+            )
+        }
+        val feyRanger11PlusSlot = char.classes?.any {
+            it.classId.equals("ranger", ignoreCase = true) && it.level >= 11 &&
+                (it.subclassId?.contains("fey", ignoreCase = true) == true)
+        } == true
+        if (feyRanger11PlusSlot) {
+            addChoiceSlot(
+                slotId = "subclass:ranger-fey:fey-reinforcements:summon-fey",
+                sourceType = "subclass",
+                sourceId = "ranger-fey",
+                sourceName = "Fey Reinforcements — Summon Fey (1/LR Free Cast)",
+                spellClassFilter = "fixed:summon-fey",
+                spellLevel = 3,
+                grantsFreeCast = true
+            )
+        }
+        val draconicSorc18PlusSlot = char.classes?.any {
+            it.classId.equals("sorcerer", ignoreCase = true) && it.level >= 18 &&
+                (it.subclassId?.contains("draconic", ignoreCase = true) == true)
+        } == true
+        if (draconicSorc18PlusSlot) {
+            addChoiceSlot(
+                slotId = "subclass:sorcerer-draconic:dragon-companion:summon-dragon",
+                sourceType = "subclass",
+                sourceId = "sorcerer-draconic",
+                sourceName = "Dragon Companion — Summon Dragon (1/LR Free Cast)",
+                spellClassFilter = "fixed:summon-dragon",
+                spellLevel = 5,
                 grantsFreeCast = true
             )
         }

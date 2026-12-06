@@ -837,6 +837,50 @@ internal object CombatRules {
                 )
             )
         }
+        // Batch 5b Subclass Riders: Evoker Overchannel, Stars Druid Cosmic Omen, GOO Warlock Psychic Spells
+        val isEvoker14PlusForRiders = char.classes?.any {
+            it.classId.equals("wizard", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("evoker", ignoreCase = true) == true)
+        } == true
+        if (isEvoker14PlusForRiders) {
+            riders.add(
+                CombatRider(
+                    id = "rider-overchannel",
+                    name = "Overchannel (1/LR Free • Maximize Lv 1–5 Spell Dice)",
+                    source = "Subclass: Evoker",
+                    appliesTo = "spell_damage",
+                    consumesResourceId = "overchannel"
+                )
+            )
+        }
+        val isStarsDruid6PlusForRiders = char.classes?.any {
+            it.classId.equals("druid", ignoreCase = true) && it.level >= 6 && (it.subclassId?.contains("stars", ignoreCase = true) == true)
+        } == true
+        if (isStarsDruid6PlusForRiders) {
+            riders.add(
+                CombatRider(
+                    id = "rider-cosmic-omen",
+                    name = "Cosmic Omen: Weal (+1d6 D20 Test)",
+                    source = "Subclass: Circle of the Stars",
+                    dice = "1d6",
+                    appliesTo = "d20_test",
+                    consumesResourceId = "cosmic-omen"
+                )
+            )
+        }
+        val isGooWarlock3PlusForRiders = char.classes?.any {
+            it.classId.equals("warlock", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("greatoldone", ignoreCase = true) == true)
+        } == true
+        if (isGooWarlock3PlusForRiders) {
+            riders.add(
+                CombatRider(
+                    id = "rider-goo-psychic-spells",
+                    name = "Psychic Spells (Convert Enchantment/Illusion Damage to Psychic)",
+                    source = "Subclass: Great Old One Patron",
+                    damageType = "psychic",
+                    appliesTo = "spell_damage"
+                )
+            )
+        }
         val hasGoliathChoice = activeChosenFeatureIds.contains("giant-fire") || activeChosenFeatureIds.contains("giant-frost")
         if (activeChosenFeatureIds.contains("giant-fire")) {
             riders.add(CombatRider("rider-giant-fire", "Giant Ancestry: Fire's Burn (+1d10 Fire)", "Species: Goliath", dice = "1d10", damageType = "fire", appliesTo = "attack_damage", consumesResourceId = "giant-ancestry"))
@@ -1339,6 +1383,20 @@ internal object CombatRules {
                     if (cls.subclassId?.contains("ancients", ignoreCase = true) == true && cls.level >= 7) {
                         triggers.add(CausalTriggerInfo("subclass-aura-warding", "Class Feature", "Aura of Warding (Ancients Lv 7+)", "Passive Aura (10 ft.)", "You and allies in your aura have Resistance to Necrotic, Psychic, and Radiant damage."))
                     }
+                    if (cls.subclassId?.contains("ancients", ignoreCase = true) == true && cls.level >= 15) {
+                        val usUsed = (char.usedSpellSlots?.slots?.get("free:undying-sentinel") ?: 0) > 0
+                        val usHeal = min(char.hpMax, cls.level * 3)
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "subclass-undying-sentinel",
+                                sourceType = "Class Feature",
+                                sourceName = "Undying Sentinel (Ancients Lv 15+)",
+                                triggerCondition = "On Dropping to 0 HP (1/Long Rest)",
+                                effectSummary = if (usUsed) "Used this Long Rest." else "Ready: Automatically drop to $usHeal HP (3× Paladin Lv) instead of 0 HP when reduced to 0 HP.",
+                                isActive = !usUsed
+                            )
+                        )
+                    }
                     if (cls.subclassId?.contains("glory", ignoreCase = true) == true && cls.level >= 7) {
                         triggers.add(CausalTriggerInfo("subclass-aura-alacrity", "Class Feature", "Aura of Alacrity (Glory Lv 7+)", "Passive Aura", "Your Speed increases by +10 ft. automatically while not Incapacitated."))
                     }
@@ -1415,6 +1473,18 @@ internal object CombatRules {
                             )
                         )
                     }
+                    if (cls.subclassId?.contains("champion", ignoreCase = true) == true && cls.level >= 18) {
+                        val conModTr = floor((char.con - 10) / 2.0).toInt()
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "subclass-survivor",
+                                sourceType = "Class Feature",
+                                sourceName = "Survivor (Champion Lv 18+)",
+                                triggerCondition = "Death Saves & Start of Turn (≤ ½ HP)",
+                                effectSummary = "Automatic Advantage on Death Saving Throws (18–20 counts as 20), and regain ${max(1, 5 + conModTr)} HP (5 + CON) at the start of each turn while Bloodied."
+                            )
+                        )
+                    }
                 }
                 "cleric" -> {
                     if (cls.subclassId?.contains("life", ignoreCase = true) == true && cls.level >= 3) {
@@ -1425,6 +1495,28 @@ internal object CombatRules {
                                 sourceName = "Disciple of Life (Life Domain)",
                                 triggerCondition = "On Casting a Leveled Healing Spell",
                                 effectSummary = "Automatically adds +(2 + Spell Slot Level) bonus HP to any leveled healing spell."
+                            )
+                        )
+                    }
+                    if (cls.subclassId?.contains("life", ignoreCase = true) == true && cls.level >= 6) {
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "subclass-blessed-healer",
+                                sourceType = "Class Feature",
+                                sourceName = "Blessed Healer (Life Domain Lv 6+)",
+                                triggerCondition = "On Healing Another Creature with a Spell",
+                                effectSummary = "You also regain +(2 + Spell Slot Level) HP whenever you cast a leveled healing spell on another creature."
+                            )
+                        )
+                    }
+                    if (cls.subclassId?.contains("life", ignoreCase = true) == true && cls.level >= 17) {
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "subclass-supreme-healing",
+                                sourceType = "Class Feature",
+                                sourceName = "Supreme Healing (Life Domain Lv 17+)",
+                                triggerCondition = "On Casting Any Healing Spell",
+                                effectSummary = "Automatically uses the maximum possible value for every healing die rolled by your spells."
                             )
                         )
                     }
@@ -1440,9 +1532,40 @@ internal object CombatRules {
                         )
                     }
                 }
+                "druid" -> {
+                    if (cls.subclassId?.contains("stars", ignoreCase = true) == true && cls.level >= 14) {
+                        val inStarryForm = char.proficiencies?.activeCompanionId?.startsWith("starry-", ignoreCase = true) == true
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "subclass-full-of-stars",
+                                sourceType = "Class Feature",
+                                sourceName = "Full of Stars (Circle of the Stars Lv 14+)",
+                                triggerCondition = "While in Starry Form",
+                                effectSummary = "Automatically gain Resistance to Bludgeoning, Piercing, and Slashing damage while your Starry Form is active.",
+                                isActive = inStarryForm
+                            )
+                        )
+                    }
+                }
                 "warlock" -> {
                     if (cls.subclassId?.contains("archfey", ignoreCase = true) == true && cls.level >= 10) {
                         triggers.add(CausalTriggerInfo("subclass-beguiling-defenses", "Class Feature", "Beguiling Defenses (Archfey Lv 10+)", "Passive / Reaction", "Immune to the Charmed condition; can turn charm attempts back on the caster."))
+                    }
+                    if (cls.subclassId?.contains("greatoldone", ignoreCase = true) == true && cls.level >= 3) {
+                        triggers.add(CausalTriggerInfo("subclass-psychic-spells", "Class Feature", "Psychic Spells (Great Old One Lv 3+)", "On Enchantment/Illusion Spells", "Cast Enchantment/Illusion Warlock spells without V/S components and optionally convert their damage type to Psychic."))
+                    }
+                    if (cls.subclassId?.contains("celestial", ignoreCase = true) == true && cls.level >= 14) {
+                        val svUsed = (char.usedSpellSlots?.slots?.get("free:searing-vengeance") ?: 0) > 0
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "subclass-searing-vengeance",
+                                sourceType = "Class Feature",
+                                sourceName = "Searing Vengeance (Celestial Lv 14+)",
+                                triggerCondition = "Start of Death Save (1/Long Rest)",
+                                effectSummary = if (svUsed) "Used this Long Rest." else "Ready: Regain ${max(1, char.hpMax / 2)} HP (½ Max HP) and deal 2d8 + CHA Radiant AoE (Blinding enemies within 30 ft.).",
+                                isActive = !svUsed
+                            )
+                        )
                     }
                 }
                 "wizard" -> {
@@ -1451,11 +1574,23 @@ internal object CombatRules {
                         val wardMax = (cls.level * 2) + max(0, intModTr)
                         val curWard = (char.proficiencies?.arcaneWardHp ?: wardMax).coerceIn(0, wardMax)
                         triggers.add(CausalTriggerInfo("subclass-arcane-ward", "Class Feature", "Arcane Ward (Abjurer)", "When Taking Damage / Casting Abjuration", "Ward ($curWard/$wardMax HP) absorbs incoming damage before Temp HP/HP and recharges +2×Slot Level on leveled Abjuration casts."))
+                        if (cls.level >= 10) {
+                            triggers.add(CausalTriggerInfo("subclass-spell-breaker", "Class Feature", "Spell Breaker (Abjurer Lv 10+)", "Counterspell & Dispel Magic", "Counterspell & Dispel Magic are always prepared; add PB to ability checks with them, and failed Counterspell doesn't expend its slot (heads-up reminder)."))
+                        }
+                        if (cls.level >= 14) {
+                            triggers.add(CausalTriggerInfo("subclass-spell-resistance", "Class Feature", "Spell Resistance (Abjurer Lv 14+)", "Against All Spells", "Advantage on Saving Throws against spells and Resistance to the damage of spells."))
+                        }
                     }
                     if (cls.subclassId?.contains("diviner", ignoreCase = true) == true && cls.level >= 3) {
                         val pDice = char.proficiencies?.portentDice ?: emptyArray()
                         val diceStr = if (pDice.isNotEmpty()) "[${pDice.joinToString(", ")}]" else "None (Roll on Long Rest)"
                         triggers.add(CausalTriggerInfo("subclass-portent", "Class Feature", "Portent (Diviner)", "Replace Any d20 Roll", "Stored Portent Dice: $diceStr. Select in Roll Composer to replace any d20 test."))
+                        if (cls.level >= 6) {
+                            triggers.add(CausalTriggerInfo("subclass-expert-divination", "Class Feature", "Expert Divination (Diviner Lv 6+)", "On Casting Lv 2+ Divination Spell", "Logs a heads-up reminder to manually recover 1 expended spell slot of a lower level (up to Level 5)."))
+                        }
+                    }
+                    if (cls.subclassId?.contains("evoker", ignoreCase = true) == true && cls.level >= 14) {
+                        triggers.add(CausalTriggerInfo("subclass-overchannel", "Class Feature", "Overchannel (Evoker Lv 14+)", "On Lv 1–5 Wizard Damage Spell (1/LR)", "Select the Overchannel rider to maximize all rolled damage dice of a Level 1–5 Wizard spell."))
                     }
                     if (cls.subclassId?.contains("illusion", ignoreCase = true) == true && cls.level >= 3) {
                         val lv6Note = if (cls.level >= 6) " Lv 6 Phantasmal Creatures: Summon Beast & Summon Fey always prepared (1/LR Free Cast each)." else ""
@@ -2528,8 +2663,12 @@ internal object CombatRules {
                     (if (isLifeCleric && sp.level > 0 && mech?.healing != null) (2 + sp.level) else 0)
 
                 // Always exclude the 3 auto-evaluated class riders from manual rider checkboxes; allow Hex/Celestial Revelation/Goliath/Seeking Spell!
+                val isEnchantmentOrIllusion = sp.school.equals("Enchantment", ignoreCase = true) || sp.school.equals("Illusion", ignoreCase = true)
+                val isWizardSpellOrUnscoped = sp.classes.isEmpty() || sp.classes.any { it.equals("wizard", ignoreCase = true) }
                 val eligibleRiders = availableRiders.filter { r ->
                     if (r.id in setOf("rider-agonizing-blast", "rider-empowered-evocation", "rider-elemental-affinity")) return@filter false
+                    if (r.id == "rider-overchannel" && !(sp.level in 1..5 && isWizardSpellOrUnscoped)) return@filter false
+                    if (r.id == "rider-goo-psychic-spells" && !isEnchantmentOrIllusion) return@filter false
                     when (r.appliesTo) {
                         "spell_cast" -> true
                         "spell_save" -> resolvedSaveAbil != null
@@ -2546,6 +2685,11 @@ internal object CombatRules {
 
                 // 2024 PHB Spell Sniper (+60 ft. on attack spells >= 10 ft.) & Illusionist Improved Illusions (+60 ft. on Illusion spells)
                 val isIllusionist3Plus = wizardLvl >= 3 && wizardCls?.subclassId?.contains("illusion", ignoreCase = true) == true
+                val isGooWarlock3Plus = char.classes?.any {
+                    it.classId.equals("warlock", ignoreCase = true) && it.level >= 3 && it.subclassId?.contains("greatoldone", ignoreCase = true) == true
+                } == true
+                val isDiviner6Plus = wizardLvl >= 6 && wizardCls?.subclassId?.contains("diviner", ignoreCase = true) == true
+                val isAbjurer10Plus = wizardLvl >= 10 && wizardCls?.subclassId?.contains("abjurer", ignoreCase = true) == true
                 val isPhantasmalSummon = isIllusionist3Plus && wizardLvl >= 6 && sp.id.lowercase() in setOf("summon-beast", "summon-fey")
                 val isIllusionSpellEffective = sp.school.equals("Illusion", ignoreCase = true) || isPhantasmalSummon
                 val illusionBonusFt = if (isIllusionist3Plus && isIllusionSpellEffective) 60 else 0
@@ -2563,6 +2707,15 @@ internal object CombatRules {
                 val spellTriggers = buildList {
                     if (isIllusionist3Plus && isIllusionSpellEffective) {
                         add("Improved Illusions: No Verbal (V) component required${if (sp.id.equals("minor-illusion", ignoreCase = true)) " • Bonus Action Cast" else ""}")
+                    }
+                    if (isGooWarlock3Plus && isEnchantmentOrIllusion) {
+                        add("Psychic Spells: Cast Enchantment/Illusion Warlock spells without V/S components")
+                    }
+                    if (isDiviner6Plus && sp.level >= 2 && sp.school.equals("Divination", ignoreCase = true)) {
+                        add("Expert Divination (Heads-Up): Recover 1 lower-level slot (up to Lv 5) manually")
+                    }
+                    if (isAbjurer10Plus && sp.id.lowercase() in setOf("counterspell", "dispel-magic")) {
+                        add("Spell Breaker (Heads-Up): Add +$pb (PB) to ability checks; failed Counterspell doesn't expend slot")
                     }
                     if (grantSlot != null && grantSlot.grantsFreeCastPerLongRest && !grantSlot.freeCastUsed) {
                         add("${grantSlot.sourceName}: 1/LR Free Cast Ready")
@@ -2594,6 +2747,8 @@ internal object CombatRules {
                     if (actType == "heal" && hasHealerFeat) add("Feat: Healer (Reroll 1s)")
                     if (actType == "attack" && hasSpellSniper) add("Feat: Spell Sniper (Ignore Cover, No Melee Disadv, +60 ft. Range)")
                     if (actType == "heal" && isLifeCleric && sp.level > 0) add("Feature: Disciple of Life (+${2 + sp.level} HP)")
+                    if (actType == "heal" && isLifeCleric && clericLvl >= 6 && sp.level > 0) add("Feature: Blessed Healer (You also regain +${2 + sp.level} HP)")
+                    if (actType == "heal" && isLifeCleric && clericLvl >= 17) add("Feature: Supreme Healing (All Healing Dice Maximized)")
                     eligibleRiders.forEach { r -> add("${r.name} (${r.dice ?: r.formula ?: "Rider"})") }
                 }.toTypedArray()
 
@@ -2843,6 +2998,79 @@ internal object CombatRules {
                     damageType = "penalty",
                     activeTriggers = arrayOf("Subclass: College of Lore (1 Bardic Inspiration) — Subtract 1d$bSides from an enemy's attack roll, ability check, or damage roll"),
                     breakdown = "1 Bardic Insp. • Enemy Roll Penalty: -1d$bSides"
+                )
+            )
+        }
+        // Batch 5b Feature Actions: Light Cleric Radiance of the Dawn, Celestial Searing Vengeance, Champion Survivor Heal
+        val lightClericCls = char.classes?.find {
+            it.classId.equals("cleric", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("light", ignoreCase = true) == true)
+        }
+        if (lightClericCls != null) {
+            val clericDc = spellcastingStats.find { it.classId.equals("cleric", ignoreCase = true) }?.saveDC ?: (8 + pb + wisMod)
+            actions.add(
+                ResolvedAttackAction(
+                    id = "light-radiance-of-the-dawn",
+                    name = "Radiance of the Dawn (2d10+${lightClericCls.level} Radiant)",
+                    actionCategory = "feature",
+                    castingTime = "1 Magic Action",
+                    range = "30 ft. Emanation",
+                    isProficient = true,
+                    attackAbility = "WIS",
+                    saveAbility = "CON",
+                    saveDC = clericDc,
+                    saveHalfDamage = true,
+                    baseDamageDice = "2d10",
+                    damageBonus = lightClericCls.level,
+                    damageType = "radiant",
+                    activeTriggers = arrayOf("Subclass: Light Domain (1 Channel Divinity) — Dispels Darkness within 30 ft. and deals 2d10 + ${lightClericCls.level} Radiant (CON Save DC $clericDc, half on save)"),
+                    breakdown = "1 Channel Divinity • Save DC $clericDc CON • Dmg: 2d10+${lightClericCls.level} Radiant"
+                )
+            )
+        }
+        val celestialLock14Plus = char.classes?.any {
+            it.classId.equals("warlock", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("celestial", ignoreCase = true) == true)
+        } == true
+        if (celestialLock14Plus) {
+            val svUsed = (char.usedSpellSlots?.slots?.get("free:searing-vengeance") ?: 0) > 0
+            val svHeal = max(1, char.hpMax / 2)
+            actions.add(
+                ResolvedAttackAction(
+                    id = "celestial-searing-vengeance",
+                    name = "Searing Vengeance${if (svUsed) " (Used)" else " (+$svHeal HP & 2d8+${max(0, chaMod)} Radiant)"}",
+                    actionCategory = "feature",
+                    castingTime = "Start of Death Save (1/LR)",
+                    range = "30 ft.",
+                    isProficient = true,
+                    attackAbility = "CHA",
+                    baseDamageDice = "2d8",
+                    damageBonus = max(0, chaMod),
+                    damageType = "radiant",
+                    healingBonus = svHeal,
+                    activeTriggers = arrayOf(
+                        if (svUsed) "Subclass: Celestial Patron (Lv 14+) — Used this Long Rest"
+                        else "Subclass: Celestial Patron (Lv 14+, 1/LR Ready) — Regain $svHeal HP (½ Max HP), stand up, and deal 2d8 + ${max(0, chaMod)} Radiant AoE (Blinds enemies within 30 ft.)"
+                    ),
+                    breakdown = "1/Long Rest • Heal: +$svHeal HP • AoE Dmg: 2d8+${max(0, chaMod)} Radiant"
+                )
+            )
+        }
+        val isChampion18Plus = char.classes?.any {
+            it.classId.equals("fighter", ignoreCase = true) && it.level >= 18 && (it.subclassId?.contains("champion", ignoreCase = true) == true)
+        } == true
+        if (isChampion18Plus) {
+            val conModAct = effModMap["con"] ?: 0
+            val survHeal = max(1, 5 + conModAct)
+            actions.add(
+                ResolvedAttackAction(
+                    id = "champion-survivor-heal",
+                    name = "Survivor: Heroic Rally (+$survHeal HP)",
+                    actionCategory = "feature",
+                    castingTime = "Start of Turn (≤ ½ HP)",
+                    range = "Self",
+                    isProficient = true,
+                    healingBonus = survHeal,
+                    activeTriggers = arrayOf("Subclass: Champion (Lv 18+) — At the start of each turn when Bloodied (1 to ${char.hpMax / 2} HP), automatically regain $survHeal HP (5 + CON)"),
+                    breakdown = "0 Cost (When ≤ ${char.hpMax / 2} HP) • Heal: +$survHeal HP"
                 )
             )
         }

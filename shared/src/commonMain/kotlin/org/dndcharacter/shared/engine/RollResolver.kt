@@ -1542,6 +1542,23 @@ object RollResolver {
                     val upcastFlatOnce = if (upcastSteps > 0) (mech?.upcast?.bonusFlat ?: 0) * upcastSteps else 0
                     var upcastDiceApplied = false
 
+                    // Batch 5b: Evoker Lv 14+ Overchannel (maximize Lv 1–5 Wizard spell damage dice, 1/LR)
+                    val wantsOverchannel = selectedRiders.any { it.id.equals("rider-overchannel", ignoreCase = true) }
+                    val isEvoker14Plus = char.classes?.any {
+                        it.classId.equals("wizard", ignoreCase = true) && it.level >= 14 && (it.subclassId?.contains("evoker", ignoreCase = true) == true)
+                    } == true
+                    val overchannelTracked = sheet.trackedResources.find { it.resource.id.equals("overchannel", ignoreCase = true) }
+                    val overchannelAvail = overchannelTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: 0
+                    val isWizardSpellOrUnscoped = spell?.classes?.isEmpty() != false || spell.classes.any { it.equals("wizard", ignoreCase = true) }
+                    val applyOverchannel = wantsOverchannel && isEvoker14Plus && baseLevel in 1..5 && castSlotLevel in 1..5 &&
+                        isWizardSpellOrUnscoped && overchannelAvail >= 1 && !isMissedAttack && effectiveDamageList.isNotEmpty()
+                    if (applyOverchannel) {
+                        consumedD20Resources.add("overchannel")
+                        triggeredEffects.add("Overchannel (Evoker Lv 14+): Maximized all spell damage dice!")
+                    } else if (wantsOverchannel && !isMissedAttack) {
+                        triggeredEffects.add("Overchannel unavailable (requires Evoker Lv 14+, Level 1–5 Wizard damage spell, and 1 remaining use).")
+                    }
+
                     effectiveDamageList.forEachIndexed { idx, dmgPart ->
                         val scaledDiceStr = if (!isTrueStrike && baseLevel == 0 && mech != null && mech.cantripScaling.isNotEmpty()) {
                             when {
@@ -1563,7 +1580,11 @@ object RollResolver {
                                 upcastSpec!!.count * upcastSteps
                             } else 0
                             val combinedSpec = DiceSpec(baseSpec.count + upcastBonusDiceCount, baseSpec.sides)
-                            val initialRolls = rollDice(combinedSpec, isCrit, request.diceMode, physicalQueue).toMutableList()
+                            val initialRolls = if (applyOverchannel) {
+                                MutableList(if (isCrit) combinedSpec.count * 2 else combinedSpec.count) { combinedSpec.sides }
+                            } else {
+                                rollDice(combinedSpec, isCrit, request.diceMode, physicalQueue).toMutableList()
+                            }
 
                             // Sorcerous Burst (5e 2024): Exploding d8s when rolling an 8 (up to spellMod extra dice)
                             if (spell?.id == "sorcerous-burst" && combinedSpec.sides == 8 && request.diceMode.equals("SIMULATED", ignoreCase = true)) {
@@ -1650,7 +1671,11 @@ object RollResolver {
                     // If upcast bonusDice had a different die size than primary damage part (e.g., 2d8 + 4d6 upcasting +1d8), add as its own part once
                     if (!upcastDiceApplied && upcastSpec != null && upcastSteps > 0) {
                         val upSpecCombined = DiceSpec(upcastSpec.count * upcastSteps, upcastSpec.sides)
-                        val upRolled = rollDice(upSpecCombined, isCrit, request.diceMode, physicalQueue).toTypedArray()
+                        val upRolled = if (applyOverchannel) {
+                            Array(if (isCrit) upSpecCombined.count * 2 else upSpecCombined.count) { upSpecCombined.sides }
+                        } else {
+                            rollDice(upSpecCombined, isCrit, request.diceMode, physicalQueue).toTypedArray()
+                        }
                         val upSub = upRolled.sum().coerceAtLeast(0)
                         val upType = effectiveDamageList.firstOrNull()?.type ?: "force"
                         damageParts.add(
@@ -1665,10 +1690,25 @@ object RollResolver {
                         )
                     }
 
-                    // Spell Damage Riders (only on hit/save/auto-hit; skip on missed spell attack & Metamagic handled below)
+                    // Batch 5b: GOO Warlock Lv 3+ Psychic Spells (convert Enchantment/Illusion spell damage to Psychic)
+                    val wantsPsychicSpells = selectedRiders.any { it.id.equals("rider-goo-psychic-spells", ignoreCase = true) }
+                    val isGooWarlock3Plus = char.classes?.any {
+                        it.classId.equals("warlock", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("greatoldone", ignoreCase = true) == true)
+                    } == true
+                    val isEnchOrIllSpell = spell?.school.equals("Enchantment", ignoreCase = true) || spell?.school.equals("Illusion", ignoreCase = true)
+                    if (wantsPsychicSpells && isGooWarlock3Plus && isEnchOrIllSpell && damageParts.isNotEmpty()) {
+                        for (i in damageParts.indices) {
+                            damageParts[i] = damageParts[i].copy(damageType = "psychic")
+                        }
+                        triggeredEffects.add("Psychic Spells (GOO Warlock): Converted damage to Psychic (no V/S components)!")
+                    }
+
+                    // Spell Damage Riders (only on hit/save/auto-hit; skip on missed spell attack & Metamagic/special spell riders handled above/below)
                     if (!isMissedAttack) {
                         for (rider in selectedRiders) {
-                            if (rider.id.startsWith("mm-", ignoreCase = true)) continue
+                            if (rider.id.startsWith("mm-", ignoreCase = true) ||
+                                rider.id in setOf("rider-overchannel", "rider-goo-psychic-spells")
+                            ) continue
                             val riderEligible = when (rider.appliesTo) {
                                 "damage", "spell_damage" -> true
                                 "cantrip_damage" -> baseLevel == 0
@@ -1838,16 +1878,25 @@ object RollResolver {
                         val baseActionDisciple = if (isLifeCleric && baseLevel > 0) (2 + baseLevel) else 0
                         matchedAction.healingBonus - healPart.flatBonus - (if (inherentSpellModOnHeal) spellMod else 0) - baseActionDisciple
                     } else 0
-                    // 2024 PHB Disciple of Life: triggers when casting a healing spell with a spell slot
+                    // 2024 PHB Disciple of Life, Blessed Healer (Lv 6+), & Supreme Healing (Lv 17+)
+                    val lifeClericLvl = char.classes?.find {
+                        it.classId.equals("cleric", ignoreCase = true) && it.subclassId?.contains("life", ignoreCase = true) == true
+                    }?.level ?: 0
                     val discipleBonus = if (isLifeCleric && baseLevel > 0 && !usedFreeCast && !isItemSpell && !request.isRitualCast) {
                         val b = 2 + castSlotLevel
                         triggeredEffects.add("Disciple of Life (Life Domain Cleric): Added +$b bonus HP to healing spell!")
+                        if (lifeClericLvl >= 6) {
+                            triggeredEffects.add("Blessed Healer (Life Cleric Lv 6+): You also regain +$b HP when healing another creature!")
+                        }
                         b
                     } else 0
                     val flat = healPart.flatBonus + upcastFlat + (if (inherentSpellModOnHeal) spellMod else 0) + globalSpellHeal + discipleBonus
                     val rolled = if (baseSpec != null) {
                         val combined = DiceSpec(baseSpec.count + upcastDiceCount, baseSpec.sides)
-                        if (hasBeaconOfHope) {
+                        if (lifeClericLvl >= 17) {
+                            triggeredEffects.add("Supreme Healing (Life Cleric Lv 17+): Maximized all healing spell dice (${combined.count}×${combined.sides})!")
+                            Array(combined.count) { combined.sides }
+                        } else if (hasBeaconOfHope) {
                             triggeredEffects.add("Beacon of Hope (Spell): Maximized all healing dice (${combined.count}×${combined.sides})!")
                             Array(combined.count) { combined.sides }
                         } else {
@@ -1880,6 +1929,23 @@ object RollResolver {
                 }
                 val consumedSlot = if (baseLevel > 0 && !isItemSpell && !request.isRitualCast && !request.usePactSlot && !usedFreeCast) castSlotLevel else null
                 val consumedPact = baseLevel > 0 && !isItemSpell && !request.isRitualCast && request.usePactSlot && !usedFreeCast
+
+                // Batch 5b Refund Heads-Up Banners ONLY (no automatic spell slot mutations!)
+                val isDiviner6Plus = char.classes?.any {
+                    it.classId.equals("wizard", ignoreCase = true) && it.level >= 6 && (it.subclassId?.contains("diviner", ignoreCase = true) == true)
+                } == true
+                if (isDiviner6Plus && spell?.school.equals("Divination", ignoreCase = true) &&
+                    (consumedSlot != null || consumedPact) && castSlotLevel >= 2
+                ) {
+                    val maxRecoverLvl = (castSlotLevel - 1).coerceAtMost(5)
+                    triggeredEffects.add("Expert Divination (Heads-Up): You may manually recover 1 expended spell slot of Level $maxRecoverLvl or lower!")
+                }
+                val isAbjurer10Plus = char.classes?.any {
+                    it.classId.equals("wizard", ignoreCase = true) && it.level >= 10 && (it.subclassId?.contains("abjurer", ignoreCase = true) == true)
+                } == true
+                if (isAbjurer10Plus && spellIdLower in setOf("counterspell", "dispel-magic")) {
+                    triggeredEffects.add("Spell Breaker (Heads-Up): Add +$pb (PB) to ability checks; if Counterspell fails, its slot is not expended (restore manually if needed)!")
+                }
                 val summaryParts = mutableListOf<String>()
                 summaryParts.add(
                     if (baseLevel > 0) {
@@ -2268,12 +2334,19 @@ object RollResolver {
                     triggeredEffects.add("Foresight (Spell): Advantage on Death Saving Throw!")
                     "ADVANTAGE"
                 } else "NORMAL"
-                val deathAdv = combineAdvantage(request.advantageMode, durableAdv, beaconDeathAdv, foresightDeathAdv, riderAdvMode)
+                val isChampion18Plus = char.classes?.any {
+                    it.classId.equals("fighter", ignoreCase = true) && it.level >= 18 && (it.subclassId?.contains("champion", ignoreCase = true) == true)
+                } == true
+                val survivorDeathAdv = if (isChampion18Plus) {
+                    triggeredEffects.add("Survivor (Champion Lv 18+): Advantage on Death Saving Throw (18–20 counts as a Natural 20)!")
+                    "ADVANTAGE"
+                } else "NORMAL"
+                val deathAdv = combineAdvantage(request.advantageMode, durableAdv, beaconDeathAdv, foresightDeathAdv, survivorDeathAdv, riderAdvMode)
 
                 val deathMod = disciplinedBonus - exhPenalty
                 val (d20Rolls, chosenD20) = rollD20(deathAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
                 val total = chosenD20 + deathMod + riderD20Bonus
-                val isNat20 = chosenD20 == 20
+                val isNat20 = chosenD20 == 20 || (isChampion18Plus && chosenD20 >= 18)
                 val isNat1 = chosenD20 == 1
                 val isPass = isNat20 || (!isNat1 && total >= 10)
 
@@ -2371,6 +2444,54 @@ object RollResolver {
                     }
                     consumedResources.add("bardic-inspiration")
                 }
+                if (request.targetId == "light-radiance-of-the-dawn") {
+                    val cdTracked = sheet.trackedResources.find { it.resource.id.equals("channel-divinity-cleric", ignoreCase = true) }
+                    val cdAvail = cdTracked?.let { (it.max - it.used).coerceAtLeast(0) } ?: Int.MAX_VALUE
+                    if (cdAvail < 1) {
+                        triggeredEffects.add("Insufficient Channel Divinity (0 remaining) for Radiance of the Dawn!")
+                        return RollOutcome(
+                            rollType = "feature",
+                            targetId = request.targetId,
+                            title = title,
+                            diceMode = request.diceMode,
+                            advantageMode = effectiveAdvantage,
+                            isSuccess = false,
+                            triggeredEffects = triggeredEffects.toTypedArray(),
+                            detailedFormula = "0 Channel Divinity remaining",
+                            summary = "$title failed: 0 Channel Divinity remaining."
+                        )
+                    }
+                    consumedResources.add("channel-divinity-cleric")
+                }
+                if (request.targetId == "celestial-searing-vengeance") {
+                    val svUsed = (char.usedSpellSlots?.slots?.get("free:searing-vengeance") ?: 0) > 0
+                    if (svUsed) {
+                        triggeredEffects.add("Searing Vengeance has already been used this Long Rest!")
+                        return RollOutcome(
+                            rollType = "feature",
+                            targetId = request.targetId,
+                            title = title,
+                            diceMode = request.diceMode,
+                            advantageMode = effectiveAdvantage,
+                            isSuccess = false,
+                            triggeredEffects = triggeredEffects.toTypedArray(),
+                            detailedFormula = "0/1 Searing Vengeance remaining (Long Rest)",
+                            summary = "$title unavailable: already used this Long Rest."
+                        )
+                    }
+                    totalHealing = max(1, char.hpMax / 2)
+                    triggeredEffects.add("Searing Vengeance (Celestial Lv 14+, 1/LR): Regained +$totalHealing HP (½ Max HP), stood up, and unleashed Radiant AoE (Blinding enemies within 30 ft.)!")
+                }
+                if (request.targetId == "champion-survivor-heal") {
+                    val bloodiedCap = char.hpMax / 2
+                    if (char.hpCurrent in 1..bloodiedCap) {
+                        val conModSurv = sheet.abilityScores.find { it.ability.equals("con", ignoreCase = true) }?.modifier ?: 0
+                        totalHealing = max(1, action?.healingBonus ?: (5 + conModSurv))
+                        triggeredEffects.add("Survivor: Heroic Rally (Champion Lv 18+): Bloodied (${char.hpCurrent}/${char.hpMax} HP) → Regained +$totalHealing HP (5 + CON)!")
+                    } else {
+                        triggeredEffects.add("Survivor: Heroic Rally requires being Bloodied (1 to $bloodiedCap HP; currently ${char.hpCurrent}/${char.hpMax} HP).")
+                    }
+                }
                 if (request.targetId == "fiend-dark-ones-blessing") {
                     totalTempHp = max(1, action?.damageBonus ?: 1)
                     triggeredEffects.add("Dark One's Blessing (Fiend Patron): Granted +$totalTempHp Temporary HP upon reducing an enemy within 10 ft. to 0 HP!")
@@ -2421,6 +2542,7 @@ object RollResolver {
                 }
                 val totalDamage = damageParts.sumOf { it.subtotal }
                 val summary = when {
+                    totalHealing > 0 && totalDamage > 0 -> "$title: Restored +$totalHealing HP & dealt $totalDamage ${action?.damageType ?: ""} damage"
                     totalTempHp > 0 -> "$title: Granted +$totalTempHp Temporary HP"
                     totalDamage > 0 -> "$title: $totalDamage ${action?.damageType ?: ""} damage${action?.saveDC?.let { " (DC $it ${action.saveAbility} Save)" } ?: ""}"
                     totalHealing > 0 -> "$title: Restored +$totalHealing HP"

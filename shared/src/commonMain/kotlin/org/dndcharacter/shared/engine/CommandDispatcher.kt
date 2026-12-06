@@ -122,6 +122,11 @@ internal object CommandDispatcher {
                 if (req.rollType == "feature" && req.targetId.equals("fiend-dark-ones-blessing", ignoreCase = true) && outcome.totalTempHp > 0) {
                     char = char.copy(tempHp = max(char.tempHp, outcome.totalTempHp))
                 }
+                if (req.rollType == "feature" && req.targetId.equals("celestial-searing-vengeance", ignoreCase = true) && outcome.totalHealing > 0) {
+                    val updatedSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
+                    updatedSlots["free:searing-vengeance"] = 1
+                    char = char.copy(usedSpellSlots = SpellSlotMap(updatedSlots))
+                }
                 if (req.rollType == "weapon_attack" && outcome.isSuccess == true &&
                     req.selectedRiderIds.any { it.equals("spell-searing-smite", ignoreCase = true) }
                 ) {
@@ -213,8 +218,8 @@ internal object CommandDispatcher {
                     char = char.copy(resources = currentRes.toTypedArray())
                 }
 
-                // 3. Apply Self-Healing & Temporary HP if spell/concentration heals or grants Temp HP, Hit Die is rolled, or Death Save outcomes
-                if (outcome.totalHealing > 0 && (req.rollType == "spell" || req.rollType == "concentration")) {
+                // 3. Apply Self-Healing & Temporary HP if spell/concentration/feature heals or grants Temp HP, Hit Die is rolled, or Death Save outcomes
+                if (outcome.totalHealing > 0 && (req.rollType == "spell" || req.rollType == "concentration" || req.rollType == "feature")) {
                     val prevHp = char.hpCurrent
                     val newHp = (char.hpCurrent + outcome.totalHealing).coerceAtMost(char.hpMax)
                     char = clearUnconsciousIfRevived(char, prevHp, newHp)
@@ -594,6 +599,9 @@ internal object CommandDispatcher {
                             "Guarded Mind (Psi Warrior Lv 10+)"
                         (dmgType == "cold" || dmgType == "lightning") && classes.any { it.classId == "druid" && it.level >= 10 && it.subclassId?.contains("sea", ignoreCase = true) == true } ->
                             "Stormborn (Circle of the Sea Druid Lv 10+)"
+                        isPhysicalDmg && char.proficiencies?.activeCompanionId?.startsWith("starry-", ignoreCase = true) == true &&
+                            classes.any { it.classId == "druid" && it.level >= 14 && it.subclassId?.contains("stars", ignoreCase = true) == true } ->
+                            "Full of Stars (Circle of the Stars Lv 14+)"
                         fiendResChoice != null && dmgType == fiendResChoice ->
                             "Fiendish Resilience (${fiendResChoice.replaceFirstChar { it.uppercase() }} Resistance)"
                         else -> null
@@ -698,6 +706,20 @@ internal object CommandDispatcher {
                 var addedDeathFailures = 0
                 var droppedToZero = false
 
+                // Oath of the Ancients Paladin Lv 15+ Undying Sentinel (Drop to min(hpMax, 3 × Paladin Lv) instead of 0 HP, 1/LR; blocked by Massive Damage)
+                val ancientsPaladin15 = char.classes?.find {
+                    it.classId.equals("paladin", ignoreCase = true) && it.level >= 15 && (it.subclassId?.contains("ancients", ignoreCase = true) == true)
+                }
+                val undyingUsed = (char.usedSpellSlots?.slots?.get("free:undying-sentinel") ?: 0) > 0
+                var undyingTriggered = false
+                if (!massiveDamageDeath && newHp == 0 && prevHp > 0 && ancientsPaladin15 != null && !undyingUsed) {
+                    newHp = min(char.hpMax, ancientsPaladin15.level * 3).coerceAtLeast(1)
+                    undyingTriggered = true
+                    val updatedSlots = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
+                    updatedSlots["free:undying-sentinel"] = 1
+                    char = char.copy(usedSpellSlots = SpellSlotMap(updatedSlots))
+                }
+
                 // Orc / Half-Orc Relentless Endurance (Drop to 1 HP instead of 0 HP once per Long Rest; blocked by Massive Damage Instant Death per 2024 PHB p. 195)
                 val hasRelentlessEndurance = char.raceId.contains("orc", ignoreCase = true) ||
                     (char.traits?.any { it.id.contains("relentless-endurance", ignoreCase = true) } == true)
@@ -759,6 +781,7 @@ internal object CommandDispatcher {
                         }
                         add("Fire Shield: Melee attacker within 5 ft. takes 2d8 ${if (isChill) "Cold" else "Fire"} damage!")
                     }
+                    if (undyingTriggered) add("Undying Sentinel Triggered ($newHp HP instead of 0)!")
                     if (relentlessTriggered) add("Relentless Endurance Triggered (1 HP instead of 0)!")
                     if (massiveDamageDeath) add("MASSIVE DAMAGE — INSTANT DEATH (3/3 Death Save Failures)!")
                     if (addedDeathFailures > 0) add("Damage at 0 HP: +$addedDeathFailures Death Save Failure(s) (${char.deathSaveFailure}/3)!")
@@ -1240,9 +1263,10 @@ internal object CommandDispatcher {
                             newTempHp = max(char.tempHp, pbGrant)
                             extraEffectSummary = "Dashed & gained $pbGrant Temp HP (now $newTempHp Temp HP) • $extraEffectSummary"
                         }
-                        "arcane-recovery" -> {
-                            val wizLvl = char.classes?.find { it.classId == "wizard" }?.level ?: char.level
-                            var budget = ceil(wizLvl / 2.0).toInt().coerceAtLeast(1)
+                        "arcane-recovery", "natural-recovery" -> {
+                            val recoveryClassId = if (resId == "natural-recovery") "druid" else "wizard"
+                            val recLvl = char.classes?.find { it.classId.equals(recoveryClassId, ignoreCase = true) }?.level ?: char.level
+                            var budget = ceil(recLvl / 2.0).toInt().coerceAtLeast(1)
                             val slotsMap = (char.usedSpellSlots?.slots ?: emptyMap()).toMutableMap()
                             val recoveredLevels = mutableListOf<Int>()
                             for (lvl in 5 downTo 1) {
@@ -1497,6 +1521,21 @@ internal object CommandDispatcher {
                                 summary = "Healing Light (${spendAmount}d6): Rolled ${hlOutcome.detailedFormula} → Restored +$healed HP ($newHp/${char.hpMax} HP)"
                             )
                             extraEffectSummary = "Rolled ${spendAmount}d6 → Restored +$healed HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
+                        }
+                        "warrior-of-the-gods" -> {
+                            val wgOutcome = RollResolver.executeRoll(
+                                preSheet,
+                                RollRequest(rollType = "custom_dice", targetId = "${spendAmount}d12", diceMode = "SIMULATED")
+                            )
+                            val healed = max(1, wgOutcome.totalDamage)
+                            newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
+                            rollOutcome = wgOutcome.copy(
+                                title = "Warrior of the Gods (${spendAmount}d12)",
+                                totalDamage = 0,
+                                totalHealing = healed,
+                                summary = "Warrior of the Gods (${spendAmount}d12): Rolled ${wgOutcome.detailedFormula} → Restored +$healed HP ($newHp/${char.hpMax} HP)"
+                            )
+                            extraEffectSummary = "Rolled ${spendAmount}d12 → Restored +$healed HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
                         }
                     }
 
