@@ -634,6 +634,100 @@ object GameEngine {
                     )
                 )
             }
+            // 2024 PHB Open Hand Monk Lv 6+: Wholeness of Body (WIS mod / Long Rest)
+            if (cls.classId.equals("monk", ignoreCase = true) && cls.level >= 6 &&
+                cls.subclassId?.contains("openhand", ignoreCase = true) == true &&
+                addedResourceIds.add("wholeness-of-body")
+            ) {
+                val maxUses = max(1, effModMap["wis"] ?: 0)
+                val used = existingResourceUsage["wholeness-of-body"]?.usedUses ?: 0
+                trackedResources.add(
+                    TrackedResource(
+                        resource = RuleResource(
+                            id = "wholeness-of-body",
+                            classId = "monk",
+                            subclassId = cls.subclassId,
+                            name = "Wholeness of Body",
+                            description = "2024 PHB: Bonus Action heal for 1 Martial Arts Die + WIS modifier (WIS mod/Long Rest).",
+                            maxFormula = "wis_mod",
+                            rechargeOn = "long",
+                            unlockLevel = 6
+                        ),
+                        used = used,
+                        max = maxUses
+                    )
+                )
+            }
+            // 2024 PHB Clockwork Sorcerer Lv 3+: Restore Balance (PB / Long Rest)
+            if (cls.classId.equals("sorcerer", ignoreCase = true) && cls.level >= 3 &&
+                cls.subclassId?.contains("clockwork", ignoreCase = true) == true &&
+                addedResourceIds.add("restore-balance")
+            ) {
+                val used = existingResourceUsage["restore-balance"]?.usedUses ?: 0
+                trackedResources.add(
+                    TrackedResource(
+                        resource = RuleResource(
+                            id = "restore-balance",
+                            classId = "sorcerer",
+                            subclassId = cls.subclassId,
+                            name = "Restore Balance",
+                            description = "2024 PHB: Reaction to prevent a creature within 60 ft. from having Advantage or Disadvantage on a d20 Test (PB/Long Rest).",
+                            maxFormula = "proficiency",
+                            rechargeOn = "long",
+                            unlockLevel = 3
+                        ),
+                        used = used,
+                        max = pb
+                    )
+                )
+            }
+            // 2024 PHB Fiend Warlock Lv 6+: Dark One's Own Luck (CHA mod / Long Rest)
+            if (cls.classId.equals("warlock", ignoreCase = true) && cls.level >= 6 &&
+                cls.subclassId?.contains("fiend", ignoreCase = true) == true &&
+                addedResourceIds.add("dark-ones-own-luck")
+            ) {
+                val maxUses = max(1, effModMap["cha"] ?: 0)
+                val used = existingResourceUsage["dark-ones-own-luck"]?.usedUses ?: 0
+                trackedResources.add(
+                    TrackedResource(
+                        resource = RuleResource(
+                            id = "dark-ones-own-luck",
+                            classId = "warlock",
+                            subclassId = cls.subclassId,
+                            name = "Dark One's Own Luck",
+                            description = "2024 PHB: Add +1d10 to an Ability Check or Saving Throw (CHA mod/Long Rest).",
+                            maxFormula = "cha_mod",
+                            rechargeOn = "long",
+                            unlockLevel = 6
+                        ),
+                        used = used,
+                        max = maxUses
+                    )
+                )
+            }
+            // 2024 PHB Illusionist Wizard Lv 10+: Illusory Self (1/Short Rest Reaction to force an attack to miss)
+            if (cls.classId.equals("wizard", ignoreCase = true) && cls.level >= 10 &&
+                cls.subclassId?.contains("illusion", ignoreCase = true) == true &&
+                addedResourceIds.add("illusory-self")
+            ) {
+                val used = existingResourceUsage["illusory-self"]?.usedUses ?: 0
+                trackedResources.add(
+                    TrackedResource(
+                        resource = RuleResource(
+                            id = "illusory-self",
+                            classId = "wizard",
+                            subclassId = cls.subclassId,
+                            name = "Illusory Self",
+                            description = "2024 PHB: Reaction when hit by an attack to interpose an illusory duplicate and make the attack automatically miss (1/Short Rest, or spend a Lv 2+ spell slot).",
+                            maxFormula = "1",
+                            rechargeOn = "short",
+                            unlockLevel = 10
+                        ),
+                        used = used,
+                        max = 1
+                    )
+                )
+            }
         }
 
         // 11b. Species & Feat Resources (2024 PHB: Dragonborn Breath Weapon, Goliath Giant Ancestry, Orc Adrenaline Rush, Aasimar, Lucky feat)
@@ -703,10 +797,14 @@ object GameEngine {
                 inv.equipped && (inv.item.strengthRequirement ?: 0) > (effScoreMap["str"] ?: 10)
             }
         ) 10 else 0
+        val isGloryPaladin7Plus = char.classes?.any {
+            it.classId.equals("paladin", ignoreCase = true) && it.level >= 7 && (it.subclassId?.contains("glory", ignoreCase = true) == true)
+        } == true
+        val gloryAuraSpeed = if (isGloryPaladin7Plus && !isIncapacitated) 10 else 0
         val rawSpeedBase = if (activeWildShape != null) {
-            ModifierCalculator.calculateStatWithModifiers(activeWildShape.speedFt, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed
+            ModifierCalculator.calculateStatWithModifiers(activeWildShape.speedFt, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed + gloryAuraSpeed
         } else {
-            ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed - heavyArmorStrPenalty
+            ModifierCalculator.calculateStatWithModifiers(baseRaceSpeed, "speed", filteredSpeedSources, speedCtx) + extraMonkSpeed + gloryAuraSpeed - heavyArmorStrPenalty
         }
         val speedMultiplier = (char.activeModifiers ?: emptyArray())
             .filter { it.modifier.type.equals("speed_multiplier", ignoreCase = true) }

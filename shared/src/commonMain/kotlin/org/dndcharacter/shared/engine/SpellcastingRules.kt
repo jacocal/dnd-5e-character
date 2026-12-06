@@ -75,6 +75,10 @@ internal object SpellcastingRules {
                 ) {
                     ensureFixedSpellGranted("hex", "subclass_fixed")
                 }
+                // Illusionist Wizard (Lv 3+): Improved Illusions always grants Minor Illusion (Bonus Action)
+                if (cls.classId.equals("wizard", ignoreCase = true) && cls.level >= 3 && cls.subclassId!!.contains("illusion", ignoreCase = true)) {
+                    ensureFixedSpellGranted("minor-illusion", "subclass_fixed")
+                }
             }
         }
 
@@ -169,6 +173,15 @@ internal object SpellcastingRules {
         // Paladin Lv 5+ (2024 PHB): Faithful Steed always prepares Find Steed + 1/LR Free Cast
         if (char.classes?.any { it.classId.equals("paladin", ignoreCase = true) && it.level >= 5 } == true) {
             ensureBoundChoiceSpell("find-steed", "class:paladin:steed:find-steed")
+        }
+        // Illusionist Wizard Lv 6+ (2024 PHB): Phantasmal Creatures always prepares Summon Beast & Summon Fey + 1/LR Free Cast each!
+        if (char.classes?.any {
+                it.classId.equals("wizard", ignoreCase = true) && it.level >= 6 &&
+                    (it.subclassId?.contains("illusion", ignoreCase = true) == true)
+            } == true
+        ) {
+            ensureBoundChoiceSpell("summon-beast", "subclass:wizard-illusionist:phantasmal-creatures:summon-beast")
+            ensureBoundChoiceSpell("summon-fey", "subclass:wizard-illusionist:phantasmal-creatures:summon-fey")
         }
         // Rogue Arcane Trickster Lv 3+ (2024 PHB): Always knows Mage Hand
         if (char.classes?.any {
@@ -436,6 +449,30 @@ internal object SpellcastingRules {
                 sourceId = "wizard",
                 sourceName = "Signature Spells (Wizard Lv 20 — Level 3 Spell 2)",
                 spellClassFilter = "wizard",
+                spellLevel = 3,
+                grantsFreeCast = true
+            )
+        }
+        val illusionist6PlusSlot = char.classes?.any {
+            it.classId.equals("wizard", ignoreCase = true) && it.level >= 6 &&
+                (it.subclassId?.contains("illusion", ignoreCase = true) == true)
+        } == true
+        if (illusionist6PlusSlot) {
+            addChoiceSlot(
+                slotId = "subclass:wizard-illusionist:phantasmal-creatures:summon-beast",
+                sourceType = "subclass",
+                sourceId = "wizard-illusionist",
+                sourceName = "Phantasmal Creatures — Summon Beast (1/LR Free Cast)",
+                spellClassFilter = "fixed:summon-beast",
+                spellLevel = 2,
+                grantsFreeCast = true
+            )
+            addChoiceSlot(
+                slotId = "subclass:wizard-illusionist:phantasmal-creatures:summon-fey",
+                sourceType = "subclass",
+                sourceId = "wizard-illusionist",
+                sourceName = "Phantasmal Creatures — Summon Fey (1/LR Free Cast)",
+                spellClassFilter = "fixed:summon-fey",
                 spellLevel = 3,
                 grantsFreeCast = true
             )

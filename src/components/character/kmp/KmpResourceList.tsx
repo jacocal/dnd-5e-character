@@ -185,8 +185,43 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
                         >
                             Step of Wind
                         </Button>
+                        {(state?.character?.classes || []).some(
+                            (c: any) =>
+                                String(c.classId).toLowerCase() === "monk" &&
+                                (c.level ?? 0) >= 3 &&
+                                String(c.subclassId || "").toLowerCase().includes("elements")
+                        ) && (
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={remaining < 1}
+                                className="h-7 text-xs px-2 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
+                                onClick={() => viewModel?.useFocusAction("elemental-attunement")}
+                                title="Elemental Attunement (1 Focus): 15 ft. Unarmed Reach + Elemental Damage + 10-ft. Push/Pull"
+                            >
+                                Elemental Attune
+                            </Button>
+                        )}
                     </>
                 )}
+                {resourceId === "bardic-inspiration" &&
+                    (state?.character?.classes || []).some(
+                        (c: any) =>
+                            String(c.classId).toLowerCase() === "bard" &&
+                            (c.level ?? 0) >= 3 &&
+                            String(c.subclassId || "").toLowerCase().includes("glamour")
+                    ) && (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={remaining < 1}
+                            className="h-7 text-xs px-2 border-pink-500/40 text-pink-700 dark:text-pink-300 hover:bg-pink-500/10"
+                            onClick={() => viewModel?.useMantleOfInspiration()}
+                            title="Mantle of Inspiration (1 Bardic Inspiration): Roll 2× Bardic Die Temp HP & free Reaction movement"
+                        >
+                            Mantle (Temp HP)
+                        </Button>
+                    )}
                 <Button
                     size="sm"
                     className="h-7 text-xs px-3.5 bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm"
@@ -260,6 +295,30 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
                                         title={`Convert 1 Level ${lvl} Spell Slot into +${lvl} Sorcery Points (capped at max ${max})`}
                                     >
                                         Lvl {lvl} → +{lvl} SP
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                        {(state?.character?.classes || []).some(
+                            (c: any) =>
+                                String(c.classId).toLowerCase() === "sorcerer" &&
+                                (c.level ?? 0) >= 6 &&
+                                String(c.subclassId || "").toLowerCase().includes("clockwork")
+                        ) && (
+                            <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
+                                <span className="text-[10px] text-amber-600 dark:text-amber-300 font-semibold mr-1">
+                                    Bastion of Law:
+                                </span>
+                                {[1, 2, 3, 4, 5].map((d) => (
+                                    <button
+                                        key={`bastion-${d}`}
+                                        type="button"
+                                        disabled={remaining < d}
+                                        onClick={() => viewModel?.activateBastionOfLaw(d)}
+                                        className="px-2 py-0.5 rounded text-[10px] font-mono border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-200 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                                        title={`Spend ${d} SP to create a ${d}d8 Bastion of Law damage-reduction ward`}
+                                    >
+                                        {d} SP ({d}d8)
                                     </button>
                                 ))}
                             </div>

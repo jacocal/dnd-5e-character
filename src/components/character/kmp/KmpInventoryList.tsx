@@ -115,6 +115,13 @@ export function KmpInventoryList() {
         return getDisplayName(a).localeCompare(getDisplayName(b));
     });
     const attunedCount = inventory.filter((i: any) => i.isAttuned).length;
+    const isThief13Plus = (state?.character?.classes || []).some(
+        (c: any) =>
+            String(c.classId).toLowerCase() === "rogue" &&
+            (c.level ?? 0) >= 13 &&
+            String(c.subclassId || "").toLowerCase().includes("thief")
+    );
+    const maxAttunements = isThief13Plus ? 4 : 3;
 
     const toggleExpand = (itemId: number) => {
         setExpandedItems(prev => {
@@ -175,9 +182,9 @@ export function KmpInventoryList() {
                         </div>
                         <span className={cn(
                             "text-sm font-bold",
-                            attunedCount >= 3 ? "text-red-600 dark:text-red-400" : "text-purple-600 dark:text-purple-400"
+                            attunedCount >= maxAttunements ? "text-red-600 dark:text-red-400" : "text-purple-600 dark:text-purple-400"
                         )}>
-                            {attunedCount}/3
+                            {attunedCount}/{maxAttunements}
                         </span>
                     </div>
                 </div>
@@ -345,16 +352,16 @@ export function KmpInventoryList() {
                                                             }
                                                             viewModel?.updateCharacterItemState(entry.instanceId, null, !isAttuned, null, null);
                                                         }}
-                                                        disabled={(!isAttuned && attunedCount >= 3) || (isAttuned && isCursedKnown)}
+                                                        disabled={(!isAttuned && attunedCount >= maxAttunements) || (isAttuned && isCursedKnown)}
                                                         className={cn(
                                                             "text-[10px] p-1.5 rounded-md transition-colors border",
                                                             isAttuned
                                                                 ? "bg-purple-200 text-purple-800 border-purple-300 dark:bg-purple-800 dark:text-purple-200 dark:border-purple-700"
-                                                                : attunedCount >= 3
+                                                                : attunedCount >= maxAttunements
                                                                     ? "bg-slate-100 text-slate-400 border-slate-200 dark:bg-slate-800 dark:text-slate-500 dark:border-slate-700 cursor-not-allowed opacity-50"
                                                                     : "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700 hover:bg-purple-100 dark:hover:bg-purple-900/50"
                                                         )}
-                                                        title={isAttuned ? "Break attunement" : attunedCount >= 3 ? "Max attunements reached" : "Attune to this item"}
+                                                        title={isAttuned ? "Break attunement" : attunedCount >= maxAttunements ? "Max attunements reached" : "Attune to this item"}
                                                     >
                                                         {isAttuned ? <Link2 className="w-3.5 h-3.5" /> : <Link2Off className="w-3.5 h-3.5" />}
                                                     </button>

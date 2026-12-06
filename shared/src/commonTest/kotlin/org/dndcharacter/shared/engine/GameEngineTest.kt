@@ -3482,4 +3482,257 @@ class GameEngineTest {
         assertTrue(r5Hit.triggeredEffects.any { it.contains("Trip") })
         assertFalse(r5Hit.triggeredEffects.any { it.contains("Poison") })
     }
+
+    @Test
+    fun testBatch5AllSubclassSignatureMechanics() {
+        val barbClass = RuleClass(id = "barbarian", name = "Barbarian", hitDie = 12, savingThrows = arrayOf("STR", "CON"))
+        val monkClass = RuleClass(id = "monk", name = "Monk", hitDie = 8, savingThrows = arrayOf("STR", "DEX"))
+        val palClass = RuleClass(id = "paladin", name = "Paladin", hitDie = 10, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "CHA", spellcastingType = "half")
+        val rogueClass = RuleClass(id = "rogue", name = "Rogue", hitDie = 8, savingThrows = arrayOf("DEX", "INT"))
+        val sorcClass = RuleClass(id = "sorcerer", name = "Sorcerer", hitDie = 6, savingThrows = arrayOf("CON", "CHA"), spellcastingAbility = "CHA", spellcastingType = "full")
+        val warlockClass = RuleClass(id = "warlock", name = "Warlock", hitDie = 8, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "CHA", spellcastingType = "pact")
+        val wizClass = RuleClass(id = "wizard", name = "Wizard", hitDie = 6, savingThrows = arrayOf("INT", "WIS"), spellcastingAbility = "INT", spellcastingType = "full")
+        val clerClass = RuleClass(id = "cleric", name = "Cleric", hitDie = 8, savingThrows = arrayOf("WIS", "CHA"), weaponProficiencies = arrayOf("Simple"), spellcastingAbility = "WIS", spellcastingType = "full")
+        val bardClass = RuleClass(id = "bard", name = "Bard", hitDie = 8, savingThrows = arrayOf("DEX", "CHA"), spellcastingAbility = "CHA", spellcastingType = "full")
+
+        val resources = arrayOf(
+            RuleResource(id = "rage", name = "Rage", rechargeOn = "long", maxFormula = "rage", classId = "barbarian", unlockLevel = 1),
+            RuleResource(id = "ki-points", name = "Focus Points", rechargeOn = "short", maxFormula = "level", classId = "monk", unlockLevel = 2),
+            RuleResource(id = "channel-divinity-paladin", name = "Channel Divinity", rechargeOn = "short", maxFormula = "channel_divinity_paladin", classId = "paladin", unlockLevel = 3),
+            RuleResource(id = "channel-divinity-cleric", name = "Channel Divinity", rechargeOn = "short", maxFormula = "channel_divinity_cleric", classId = "cleric", unlockLevel = 2),
+            RuleResource(id = "psionic-energy-dice-rogue", name = "Psionic Energy Dice", rechargeOn = "long", maxFormula = "psionic_energy_dice", classId = "rogue", subclassId = "rogue-soulknife", unlockLevel = 3),
+            RuleResource(id = "sorcery-points", name = "Sorcery Points", rechargeOn = "long", maxFormula = "level", classId = "sorcerer", unlockLevel = 2),
+            RuleResource(id = "steps-of-the-fey", name = "Steps of the Fey", rechargeOn = "long", maxFormula = "cha_mod", classId = "warlock", subclassId = "warlock-archfey", unlockLevel = 3),
+            RuleResource(id = "bardic-inspiration", name = "Bardic Inspiration", rechargeOn = "long", maxFormula = "cha_mod", classId = "bard", unlockLevel = 1)
+        )
+        val shieldSpell = Spell(id = "shield", name = "Shield", level = 1, school = "Abjuration", classes = arrayOf("wizard"), mechanics = SpellMechanics(actionType = "buff"))
+        val phantasmalForce = Spell(id = "phantasmal-force", name = "Phantasmal Force", level = 2, school = "Illusion", range = "60 feet", classes = arrayOf("wizard"), mechanics = SpellMechanics(actionType = "save", saveAbility = "INT", damage = arrayOf(SpellDamagePart("2d8", "psychic"))))
+        val minorIllusion = Spell(id = "minor-illusion", name = "Minor Illusion", level = 0, school = "Illusion", castingTime = "1 Action", range = "30 feet", classes = arrayOf("wizard"), mechanics = SpellMechanics(actionType = "utility"))
+        val summonBeast = Spell(id = "summon-beast", name = "Summon Beast", level = 2, school = "Conjuration", range = "90 feet", isConcentration = true, classes = arrayOf("druid", "ranger"), mechanics = SpellMechanics(actionType = "utility"))
+        val summonFey = Spell(id = "summon-fey", name = "Summon Fey", level = 3, school = "Conjuration", range = "90 feet", isConcentration = true, classes = arrayOf("druid", "ranger", "warlock", "wizard"), mechanics = SpellMechanics(actionType = "utility"))
+        val magicRing1 = Item(id = "ring-1", name = "Ring 1", type = "Ring", category = "wondrous", requiresAttunement = true)
+        val magicRing2 = Item(id = "ring-2", name = "Ring 2", type = "Ring", category = "wondrous", requiresAttunement = true)
+        val magicRing3 = Item(id = "ring-3", name = "Ring 3", type = "Ring", category = "wondrous", requiresAttunement = true)
+        val magicRing4 = Item(id = "ring-4", name = "Ring 4", type = "Ring", category = "wondrous", requiresAttunement = true)
+        val mace = Item(id = "mace", name = "Mace", type = "Simple Melee Weapon", category = "weapon", damageDice = "1d6", damageType = "bludgeoning")
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(barbClass, monkClass, palClass, rogueClass, sorcClass, warlockClass, wizClass, clerClass, bardClass),
+            resources = resources,
+            items = arrayOf(magicRing1, magicRing2, magicRing3, magicRing4, mace),
+            spells = arrayOf(shieldSpell, phantasmalForce, minorIllusion, summonBeast, summonFey)
+        )
+
+        // 1. Wild Heart (Bear) halves Fire while Raging, does NOT halve Psychic; World Tree grants Barbarian Level Temp HP on Rage!
+        val wildHeart = Character(
+            id = 801, name = "Karlach", raceId = "human", level = 5, str = 18, con = 14, hpCurrent = 45, hpMax = 55,
+            classes = arrayOf(CharacterClass(characterId = 801, classId = "barbarian", subclassId = "barbarian-wildheart", level = 5, hitDie = 12)),
+            conditions = arrayOf(CharacterCondition(id = 1, characterId = 801, conditionId = "raging", conditionName = "Raging"))
+        )
+        val fireHit = GameEngine.dispatch(wildHeart, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "fire"))
+        assertEquals(35, fireHit.character.hpCurrent) // 20 halved to 10!
+        val psyHit = GameEngine.dispatch(wildHeart, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "psychic"))
+        assertEquals(25, psyHit.character.hpCurrent) // Full 20!
+
+        val worldTree = Character(
+            id = 802, name = "Yggdrasil", raceId = "human", level = 6, str = 18, con = 14, hpCurrent = 60, hpMax = 60,
+            classes = arrayOf(CharacterClass(characterId = 802, classId = "barbarian", subclassId = "barbarian-worldtree", level = 6, hitDie = 12))
+        )
+        val wtRage = GameEngine.dispatch(worldTree, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "rage"))
+        assertEquals(6, wtRage.character.tempHp) // Temp HP = Barbarian Level (6)!
+        assertTrue(wtRage.sheet.actions.any { it.id == "world-tree-vitality" })
+
+        // 2. Monks: Open Hand (Technique + Wholeness of Body heal), Shadow (+60 ft. Darkvision), Elements (15 ft. reach + element cycle)
+        val ohMonk = Character(
+            id = 803, name = "Lee", raceId = "human", level = 6, dex = 18, wis = 16, con = 14, hpCurrent = 20, hpMax = 51,
+            classes = arrayOf(CharacterClass(characterId = 803, classId = "monk", subclassId = "monk-openhand", level = 6, hitDie = 8))
+        )
+        val ohFlurry = GameEngine.dispatch(
+            ohMonk, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "weapon_attack", targetId = "monk-flurry-of-blows", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(15, 15), physicalDamageRolls = arrayOf(5, 5)))
+        )
+        assertTrue(ohFlurry.lastRollOutcome?.triggeredEffects?.any { it.contains("Open Hand Technique") } == true)
+        val ohHeal = GameEngine.dispatch(ohMonk, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "wholeness-of-body"))
+        assertTrue((ohHeal.lastRollOutcome?.totalHealing ?: 0) in 4..11) // 1d8 + 3 WIS
+        assertEquals(20 + (ohHeal.lastRollOutcome?.totalHealing ?: 0), ohHeal.character.hpCurrent)
+
+        val shadowMonk = ohMonk.copy(id = 804, classes = arrayOf(CharacterClass(characterId = 804, classId = "monk", subclassId = "monk-shadow", level = 6, hitDie = 8)))
+        assertEquals(60, GameEngine.resolve(shadowMonk, catalog).combatStats.darkvision)
+
+        val elemMonk = ohMonk.copy(id = 805, classes = arrayOf(CharacterClass(characterId = 805, classId = "monk", subclassId = "monk-elements", level = 6, hitDie = 8)))
+        val elemOn = GameEngine.dispatch(elemMonk, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "ki-points", textValue = "elemental-attunement"))
+        val elemUnarmed = elemOn.sheet.actions.first { it.id == "unarmed-strike" }
+        assertEquals("15 ft.", elemUnarmed.range)
+        assertEquals("fire", elemUnarmed.damageType)
+        val elemCold = GameEngine.dispatch(elemOn.character, catalog, GameCommandPayload(type = "SWITCH_EFFECT_VARIANT", targetId = "elemental-attunement", textValue = "cold"))
+        assertEquals("cold", elemCold.sheet.actions.first { it.id == "unarmed-strike" }.damageType)
+
+        // 3. Paladins: Ancients Lv 7 Aura of Warding (halves Radiant/Necrotic/Psychic) & Glory Lv 7 (+10 ft. Speed & Inspiring Smite)
+        val ancientsPal = Character(
+            id = 806, name = "Sylvanus", raceId = "human", level = 7, str = 16, cha = 16, con = 14, hpCurrent = 60, hpMax = 66,
+            classes = arrayOf(CharacterClass(characterId = 806, classId = "paladin", subclassId = "paladin-ancients", level = 7, hitDie = 10))
+        )
+        val radHit = GameEngine.dispatch(ancientsPal, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "radiant"))
+        assertEquals(50, radHit.character.hpCurrent) // Halved to 10!
+
+        val gloryPal = ancientsPal.copy(id = 807, classes = arrayOf(CharacterClass(characterId = 807, classId = "paladin", subclassId = "paladin-glory", level = 7, hitDie = 10)))
+        assertEquals(40, GameEngine.resolve(gloryPal, catalog).combatStats.speed) // 30 + 10 Aura of Alacrity!
+        val gloryCd = GameEngine.dispatch(gloryPal, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "channel-divinity-paladin"))
+        assertTrue(gloryCd.character.tempHp in 9..23) // 2d8 + 7
+
+        // 4. Rogues: Soulknife Psychic Blades + Psi-Bolstered Knack; Thief Lv 13 4th Attunement Slot!
+        val soulknife = Character(
+            id = 808, name = "Psylocke", raceId = "human", level = 5, dex = 18, con = 14, hpCurrent = 38, hpMax = 38,
+            classes = arrayOf(CharacterClass(characterId = 808, classId = "rogue", subclassId = "rogue-soulknife", level = 5, hitDie = 8))
+        )
+        val skSheet = GameEngine.resolve(soulknife, catalog)
+        assertTrue(skSheet.actions.any { it.id == "soulknife-psychic-blade" && it.baseDamageDice == "1d6" && it.damageType == "psychic" })
+        assertTrue(skSheet.actions.any { it.id == "soulknife-psychic-blade:offhand" && it.baseDamageDice == "1d4" })
+        assertTrue(skSheet.availableRiders.any { it.id == "rider-psi-bolstered-knack" && it.dice == "1d8" })
+
+        val thief13 = Character(
+            id = 809, name = "Garrett", raceId = "human", level = 13, dex = 20, con = 14, hpCurrent = 90, hpMax = 90,
+            classes = arrayOf(CharacterClass(characterId = 809, classId = "rogue", subclassId = "rogue-thief", level = 13, hitDie = 8)),
+            inventory = arrayOf(
+                CharacterInventoryItem(id = 1, characterId = 809, itemId = "ring-1", isAttuned = true, item = magicRing1),
+                CharacterInventoryItem(id = 2, characterId = 809, itemId = "ring-2", isAttuned = true, item = magicRing2),
+                CharacterInventoryItem(id = 3, characterId = 809, itemId = "ring-3", isAttuned = true, item = magicRing3),
+                CharacterInventoryItem(id = 4, characterId = 809, itemId = "ring-4", isAttuned = false, item = magicRing4)
+            )
+        )
+        val attune4 = GameEngine.dispatch(thief13, catalog, GameCommandPayload(type = "UPDATE_ITEM_STATE", intValue = 4, boolValue2 = true))
+        assertEquals(4, attune4.character.inventory?.count { it.isAttuned }) // 4/4 allowed for Thief Lv 13+!
+
+        // 5. Clockwork Sorcerer (Bastion of Law 3 SP -> 3d8 ward), Archfey (Steps of the Fey 1d10 Temp HP), Fiend (Dark One's Blessing & Luck)
+        val clockwork = Character(
+            id = 810, name = "Mechanus", raceId = "human", level = 6, cha = 18, con = 14, hpCurrent = 38, hpMax = 38,
+            classes = arrayOf(CharacterClass(characterId = 810, classId = "sorcerer", subclassId = "sorcerer-clockwork", level = 6, hitDie = 6))
+        )
+        val bastionOn = GameEngine.dispatch(clockwork, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "sorcery-points", amount = 3, textValue = "bastion-of-law"))
+        assertEquals(3, bastionOn.sheet.trackedResources.first { it.resource.id == "sorcery-points" }.used)
+        assertTrue(bastionOn.sheet.actions.any { it.id == "clockwork-bastion-roll" && it.baseDamageDice == "3d8" })
+        val bastionRoll = GameEngine.dispatch(
+            bastionOn.character, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "clockwork-bastion-roll", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(5, 6, 7)))
+        )
+        assertEquals(18, bastionRoll.lastRollOutcome?.totalDamage)
+        assertFalse(bastionRoll.character.activeModifiers?.any { it.sourceId == "bastion-of-law" } == true)
+
+        val archfey = Character(
+            id = 811, name = "Titania", raceId = "human", level = 5, cha = 18, con = 14, hpCurrent = 38, hpMax = 38,
+            classes = arrayOf(CharacterClass(characterId = 811, classId = "warlock", subclassId = "warlock-archfey", level = 5, hitDie = 8))
+        )
+        val feyStep = GameEngine.dispatch(archfey, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "steps-of-the-fey"))
+        assertTrue(feyStep.character.tempHp in 1..10)
+
+        val fiend = Character(
+            id = 812, name = "Mephisto", raceId = "human", level = 6, cha = 18, con = 14, hpCurrent = 45, hpMax = 45,
+            classes = arrayOf(CharacterClass(characterId = 812, classId = "warlock", subclassId = "warlock-fiend", level = 6, hitDie = 8))
+        )
+        val dob = GameEngine.dispatch(fiend, catalog, GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "fiend-dark-ones-blessing")))
+        assertEquals(10, dob.character.tempHp) // 4 CHA + 6 Warlock Lv
+        val dolSave = GameEngine.dispatch(
+            fiend, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "saving_throw", targetId = "con", selectedRiderIds = arrayOf("rider-dark-ones-own-luck"), diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(10), physicalDamageRolls = arrayOf(8))
+            )
+        )
+        assertEquals(20, dolSave.lastRollOutcome?.totalD20Result) // 10 d20 + 2 CON + 8 Luck
+
+        // 6. Wizards: Abjurer Arcane Ward (absorbs BEFORE Temp HP & HP, recharges on Abjuration), Diviner Portent (rolls on LR & replaces d20!), Illusionist (+60 ft.)
+        val abjurer = Character(
+            id = 813, name = "Aegis", raceId = "human", level = 5, int = 18, con = 14, hpCurrent = 32, hpMax = 32, tempHp = 5,
+            classes = arrayOf(CharacterClass(characterId = 813, classId = "wizard", subclassId = "wizard-abjurer", level = 5, hitDie = 6)),
+            spells = arrayOf(CharacterSpell(characterId = 813, spellId = "shield", prepared = true, spell = shieldSpell))
+        )
+        // Ward max = 2*5 + 4 INT = 14. Take 16 damage -> Ward absorbs 14 (0 left), Temp HP absorbs 2 (3 left), real HP stays 32!
+        val abjHit = GameEngine.dispatch(abjurer, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 16, damageType = "fire"))
+        assertEquals(0, abjHit.character.proficiencies?.arcaneWardHp)
+        assertEquals(3, abjHit.character.tempHp)
+        assertEquals(32, abjHit.character.hpCurrent)
+        // Cast Level 2 Abjuration (Shield upcast Lvl 2) -> Ward recharges +4 HP (0 -> 4)!
+        val abjRecharge = GameEngine.dispatch(
+            abjHit.character, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "shield", slotLevel = 2))
+        )
+        assertEquals(4, abjRecharge.character.proficiencies?.arcaneWardHp)
+
+        val diviner = Character(
+            id = 814, name = "Oracle", raceId = "human", level = 14, int = 18, con = 14, hpCurrent = 80, hpMax = 80,
+            classes = arrayOf(CharacterClass(characterId = 814, classId = "wizard", subclassId = "wizard-diviner", level = 14, hitDie = 6)),
+            proficiencies = CharacterProficiencies(portentDice = arrayOf(19, 3, 12))
+        )
+        val portentRoll = GameEngine.dispatch(
+            diviner, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "skill", targetId = "arcana", portentDieIndex = 0, advantageMode = "DISADVANTAGE")
+            )
+        )
+        assertEquals(19, portentRoll.lastRollOutcome?.chosenD20) // Replaced d20 with 19!
+        assertEquals(2, portentRoll.character.proficiencies?.portentDice?.size) // Consumed index 0 -> [3, 12]
+        val divRest = GameEngine.dispatch(portentRoll.character, catalog, GameCommandPayload(type = "LONG_REST"))
+        assertEquals(3, divRest.character.proficiencies?.portentDice?.size) // Greater Portent Lv 14+ rolls 3 dice on Long Rest!
+
+        val illusionist = Character(
+            id = 815, name = "Mirage", raceId = "human", level = 10, int = 18, con = 14, hpCurrent = 62, hpMax = 62,
+            classes = arrayOf(CharacterClass(characterId = 815, classId = "wizard", subclassId = "wizard-illusionist", level = 10, hitDie = 6)),
+            spells = arrayOf(CharacterSpell(characterId = 815, spellId = "phantasmal-force", prepared = true, spell = phantasmalForce))
+        )
+        val illSheet = GameEngine.resolve(illusionist, catalog)
+        assertEquals("120 ft.", illSheet.actions.first { it.id == "phantasmal-force" }.range)
+        val miAction = illSheet.actions.first { it.id == "minor-illusion" }
+        assertEquals("1 Bonus Action", miAction.castingTime)
+        assertEquals("90 ft.", miAction.range)
+        assertTrue(illSheet.spellGrantSlots.any { it.selectedSpellId == "summon-beast" && it.grantsFreeCastPerLongRest && !it.freeCastUsed })
+        assertTrue(illSheet.spellGrantSlots.any { it.selectedSpellId == "summon-fey" && it.grantsFreeCastPerLongRest && !it.freeCastUsed })
+        assertTrue(illSheet.trackedResources.any { it.resource.id == "illusory-self" && it.max == 1 })
+        val freeBeastCast = GameEngine.dispatch(
+            illusionist, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "summon-beast", useFreeCast = true))
+        )
+        assertEquals(null, freeBeastCast.lastRollOutcome?.consumedSlotLevel) // 0 spell slots spent!
+        assertTrue(freeBeastCast.sheet.spellGrantSlots.first { it.selectedSpellId == "summon-beast" }.freeCastUsed)
+
+        // 7. Clerics & Bards: War Guided Strike (+10), Trickery Invoke Duplicity (Adv), Glamour Mantle (2x Bardic Die), Lore Cutting Words, Dance Bard Unarmed Die
+        val warCleric = Character(
+            id = 816, name = "Ares", raceId = "human", level = 5, str = 16, wis = 16, con = 14, hpCurrent = 38, hpMax = 38,
+            classes = arrayOf(CharacterClass(characterId = 816, classId = "cleric", subclassId = "cleric-war", level = 5, hitDie = 8)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 816, itemId = "mace", equipped = true, item = mace))
+        )
+        val gsAtk = GameEngine.dispatch(
+            warCleric, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "weapon_attack", targetId = "mace", selectedRiderIds = arrayOf("rider-guided-strike"), diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(8), physicalDamageRolls = arrayOf(4))
+            )
+        )
+        assertEquals(24, gsAtk.lastRollOutcome?.totalD20Result) // 8 d20 + 3 STR + 3 PB + 10 Guided Strike!
+        assertEquals(1, gsAtk.sheet.trackedResources.first { it.resource.id == "channel-divinity-cleric" }.used)
+
+        val trickeryCleric = warCleric.copy(id = 817, classes = arrayOf(CharacterClass(characterId = 817, classId = "cleric", subclassId = "cleric-trickery", level = 5, hitDie = 8)))
+        val dupOn = GameEngine.dispatch(trickeryCleric, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "channel-divinity-cleric"))
+        assertTrue(dupOn.sheet.availableRiders.any { it.id == "rider-invoke-duplicity" && it.grantsAdvantage })
+
+        val glamourBard = Character(
+            id = 818, name = "Fey", raceId = "human", level = 5, cha = 18, dex = 16, con = 14, hpCurrent = 38, hpMax = 38,
+            classes = arrayOf(CharacterClass(characterId = 818, classId = "bard", subclassId = "bard-glamour", level = 5, hitDie = 8))
+        )
+        val mantleRes = GameEngine.dispatch(glamourBard, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "bardic-inspiration", textValue = "mantle-of-inspiration"))
+        assertTrue(mantleRes.character.tempHp in 2..16) // 2d8 at Lv 5!
+
+        val loreBard = glamourBard.copy(id = 819, classes = arrayOf(CharacterClass(characterId = 819, classId = "bard", subclassId = "bard-lore", level = 5, hitDie = 8)))
+        val cwRes = GameEngine.dispatch(
+            loreBard, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "bard-cutting-words", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(6)))
+        )
+        assertEquals(6, cwRes.lastRollOutcome?.totalDamage)
+        assertEquals(1, cwRes.sheet.trackedResources.first { it.resource.id == "bardic-inspiration" }.used)
+
+        val danceBard = glamourBard.copy(id = 820, classes = arrayOf(CharacterClass(characterId = 820, classId = "bard", subclassId = "bard-dance", level = 5, hitDie = 8)))
+        val danceUnarmed = GameEngine.resolve(danceBard, catalog).actions.first { it.id == "unarmed-strike" }
+        assertEquals("1d8", danceUnarmed.baseDamageDice)
+        assertEquals("DEX", danceUnarmed.attackAbility)
+    }
 }

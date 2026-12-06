@@ -344,7 +344,12 @@ internal object CombatRules {
         val dvMods = allMods.filter { it.target.equals("darkvision", ignoreCase = true) }
         val maxSet = dvMods.filter { it.type == "set" }.maxOfOrNull { it.value ?: it.valueString?.toIntOrNull() ?: 0 } ?: 0
         val bonus = dvMods.filter { it.type == "bonus" }.sumOf { it.value ?: it.valueString?.toIntOrNull() ?: 0 }
-        return maxSet + bonus
+        val baseDv = maxSet + bonus
+        // 2024 PHB Warrior of Shadow Monk Lv 3+: Shadow Arts grants 60 ft. Darkvision (or +60 ft. if you already have Darkvision)
+        val isShadowMonk3Plus = char.classes?.any {
+            it.classId.equals("monk", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("shadow", ignoreCase = true) == true)
+        } == true
+        return if (isShadowMonk3Plus) baseDv + 60 else baseDv
     }
 
     fun resolveProficiencies(
@@ -771,6 +776,66 @@ internal object CombatRules {
         }
         if (activeChosenFeatureIds.contains("mm-extended")) {
             riders.add(CombatRider("mm-extended", "Metamagic: Extended Spell (1 SP • 2× Dur. + Conc. Adv)", "Class: Sorcerer", appliesTo = "spell_cast", consumesResourceId = "sorcery-points"))
+        }
+        // Batch 5 Subclass Riders: Soulknife Psi-Bolstered Knack, Fiend Dark One's Own Luck, War Cleric Guided Strike, Trickery Cleric Invoke Duplicity
+        val soulknifeCls = char.classes?.find { it.classId.equals("rogue", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("soulknife", ignoreCase = true) == true) }
+        if (soulknifeCls != null) {
+            val psiDie = if (soulknifeCls.level >= 17) "1d12" else if (soulknifeCls.level >= 11) "1d10" else if (soulknifeCls.level >= 5) "1d8" else "1d6"
+            riders.add(
+                CombatRider(
+                    id = "rider-psi-bolstered-knack",
+                    name = "Psi-Bolstered Knack (+$psiDie Skill Check)",
+                    source = "Subclass: Soulknife",
+                    dice = psiDie,
+                    appliesTo = "skill",
+                    consumesResourceId = "psionic-energy-dice-rogue"
+                )
+            )
+        }
+        val fiendWarlock6Plus = char.classes?.any {
+            it.classId.equals("warlock", ignoreCase = true) && it.level >= 6 && (it.subclassId?.contains("fiend", ignoreCase = true) == true)
+        } == true
+        if (fiendWarlock6Plus) {
+            riders.add(
+                CombatRider(
+                    id = "rider-dark-ones-own-luck",
+                    name = "Dark One's Own Luck (+1d10 Check/Save)",
+                    source = "Subclass: Fiend Patron",
+                    dice = "1d10",
+                    appliesTo = "d20_test",
+                    consumesResourceId = "dark-ones-own-luck"
+                )
+            )
+        }
+        val isWarCleric3PlusForRiders = char.classes?.any {
+            it.classId.equals("cleric", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("war", ignoreCase = true) == true)
+        } == true
+        if (isWarCleric3PlusForRiders) {
+            riders.add(
+                CombatRider(
+                    id = "rider-guided-strike",
+                    name = "Guided Strike (+10 To-Hit • Channel Divinity)",
+                    source = "Subclass: War Domain",
+                    formula = "flat_10",
+                    appliesTo = "attack_roll",
+                    consumesResourceId = "channel-divinity-cleric"
+                )
+            )
+        }
+        val isInvokeDuplicityActive = char.activeModifiers?.any {
+            it.sourceId.equals("invoke-duplicity", ignoreCase = true) ||
+                it.modifier.target.equals("invoke_duplicity", ignoreCase = true)
+        } == true
+        if (isInvokeDuplicityActive) {
+            riders.add(
+                CombatRider(
+                    id = "rider-invoke-duplicity",
+                    name = "Invoke Duplicity (Advantage vs Target within 5 ft. of Illusion)",
+                    source = "Subclass: Trickery Domain",
+                    grantsAdvantage = true,
+                    appliesTo = "attack_roll"
+                )
+            )
         }
         val hasGoliathChoice = activeChosenFeatureIds.contains("giant-fire") || activeChosenFeatureIds.contains("giant-frost")
         if (activeChosenFeatureIds.contains("giant-fire")) {
@@ -1271,6 +1336,18 @@ internal object CombatRules {
                             )
                         )
                     }
+                    if (cls.subclassId?.contains("ancients", ignoreCase = true) == true && cls.level >= 7) {
+                        triggers.add(CausalTriggerInfo("subclass-aura-warding", "Class Feature", "Aura of Warding (Ancients Lv 7+)", "Passive Aura (10 ft.)", "You and allies in your aura have Resistance to Necrotic, Psychic, and Radiant damage."))
+                    }
+                    if (cls.subclassId?.contains("glory", ignoreCase = true) == true && cls.level >= 7) {
+                        triggers.add(CausalTriggerInfo("subclass-aura-alacrity", "Class Feature", "Aura of Alacrity (Glory Lv 7+)", "Passive Aura", "Your Speed increases by +10 ft. automatically while not Incapacitated."))
+                    }
+                    if (cls.subclassId?.contains("devotion", ignoreCase = true) == true && cls.level >= 7) {
+                        triggers.add(CausalTriggerInfo("subclass-aura-devotion", "Class Feature", "Aura of Devotion (Devotion Lv 7+)", "Passive Aura (10 ft.)", "You and allies in your aura have Immunity to the Charmed condition."))
+                    }
+                    if (cls.subclassId?.contains("vengeance", ignoreCase = true) == true && cls.level >= 7) {
+                        triggers.add(CausalTriggerInfo("subclass-relentless-avenger", "Class Feature", "Relentless Avenger (Vengeance Lv 7+)", "On Opportunity Attack Hit", "Target's Speed becomes 0 until end of turn, and you can move up to half your Speed without provoking OAs."))
+                    }
                 }
                 "rogue" -> {
                     triggers.add(
@@ -1293,6 +1370,12 @@ internal object CombatRules {
                             )
                         )
                     }
+                    if (cls.subclassId?.contains("thief", ignoreCase = true) == true && cls.level >= 3) {
+                        triggers.add(CausalTriggerInfo("subclass-thief-fast-hands", "Class Feature", "Fast Hands & Second-Story Work (Thief)", "Bonus Action / Climb", "Use Cunning Action for Sleight of Hand or Magic/Utilize actions; gain Climb Speed = Walking Speed."))
+                        if (cls.level >= 13) {
+                            triggers.add(CausalTriggerInfo("subclass-thief-umd", "Class Feature", "Use Magic Device (Thief Lv 13+)", "Attunement & Scrolls", "You can attune to up to 4 magic items simultaneously (4/4 Attunement cap)."))
+                        }
+                    }
                 }
                 "barbarian" -> {
                     val isRaging = (char.activeModifiers?.any { it.sourceId == "rage" } == true)
@@ -1306,6 +1389,18 @@ internal object CombatRules {
                             isActive = isRaging
                         )
                     )
+                    if (cls.subclassId?.contains("wildheart", ignoreCase = true) == true && cls.level >= 3) {
+                        val whPick = activeChosenFeatureIds.find { it.startsWith("wildheart-") } ?: "wildheart-bear"
+                        val whSummary = when (whPick) {
+                            "wildheart-eagle" -> "While Raging, take Disengage and Dash as a single Bonus Action."
+                            "wildheart-wolf" -> "While Raging, allies have Advantage on melee attacks against enemies within 5 ft. of you."
+                            else -> "Bear (2024 PHB): While Raging, Resistance to all damage types except Force, Necrotic, Psychic, and Radiant."
+                        }
+                        triggers.add(CausalTriggerInfo("subclass-wildheart", "Class Feature", "Rage of the Wilds (Wild Heart)", "While Raging", whSummary))
+                    }
+                    if (cls.subclassId?.contains("worldtree", ignoreCase = true) == true && cls.level >= 3) {
+                        triggers.add(CausalTriggerInfo("subclass-worldtree", "Class Feature", "Vitality of the Tree (World Tree)", "On Entering Rage / Start of Turn", "Entering Rage grants ${cls.level} Temp HP; at start of each turn while Raging, grant an ally Temp HP (d6s = Rage Dmg Bonus)."))
+                    }
                 }
                 "fighter" -> {
                     if (cls.subclassId?.contains("champion", ignoreCase = true) == true && cls.level >= 3) {
@@ -1332,6 +1427,40 @@ internal object CombatRules {
                                 effectSummary = "Automatically adds +(2 + Spell Slot Level) bonus HP to any leveled healing spell."
                             )
                         )
+                    }
+                    if (cls.subclassId?.contains("war", ignoreCase = true) == true && cls.level >= 3) {
+                        triggers.add(
+                            CausalTriggerInfo(
+                                id = "subclass-guided-strike",
+                                sourceType = "Class Feature",
+                                sourceName = "Guided Strike (War Domain)",
+                                triggerCondition = "On Missed Attack Roll (Channel Divinity)",
+                                effectSummary = "Spend 1 Channel Divinity to add +10 to an attack roll."
+                            )
+                        )
+                    }
+                }
+                "warlock" -> {
+                    if (cls.subclassId?.contains("archfey", ignoreCase = true) == true && cls.level >= 10) {
+                        triggers.add(CausalTriggerInfo("subclass-beguiling-defenses", "Class Feature", "Beguiling Defenses (Archfey Lv 10+)", "Passive / Reaction", "Immune to the Charmed condition; can turn charm attempts back on the caster."))
+                    }
+                }
+                "wizard" -> {
+                    if (cls.subclassId?.contains("abjurer", ignoreCase = true) == true && cls.level >= 3) {
+                        val intModTr = floor((char.int - 10) / 2.0).toInt()
+                        val wardMax = (cls.level * 2) + max(0, intModTr)
+                        val curWard = (char.proficiencies?.arcaneWardHp ?: wardMax).coerceIn(0, wardMax)
+                        triggers.add(CausalTriggerInfo("subclass-arcane-ward", "Class Feature", "Arcane Ward (Abjurer)", "When Taking Damage / Casting Abjuration", "Ward ($curWard/$wardMax HP) absorbs incoming damage before Temp HP/HP and recharges +2×Slot Level on leveled Abjuration casts."))
+                    }
+                    if (cls.subclassId?.contains("diviner", ignoreCase = true) == true && cls.level >= 3) {
+                        val pDice = char.proficiencies?.portentDice ?: emptyArray()
+                        val diceStr = if (pDice.isNotEmpty()) "[${pDice.joinToString(", ")}]" else "None (Roll on Long Rest)"
+                        triggers.add(CausalTriggerInfo("subclass-portent", "Class Feature", "Portent (Diviner)", "Replace Any d20 Roll", "Stored Portent Dice: $diceStr. Select in Roll Composer to replace any d20 test."))
+                    }
+                    if (cls.subclassId?.contains("illusion", ignoreCase = true) == true && cls.level >= 3) {
+                        val lv6Note = if (cls.level >= 6) " Lv 6 Phantasmal Creatures: Summon Beast & Summon Fey always prepared (1/LR Free Cast each)." else ""
+                        val lv10Note = if (cls.level >= 10) " Lv 10 Illusory Self: 1/SR Reaction to turn a hit into a miss." else ""
+                        triggers.add(CausalTriggerInfo("subclass-improved-illusions", "Class Feature", "Improved Illusions (Illusionist)", "On Illusion Spells", "No Verbal components on Illusion spells, +60 ft. range on Illusion spells (10+ ft.), and Bonus Action Minor Illusion.$lv6Note$lv10Note"))
                     }
                 }
             }
@@ -2037,15 +2166,88 @@ internal object CombatRules {
             }
         }
 
-        // 2. Always include Unarmed Strike (Monk Martial Arts gated on no armor & no shield; take highest of Monk vs Unarmed Fighting!)
+        // 1f. Soulknife Rogue (Lv 3+) Psychic Blades (1d6 Psychic Finesse/Thrown 60 ft. Vex + 1d4 Bonus Action Offhand)
+        val isSoulknife3Plus = char.classes?.any {
+            it.classId.equals("rogue", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("soulknife", ignoreCase = true) == true)
+        } == true
+        if (isSoulknife3Plus) {
+            val pbAbil = if (dexMod >= strMod) "DEX" else "STR"
+            val pbAbilMod = if (pbAbil == "DEX") dexMod else strMod
+            val pbToHit = pbAbilMod + pb - exhPenalty
+            val pbRiders = availableRiders.filter { r ->
+                r.appliesTo in listOf("damage", "weapon_damage", "melee_damage", "finesse_or_ranged_damage", "attack_damage", "attack_roll", "attack_and_save", "d20_test")
+            }.toTypedArray()
+            actions.add(
+                ResolvedAttackAction(
+                    id = "soulknife-psychic-blade",
+                    name = "Psychic Blade",
+                    actionCategory = "weapon",
+                    castingTime = "1 Action",
+                    range = "5 ft. / 60 ft. Thrown",
+                    isProficient = true,
+                    attackAbility = pbAbil,
+                    toHitBonus = pbToHit,
+                    baseDamageDice = "1d6",
+                    damageBonus = pbAbilMod,
+                    damageType = "psychic",
+                    weaponMastery = "Vex",
+                    properties = arrayOf("Finesse", "Thrown"),
+                    eligibleRiders = pbRiders,
+                    activeTriggers = arrayOf("Subclass: Soulknife (Psionic Energy Blade • Vex Mastery • Leaves no mark)"),
+                    breakdown = "Hit: $pbAbil (${if (pbAbilMod >= 0) "+$pbAbilMod" else "$pbAbilMod"}) + PB (+$pb) • Dmg: 1d6 + $pbAbil Psychic"
+                )
+            )
+            actions.add(
+                ResolvedAttackAction(
+                    id = "soulknife-psychic-blade:offhand",
+                    name = "Psychic Blade (Bonus Strike)",
+                    actionCategory = "weapon",
+                    castingTime = "1 Bonus Action",
+                    range = "5 ft. / 60 ft. Thrown",
+                    isProficient = true,
+                    attackAbility = pbAbil,
+                    toHitBonus = pbToHit,
+                    baseDamageDice = "1d4",
+                    damageBonus = pbAbilMod,
+                    damageType = "psychic",
+                    weaponMastery = "Vex",
+                    properties = arrayOf("Finesse", "Thrown"),
+                    eligibleRiders = pbRiders,
+                    activeTriggers = arrayOf("Subclass: Soulknife (Bonus Action 1d4 + $pbAbil Psychic Blade after attacking with Psychic Blade)"),
+                    breakdown = "Bonus Hit: $pbAbil (${if (pbAbilMod >= 0) "+$pbAbilMod" else "$pbAbilMod"}) + PB (+$pb) • Dmg: 1d4 + $pbAbil Psychic"
+                )
+            )
+        }
+
+        // 2. Always include Unarmed Strike (Monk Martial Arts, Elements Monk Attunement, Dance Bard Dazzling Footwork, Unarmed Fighting!)
         val hasTavernBrawler = char.feats?.any { it.id == "tavern-brawler" } == true
-        val unarmedAbil = if (isMonkMartialArtsActive && dexMod > strMod) "DEX" else "STR"
+        val danceBardCls = char.classes?.find {
+            it.classId.equals("bard", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("dance", ignoreCase = true) == true)
+        }
+        val danceBardDieSides = if (danceBardCls != null) {
+            when {
+                danceBardCls.level >= 15 -> 12
+                danceBardCls.level >= 10 -> 10
+                danceBardCls.level >= 5 -> 8
+                else -> 6
+            }
+        } else 0
+        val elemAttuneMod = char.activeModifiers?.find {
+            it.sourceId.equals("elemental-attunement", ignoreCase = true) ||
+                it.modifier.target.equals("elemental_attunement", ignoreCase = true)
+        }
+        val elemAttuneType = elemAttuneMod?.modifier?.valueString?.lowercase()
+        val unarmedRange = if (elemAttuneMod != null) "15 ft." else "5 ft."
+        val unarmedDmgType = elemAttuneType ?: "bludgeoning"
+
+        val unarmedAbil = if ((isMonkMartialArtsActive || danceBardCls != null) && dexMod > strMod) "DEX" else "STR"
         val unarmedMod = if (unarmedAbil == "DEX") dexMod else strMod
         val unarmedFightingDieSides = if (hasUnarmedFightingStyle) {
             if (equippedWeapons.isEmpty() && !conditionContext.isWieldingShield) 8 else 6
         } else 0
         val bestUnarmedSides = maxOf(
             if (isMonkMartialArtsActive) monkMartialArtsDieSides else 0,
+            danceBardDieSides,
             unarmedFightingDieSides,
             if (hasTavernBrawler) 4 else 0,
             1
@@ -2071,6 +2273,11 @@ internal object CombatRules {
         )
         val unarmedTriggers = buildList {
             if (isMonkMartialArtsActive) add("Feature: Martial Arts ($unarmedDice)")
+            if (danceBardCls != null) add("Subclass: College of Dance — Dazzling Footwork (1d$danceBardDieSides + DEX)")
+            if (elemAttuneMod != null) {
+                val eLbl = unarmedDmgType.replaceFirstChar { it.uppercase() }
+                add("Elemental Attunement: 15 ft. Reach, $eLbl Dmg, STR Save DC ${8 + pb + wisMod} or Push/Pull 10 ft.")
+            }
             if (unarmedRageApplied) add("Rage Active (+$rageBonusValue STR Dmg)")
             if (hasTavernBrawler) add("Feat: Tavern Brawler (1d4 + Reroll 1s)")
             if (paladinLvl >= 11) add("Feature: Radiant Strikes (+1d8 Radiant)")
@@ -2080,16 +2287,16 @@ internal object CombatRules {
         actions.add(
             ResolvedAttackAction(
                 id = "unarmed-strike",
-                name = "Unarmed Strike",
+                name = if (elemAttuneMod != null) "Unarmed Strike (${unarmedDmgType.replaceFirstChar { it.uppercase() }})" else "Unarmed Strike",
                 actionCategory = "unarmed",
                 castingTime = "1 Action",
-                range = "5 ft.",
+                range = unarmedRange,
                 isProficient = true,
                 attackAbility = unarmedAbil,
                 toHitBonus = unarmedMod + pb + unarmedGlobalHit - exhPenalty,
                 baseDamageDice = unarmedDice,
                 damageBonus = unarmedMod + unarmedGlobalDmg,
-                damageType = "bludgeoning",
+                damageType = unarmedDmgType,
                 eligibleRiders = availableRiders.filter {
                     if (it.id == "rider-rage" && unarmedRageApplied) return@filter false
                     it.appliesTo in listOf("damage", "melee_damage", "attack_damage", "attack_roll", "attack_and_save")
@@ -2105,13 +2312,13 @@ internal object CombatRules {
                     name = "Unarmed Strike (Martial Arts)",
                     actionCategory = "unarmed",
                     castingTime = "1 Bonus Action",
-                    range = "5 ft.",
+                    range = unarmedRange,
                     isProficient = true,
                     attackAbility = unarmedAbil,
                     toHitBonus = unarmedMod + pb + unarmedGlobalHit - exhPenalty,
                     baseDamageDice = unarmedDice,
                     damageBonus = unarmedMod + unarmedGlobalDmg,
-                    damageType = "bludgeoning",
+                    damageType = unarmedDmgType,
                     eligibleRiders = availableRiders.filter {
                         if (it.id == "rider-rage" && unarmedRageApplied) return@filter false
                         it.appliesTo in listOf("damage", "melee_damage", "attack_damage", "attack_roll", "attack_and_save")
@@ -2129,13 +2336,13 @@ internal object CombatRules {
                         name = "Flurry of Blows ($flurryStrikes Strikes • 1 Focus)",
                         actionCategory = "unarmed",
                         castingTime = "1 Bonus Action",
-                        range = "5 ft.",
+                        range = unarmedRange,
                         isProficient = true,
                         attackAbility = unarmedAbil,
                         toHitBonus = unarmedMod + pb + unarmedGlobalHit - exhPenalty,
                         baseDamageDice = unarmedDice,
                         damageBonus = unarmedMod + unarmedGlobalDmg,
-                        damageType = "bludgeoning",
+                        damageType = unarmedDmgType,
                         eligibleRiders = availableRiders.filter {
                             if (it.id == "rider-rage" && unarmedRageApplied) return@filter false
                             it.appliesTo in listOf("damage", "melee_damage", "attack_damage", "attack_roll", "attack_and_save")
@@ -2337,14 +2544,26 @@ internal object CombatRules {
                 val starMapFreeAvail = isStarsDruid3Plus && sp.id.equals("guiding-bolt", ignoreCase = true) && starMapUsed < starMapMax
                 val freeCastAvail = (grantSlot != null && grantSlot.grantsFreeCastPerLongRest && !grantSlot.freeCastUsed) || starMapFreeAvail
 
-                // 2024 PHB Spell Sniper: +60 ft. range on attack spells with range >= 10 ft.
-                val effectiveSpellRange = if (actType == "attack" && hasSpellSniper) {
+                // 2024 PHB Spell Sniper (+60 ft. on attack spells >= 10 ft.) & Illusionist Improved Illusions (+60 ft. on Illusion spells)
+                val isIllusionist3Plus = wizardLvl >= 3 && wizardCls?.subclassId?.contains("illusion", ignoreCase = true) == true
+                val isPhantasmalSummon = isIllusionist3Plus && wizardLvl >= 6 && sp.id.lowercase() in setOf("summon-beast", "summon-fey")
+                val isIllusionSpellEffective = sp.school.equals("Illusion", ignoreCase = true) || isPhantasmalSummon
+                val illusionBonusFt = if (isIllusionist3Plus && isIllusionSpellEffective) 60 else 0
+                val sniperBonusFt = if (actType == "attack" && hasSpellSniper) 60 else 0
+                val totalBonusRangeFt = illusionBonusFt + sniperBonusFt
+                val effectiveSpellRange = if (totalBonusRangeFt > 0) {
                     val m = Regex("""^(\d+)\s*(ft\.?|feet)""", RegexOption.IGNORE_CASE).find(sp.range.trim())
                     val baseFt = m?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    if (baseFt != null && baseFt >= 10) "${baseFt + 60} ft." else sp.range
+                    if (baseFt != null && baseFt >= 10) "${baseFt + totalBonusRangeFt} ft." else sp.range
                 } else sp.range
+                val effectiveSpellCastingTime = if (isIllusionist3Plus && sp.id.equals("minor-illusion", ignoreCase = true)) {
+                    "1 Bonus Action"
+                } else sp.castingTime
 
                 val spellTriggers = buildList {
+                    if (isIllusionist3Plus && isIllusionSpellEffective) {
+                        add("Improved Illusions: No Verbal (V) component required${if (sp.id.equals("minor-illusion", ignoreCase = true)) " • Bonus Action Cast" else ""}")
+                    }
                     if (grantSlot != null && grantSlot.grantsFreeCastPerLongRest && !grantSlot.freeCastUsed) {
                         add("${grantSlot.sourceName}: 1/LR Free Cast Ready")
                     } else if (starMapFreeAvail) {
@@ -2391,7 +2610,7 @@ internal object CombatRules {
                         id = sp.id,
                         name = sp.name,
                         actionCategory = if (sp.level == 0) "cantrip" else "spell",
-                        castingTime = sp.castingTime,
+                        castingTime = effectiveSpellCastingTime,
                         range = effectiveSpellRange,
                         isProficient = true,
                         attackAbility = spellAbilName,
@@ -2523,6 +2742,107 @@ internal object CombatRules {
                     healingBonus = 0,
                     activeTriggers = arrayOf("Species: Aasimar (1/Long Rest • Restores ${pb}d4 HP)"),
                     breakdown = "Heal: $healDice HP (1/Long Rest)"
+                )
+            )
+        }
+
+        // 5b. Subclass Signature Feature Actions (World Tree Vitality, Shadow Arts Darkness, Fiend Dark One's Blessing, Clockwork Bastion of Law, Lore Cutting Words)
+        val isWorldTree3Plus = char.classes?.any {
+            it.classId.equals("barbarian", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("worldtree", ignoreCase = true) == true)
+        } == true
+        if (isWorldTree3Plus && isRaging) {
+            val wtDice = "${rageBonusValue}d6"
+            actions.add(
+                ResolvedAttackAction(
+                    id = "world-tree-vitality",
+                    name = "Vitality of the Tree (Ally Temp HP)",
+                    actionCategory = "feature",
+                    castingTime = "Start of Turn (While Raging)",
+                    range = "10 ft.",
+                    isProficient = true,
+                    baseDamageDice = wtDice,
+                    damageType = "temp_hp",
+                    activeTriggers = arrayOf("Subclass: World Tree Barbarian — Grant an ally within 10 ft. $wtDice Temp HP at the start of your turn while Raging"),
+                    breakdown = "Temp HP: $wtDice (0 cost while Raging)"
+                )
+            )
+        }
+        val isShadowMonk3Plus = char.classes?.any {
+            it.classId.equals("monk", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("shadow", ignoreCase = true) == true)
+        } == true
+        if (isShadowMonk3Plus) {
+            actions.add(
+                ResolvedAttackAction(
+                    id = "shadow-arts-darkness",
+                    name = "Shadow Arts: Darkness (1 Focus)",
+                    actionCategory = "feature",
+                    castingTime = "1 Magic Action",
+                    range = "60 ft.",
+                    isProficient = true,
+                    isConcentration = true,
+                    activeTriggers = arrayOf("Subclass: Warrior of Shadow (1 Focus) — Cast Darkness without components; you can see inside your own Darkness!"),
+                    breakdown = "1 Focus • Darkness (15-ft. Sphere, You See Through)"
+                )
+            )
+        }
+        val fiendCls = char.classes?.find {
+            it.classId.equals("warlock", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("fiend", ignoreCase = true) == true)
+        }
+        if (fiendCls != null) {
+            val blessingTemp = max(1, chaMod) + fiendCls.level
+            actions.add(
+                ResolvedAttackAction(
+                    id = "fiend-dark-ones-blessing",
+                    name = "Dark One's Blessing (+$blessingTemp Temp HP)",
+                    actionCategory = "feature",
+                    castingTime = "On Enemy Reduced to 0 HP",
+                    range = "10 ft.",
+                    isProficient = true,
+                    damageBonus = blessingTemp,
+                    damageType = "temp_hp",
+                    activeTriggers = arrayOf("Subclass: Fiend Patron — Gain $blessingTemp Temp HP (CHA + Warlock Level) when an enemy within 10 ft. drops to 0 HP"),
+                    breakdown = "Temp HP: +$blessingTemp (CHA ${max(1, chaMod)} + Warlock ${fiendCls.level})"
+                )
+            )
+        }
+        val bastionMod = char.activeModifiers?.find {
+            it.sourceId.equals("bastion-of-law", ignoreCase = true) ||
+                it.modifier.target.equals("bastion_of_law", ignoreCase = true)
+        }
+        if (bastionMod != null) {
+            val wardDiceCount = (bastionMod.modifier.value ?: 1).coerceIn(1, 5)
+            actions.add(
+                ResolvedAttackAction(
+                    id = "clockwork-bastion-roll",
+                    name = "Bastion of Law Ward (${wardDiceCount}d8 Reduction)",
+                    actionCategory = "feature",
+                    castingTime = "1 Reaction (On Taking Damage)",
+                    range = "30 ft.",
+                    isProficient = true,
+                    baseDamageDice = "${wardDiceCount}d8",
+                    damageType = "reduction",
+                    activeTriggers = arrayOf("Subclass: Clockwork Sorcerer — Roll ${wardDiceCount}d8 to reduce incoming damage (consumes active ward)"),
+                    breakdown = "Reaction • Damage Reduction: ${wardDiceCount}d8"
+                )
+            )
+        }
+        val loreBardCls = char.classes?.find {
+            it.classId.equals("bard", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("lore", ignoreCase = true) == true)
+        }
+        if (loreBardCls != null) {
+            val bSides = if (loreBardCls.level >= 15) 12 else if (loreBardCls.level >= 10) 10 else if (loreBardCls.level >= 5) 8 else 6
+            actions.add(
+                ResolvedAttackAction(
+                    id = "bard-cutting-words",
+                    name = "Cutting Words (-1d$bSides Reaction)",
+                    actionCategory = "feature",
+                    castingTime = "1 Reaction",
+                    range = "60 ft.",
+                    isProficient = true,
+                    baseDamageDice = "1d$bSides",
+                    damageType = "penalty",
+                    activeTriggers = arrayOf("Subclass: College of Lore (1 Bardic Inspiration) — Subtract 1d$bSides from an enemy's attack roll, ability check, or damage roll"),
+                    breakdown = "1 Bardic Insp. • Enemy Roll Penalty: -1d$bSides"
                 )
             )
         }

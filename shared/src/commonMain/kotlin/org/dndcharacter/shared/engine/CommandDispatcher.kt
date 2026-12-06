@@ -4,6 +4,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.random.Random
 import org.dndcharacter.shared.mechanics.*
 import org.dndcharacter.shared.model.*
 
@@ -102,7 +103,25 @@ internal object CommandDispatcher {
                 val outcome = RollResolver.executeRoll(preSheet, req)
                 rollOutcome = outcome
 
-                // 1. Consume Spell Slot, Pact Slot, Item Charges, or 1/Long Rest Free Cast if applicable
+                // 1. Consume Spell Slot, Pact Slot, Item Charges, Portent Die, or 1/Long Rest Free Cast if applicable
+                if (req.portentDieIndex != null && outcome.triggeredEffects.any { it.contains("Portent (Diviner Wizard)", ignoreCase = true) }) {
+                    val curDice = (char.proficiencies?.portentDice ?: emptyArray()).toMutableList()
+                    if (req.portentDieIndex in curDice.indices) {
+                        curDice.removeAt(req.portentDieIndex)
+                        val nextProfs = (char.proficiencies ?: CharacterProficiencies()).copy(portentDice = curDice.toTypedArray())
+                        char = char.copy(proficiencies = nextProfs)
+                    }
+                }
+                if (req.rollType == "feature" && req.targetId.equals("clockwork-bastion-roll", ignoreCase = true)) {
+                    val withoutWard = (char.activeModifiers ?: emptyArray()).filterNot {
+                        it.sourceId.equals("bastion-of-law", ignoreCase = true) ||
+                            it.modifier.target.equals("bastion_of_law", ignoreCase = true)
+                    }.toTypedArray()
+                    char = char.copy(activeModifiers = withoutWard)
+                }
+                if (req.rollType == "feature" && req.targetId.equals("fiend-dark-ones-blessing", ignoreCase = true) && outcome.totalTempHp > 0) {
+                    char = char.copy(tempHp = max(char.tempHp, outcome.totalTempHp))
+                }
                 if (req.rollType == "weapon_attack" && outcome.isSuccess == true &&
                     req.selectedRiderIds.any { it.equals("spell-searing-smite", ignoreCase = true) }
                 ) {
@@ -291,6 +310,24 @@ internal object CommandDispatcher {
                         val baseLvl = castSpell.level
                         val castLvl = if (baseLvl > 0) (req.slotLevel ?: baseLvl).coerceAtLeast(baseLvl) else 0
                         val spellIdLower = castSpell.id.lowercase()
+
+                        // 2024 PHB Abjurer Wizard Lv 3+ Arcane Ward: Casting any Abjuration spell with a spell slot recharges +2 × Slot Level Ward HP!
+                        val abjurerCls = char.classes?.find {
+                            it.classId.equals("wizard", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("abjurer", ignoreCase = true) == true)
+                        }
+                        val spentSlotForWard = when {
+                            outcome.consumedSlotLevel != null && outcome.consumedSlotLevel > 0 -> outcome.consumedSlotLevel
+                            outcome.consumedPactSlot -> preSheet.spellSlots.pactSlotLevel.coerceAtLeast(1)
+                            else -> 0
+                        }
+                        if (abjurerCls != null && castSpell.school.equals("Abjuration", ignoreCase = true) && spentSlotForWard > 0) {
+                            val intModW = max(0, preSheet.abilityScores.find { it.ability == "int" }?.modifier ?: 0)
+                            val wardMax = (abjurerCls.level * 2) + intModW
+                            val curWard = (char.proficiencies?.arcaneWardHp ?: wardMax).coerceIn(0, wardMax)
+                            val nextWard = (curWard + (2 * spentSlotForWard)).coerceAtMost(wardMax)
+                            val updatedProfsWard = (char.proficiencies ?: CharacterProficiencies()).copy(arcaneWardHp = nextWard)
+                            char = char.copy(proficiencies = updatedProfsWard)
+                        }
 
                         // Defensive canonical 2024 buff modifiers so even existing un-reseeded DB rows apply full mechanics
                         val fallbackMods: Array<Modifier>? = when (spellIdLower) {
@@ -532,9 +569,21 @@ internal object CommandDispatcher {
                 val fiendResChoice = preSheet.featureChoiceSlots
                     .find { it.slotId == "subclass:warlock-fiend:resilience:10" }?.selectedOptionId
                     ?.removePrefix("fiend-res:")?.lowercase()
+                val isIncapacitatedForAura = preSheet.activeConditions.any {
+                    it.condition.id.lowercase() in setOf("incapacitated", "unconscious", "paralyzed", "stunned", "petrified")
+                }
+                val wildHeartPick = preSheet.featureChoiceSlots
+                    .find { it.slotId == "subclass:barbarian-wildheart:rage:3" }?.selectedOptionId ?: "wildheart-bear"
                 val subclassResistReason = run {
                     val classes = char.classes ?: emptyArray()
                     when {
+                        isRaging && wildHeartPick == "wildheart-bear" &&
+                            dmgType !in setOf("force", "necrotic", "psychic", "radiant") &&
+                            classes.any { it.classId == "barbarian" && it.level >= 3 && it.subclassId?.contains("wildheart", ignoreCase = true) == true } ->
+                            "Wild Heart — Bear Rage Resistance"
+                        !isIncapacitatedForAura && dmgType in setOf("necrotic", "psychic", "radiant") &&
+                            classes.any { it.classId == "paladin" && it.level >= 7 && it.subclassId?.contains("ancients", ignoreCase = true) == true } ->
+                            "Aura of Warding (Oath of the Ancients Lv 7+)"
                         dmgType == "psychic" && classes.any { it.classId == "sorcerer" && it.level >= 6 && it.subclassId?.contains("aberrant", ignoreCase = true) == true } ->
                             "Psychic Defenses (Aberrant Sorcerer Lv 6+)"
                         dmgType == "radiant" && classes.any { it.classId == "warlock" && it.level >= 6 && it.subclassId?.contains("celestial", ignoreCase = true) == true } ->
@@ -614,6 +663,27 @@ internal object CommandDispatcher {
                 }
 
                 var remaining = rawDmg
+                // 2024 PHB Abjurer Wizard Arcane Ward absorbs incoming damage BEFORE Temp HP and HP!
+                val abjurerForDmg = char.classes?.find {
+                    it.classId.equals("wizard", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("abjurer", ignoreCase = true) == true)
+                }
+                var wardAbsorbed = 0
+                var wardAfter: Int? = null
+                var wardMaxForLog = 0
+                if (abjurerForDmg != null && remaining > 0) {
+                    val intModWard = max(0, preSheet.abilityScores.find { it.ability == "int" }?.modifier ?: 0)
+                    wardMaxForLog = (abjurerForDmg.level * 2) + intModWard
+                    val curWard = (char.proficiencies?.arcaneWardHp ?: wardMaxForLog).coerceIn(0, wardMaxForLog)
+                    if (curWard > 0) {
+                        wardAbsorbed = min(remaining, curWard)
+                        val nextWard = curWard - wardAbsorbed
+                        wardAfter = nextWard
+                        remaining -= wardAbsorbed
+                        char = char.copy(
+                            proficiencies = (char.proficiencies ?: CharacterProficiencies()).copy(arcaneWardHp = nextWard)
+                        )
+                    }
+                }
                 var newTemp = char.tempHp
                 if (newTemp > 0) {
                     val absorbed = min(remaining, newTemp)
@@ -669,6 +739,7 @@ internal object CommandDispatcher {
                 }
 
                 val extraNotes = buildList {
+                    if (wardAbsorbed > 0) add("Arcane Ward absorbed $wardAbsorbed dmg (${wardAfter ?: 0}/$wardMaxForLog left)")
                     if (hamReduction > 0) add("Heavy Armor Master (-$hamReduction dmg)")
                     if (hasExplicitImmunity) {
                         add("Damage Immunity negated $afterHamDmg → 0")
@@ -856,7 +927,8 @@ internal object CommandDispatcher {
                 val shortDurationIds = setOf(
                     "rage", "innate-sorcery", "celestial-revelation",
                     "divine-favor", "shillelagh", "sacred-weapon", "vow-of-enmity",
-                    "searing-smite-burn", "patient-defense", "step-of-the-wind"
+                    "searing-smite-burn", "patient-defense", "step-of-the-wind",
+                    "elemental-attunement", "invoke-duplicity"
                 )
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     it.getExpiration() == ExpirationTrigger.SHORT_REST ||
@@ -908,7 +980,8 @@ internal object CommandDispatcher {
                     "rage", "innate-sorcery", "celestial-revelation",
                     "divine-favor", "shillelagh", "sacred-weapon", "vow-of-enmity",
                     "searing-smite-burn", "regenerate", "mordenkainens-faithful-hound", "cordon-of-arrows",
-                    "patient-defense", "step-of-the-wind"
+                    "patient-defense", "step-of-the-wind",
+                    "elemental-attunement", "invoke-duplicity", "bastion-of-law"
                 )
                 val remainingActive = (char.activeModifiers ?: emptyArray()).filterNot {
                     val exp = it.getExpiration()
@@ -946,11 +1019,25 @@ internal object CommandDispatcher {
                 val totalLvlForHd = resetClasses.sumOf { it.level }.takeIf { it > 0 } ?: char.level.coerceAtLeast(1)
 
                 // Recompute post-rest effective Max HP AFTER expiring Long Rest buffs (e.g., Aid) so hpCurrent never exceeds post-rest hpMax
-                val clearedRestProfs = if (char.proficiencies?.concentrationSlotLevel != null) {
-                    char.proficiencies!!.copy(concentrationSlotLevel = null)
-                } else {
-                    char.proficiencies
+                val abjurerRestCls = char.classes?.find {
+                    it.classId.equals("wizard", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("abjurer", ignoreCase = true) == true)
                 }
+                val divinerRestCls = char.classes?.find {
+                    it.classId.equals("wizard", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("diviner", ignoreCase = true) == true)
+                }
+                val restoredWardHp = if (abjurerRestCls != null) {
+                    val intModR = max(0, preSheet.abilityScores.find { it.ability == "int" }?.modifier ?: 0)
+                    (abjurerRestCls.level * 2) + intModR
+                } else char.proficiencies?.arcaneWardHp
+                val rolledPortentDice = if (divinerRestCls != null) {
+                    val pCount = if (divinerRestCls.level >= 14) 3 else 2
+                    Array(pCount) { Random.nextInt(1, 21) }
+                } else (char.proficiencies?.portentDice ?: emptyArray())
+                val clearedRestProfs = (char.proficiencies ?: CharacterProficiencies()).copy(
+                    concentrationSlotLevel = null,
+                    arcaneWardHp = restoredWardHp,
+                    portentDice = rolledPortentDice
+                )
                 val restedDraft = char.copy(
                     classes = resetClasses,
                     spells = clearedSpells,
@@ -1064,6 +1151,33 @@ internal object CommandDispatcher {
                     var extraEffectSummary = "${tracked.max - tracked.used - spendAmount}/${tracked.max} uses remaining."
 
                     when (resId) {
+                        "rage" -> {
+                            val wtCls = char.classes?.find {
+                                it.classId.equals("barbarian", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("worldtree", ignoreCase = true) == true)
+                            }
+                            if (wtCls != null) {
+                                newTempHp = max(char.tempHp, wtCls.level)
+                                extraEffectSummary = "Vitality of the Tree (World Tree): Granted +${wtCls.level} Temp HP (Barbarian Level)! • $extraEffectSummary"
+                            }
+                        }
+                        "wholeness-of-body" -> {
+                            val monkLvl = char.classes?.find { it.classId.equals("monk", ignoreCase = true) }?.level ?: char.level
+                            val maSides = if (monkLvl >= 17) 12 else if (monkLvl >= 11) 10 else if (monkLvl >= 5) 8 else 6
+                            val wisModWb = max(1, preSheet.abilityScores.find { it.ability == "wis" }?.modifier ?: 1)
+                            val wbOut = RollResolver.executeRoll(
+                                preSheet,
+                                RollRequest(rollType = "custom_dice", targetId = "1d$maSides+$wisModWb", diceMode = "SIMULATED")
+                            )
+                            val healed = max(1, wbOut.totalDamage)
+                            newHp = (char.hpCurrent + healed).coerceAtMost(char.hpMax)
+                            rollOutcome = wbOut.copy(
+                                title = "Wholeness of Body (1d$maSides + $wisModWb)",
+                                totalDamage = 0,
+                                totalHealing = healed,
+                                summary = "Wholeness of Body: Rolled ${wbOut.detailedFormula} → Restored +$healed HP ($newHp/${char.hpMax} HP)"
+                            )
+                            extraEffectSummary = "Restored +$healed HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
+                        }
                         "second-wind" -> {
                             val fighterLvl = char.classes?.find { it.classId == "fighter" }?.level ?: char.level
                             val swOutcome = RollResolver.executeRoll(
@@ -1190,6 +1304,67 @@ internal object CommandDispatcher {
                                     val carryNote = if (monkLvl >= 10) " & can carry a willing creature (Heightened Focus)" else ""
                                     extraEffectSummary = "Disengage + Dash + 2× Jump Distance$carryNote • $extraEffectSummary"
                                 }
+                                "elemental-attunement" -> {
+                                    activeMods.removeAll { it.sourceId.equals("elemental-attunement", ignoreCase = true) }
+                                    activeMods.add(
+                                        ActiveModifier(
+                                            sourceId = "elemental-attunement",
+                                            sourceName = "Elemental Attunement (Fire)",
+                                            modifier = Modifier(type = "state", target = "elemental_attunement", value = 1, valueString = "fire", duration = "manual_disable"),
+                                            expiresOn = "manual_disable"
+                                        )
+                                    )
+                                    extraEffectSummary = "Elemental Attunement Active (10 min): Unarmed reach 15 ft., elemental damage & 10-ft. Push/Pull! • $extraEffectSummary"
+                                }
+                            }
+                        }
+                        "sorcery-points" -> {
+                            if (command.textValue.equals("bastion-of-law", ignoreCase = true)) {
+                                val wardDice = spendAmount.coerceIn(1, 5)
+                                activeMods.removeAll { it.sourceId.equals("bastion-of-law", ignoreCase = true) }
+                                activeMods.add(
+                                    ActiveModifier(
+                                        sourceId = "bastion-of-law",
+                                        sourceName = "Bastion of Law (${wardDice}d8)",
+                                        modifier = Modifier(type = "state", target = "bastion_of_law", value = wardDice, duration = "long_rest"),
+                                        expiresOn = "long_rest"
+                                    )
+                                )
+                                extraEffectSummary = "Bastion of Law Ward created (${wardDice}d8 damage reduction Reaction)! • $extraEffectSummary"
+                            }
+                        }
+                        "steps-of-the-fey" -> {
+                            val sfOut = RollResolver.executeRoll(
+                                preSheet,
+                                RollRequest(rollType = "custom_dice", targetId = "1d10", diceMode = "SIMULATED")
+                            )
+                            val grant = max(1, sfOut.totalDamage)
+                            newTempHp = max(char.tempHp, grant)
+                            rollOutcome = sfOut.copy(
+                                title = "Steps of the Fey — Refreshing Step (1d10 Temp HP)",
+                                totalDamage = 0,
+                                totalTempHp = grant,
+                                summary = "Steps of the Fey (Misty Step): Granted +$grant Temp HP (Refreshing Step) — or choose Taunting / Disappearing / Dreadful Step! • $extraEffectSummary"
+                            )
+                            extraEffectSummary = "Teleported 30 ft. (Misty Step) + Refreshing Step +$grant Temp HP! • $extraEffectSummary"
+                        }
+                        "bardic-inspiration" -> {
+                            if (command.textValue.equals("mantle-of-inspiration", ignoreCase = true)) {
+                                val bardLvl = char.classes?.find { it.classId.equals("bard", ignoreCase = true) }?.level ?: char.level
+                                val bSides = if (bardLvl >= 15) 12 else if (bardLvl >= 10) 10 else if (bardLvl >= 5) 8 else 6
+                                val miOut = RollResolver.executeRoll(
+                                    preSheet,
+                                    RollRequest(rollType = "custom_dice", targetId = "2d$bSides", diceMode = "SIMULATED")
+                                )
+                                val grant = max(2, miOut.totalDamage)
+                                newTempHp = max(char.tempHp, grant)
+                                rollOutcome = miOut.copy(
+                                    title = "Mantle of Inspiration (2d$bSides Temp HP)",
+                                    totalDamage = 0,
+                                    totalTempHp = grant,
+                                    summary = "Mantle of Inspiration (Glamour Bard): Rolled 2d$bSides → Granted +$grant Temp HP & free Reaction movement to allies! • $extraEffectSummary"
+                                )
+                                extraEffectSummary = "Mantle of Inspiration: +$grant Temp HP (2d$bSides) & allies can move up to Speed without OAs! • $extraEffectSummary"
                             }
                         }
                         "innate-sorcery" -> {
@@ -1275,6 +1450,37 @@ internal object CommandDispatcher {
                                     }
                                     extraEffectSummary = "Activated Vow of Enmity (Advantage on attacks against marked target) • $extraEffectSummary"
                                 }
+                                palSub.contains("glory") -> {
+                                    val palLvl = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.level ?: char.level
+                                    val isOut = RollResolver.executeRoll(
+                                        preSheet,
+                                        RollRequest(rollType = "custom_dice", targetId = "2d8+$palLvl", diceMode = "SIMULATED")
+                                    )
+                                    val grant = max(2, isOut.totalDamage)
+                                    newTempHp = max(char.tempHp, grant)
+                                    rollOutcome = isOut.copy(
+                                        title = "Inspiring Smite (2d8 + $palLvl Temp HP)",
+                                        totalDamage = 0,
+                                        totalTempHp = grant,
+                                        summary = "Inspiring Smite (Oath of Glory): Rolled ${isOut.detailedFormula} → Granted +$grant Temp HP! • $extraEffectSummary"
+                                    )
+                                    extraEffectSummary = "Inspiring Smite: +$grant Temp HP (2d8 + $palLvl) distributed among you/allies within 30 ft.! • $extraEffectSummary"
+                                }
+                            }
+                        }
+                        "channel-divinity-cleric" -> {
+                            val clerSub = char.classes?.find { it.classId.equals("cleric", ignoreCase = true) }?.subclassId?.lowercase() ?: ""
+                            if (clerSub.contains("trickery")) {
+                                activeMods.removeAll { it.sourceId.equals("invoke-duplicity", ignoreCase = true) }
+                                activeMods.add(
+                                    ActiveModifier(
+                                        sourceId = "invoke-duplicity",
+                                        sourceName = "Invoke Duplicity",
+                                        modifier = Modifier(type = "state", target = "invoke_duplicity", value = 1, duration = "manual_disable"),
+                                        expiresOn = "manual_disable"
+                                    )
+                                )
+                                extraEffectSummary = "Activated Invoke Duplicity (Advantage on attacks vs enemies within 5 ft. of illusion)! • $extraEffectSummary"
                             }
                         }
                         "healing-light" -> {
@@ -1541,6 +1747,37 @@ internal object CommandDispatcher {
                             if (nextReduce) "Reduce: Size -1, Disadvantage on STR checks & saves (-1d4 weapon damage)" else "Enlarge: Size +1, Advantage on STR checks & saves (+1d4 weapon damage)"
                         )
                     }
+                    "elemental-attunement" -> {
+                        val cycle = listOf("acid", "cold", "fire", "lightning", "thunder")
+                        val currElem = currentMods.find {
+                            it.sourceId.equals("elemental-attunement", ignoreCase = true) ||
+                                it.modifier.target.equals("elemental_attunement", ignoreCase = true)
+                        }?.modifier?.valueString?.lowercase()
+                        val requested = command.textValue?.lowercase()?.takeIf { it in cycle }
+                        val nextElem = requested ?: cycle[((cycle.indexOf(currElem) + 1) % cycle.size)]
+                        val elemLabel = nextElem.replaceFirstChar { it.uppercase() }
+                        val nextMod = ActiveModifier(
+                            "elemental-attunement",
+                            "Elemental Attunement ($elemLabel)",
+                            Modifier(type = "state", target = "elemental_attunement", value = 1, valueString = nextElem, duration = "manual_disable"),
+                            "manual_disable"
+                        )
+                        char = char.copy(activeModifiers = (others + nextMod).toTypedArray())
+                        logEvent("resource", "Switched Elemental Attunement", "Unarmed Strike elemental damage changed to $elemLabel (15 ft. reach)")
+                    }
+                }
+            }
+
+            "ROLL_PORTENT_DICE" -> {
+                val divinerCls = char.classes?.find {
+                    it.classId.equals("wizard", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("diviner", ignoreCase = true) == true)
+                }
+                if (divinerCls != null) {
+                    val count = if (divinerCls.level >= 14) 3 else 2
+                    val rolled = Array(count) { Random.nextInt(1, 21) }
+                    val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(portentDice = rolled)
+                    char = char.copy(proficiencies = updatedProfs)
+                    logEvent("roll", "Rolled Diviner Portent Dice", "Stored ${count} Portent dice: [${rolled.joinToString(", ")}]. Use them in the Roll Composer to replace any d20 roll!")
                 }
             }
 
@@ -1914,13 +2151,17 @@ internal object CommandDispatcher {
                                 }
                             }
                         }
-                        // Enforce D&D 5e Attunement Limit (Max 3 attuned items)
+                        // Enforce D&D 5e Attunement Limit (Max 3 attuned items; Thief Rogue Lv 13+ Use Magic Device raises limit to 4!)
                         if (attune == true && !target.isAttuned) {
+                            val isThief13Plus = char.classes?.any {
+                                it.classId.equals("rogue", ignoreCase = true) && it.level >= 13 && (it.subclassId?.contains("thief", ignoreCase = true) == true)
+                            } == true
+                            val maxAttune = if (isThief13Plus) 4 else 3
                             val currentlyAttunedCount = current.count { it.isAttuned }
-                            if (currentlyAttunedCount >= 3) {
+                            if (currentlyAttunedCount >= maxAttune) {
                                 logEvent(
                                     "resource",
-                                    "Attunement Limit Reached (3/3)",
+                                    "Attunement Limit Reached ($maxAttune/$maxAttune)",
                                     "Unattune an existing magic item before attuning to ${ruleItem?.name ?: target.itemId}."
                                 )
                                 return EngineResult(char, preSheet, emittedEvents.toTypedArray())
