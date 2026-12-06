@@ -51,10 +51,19 @@ internal object SpellcastingRules {
             }
         }
 
-        // 1. Subclass & Core Class Fixed Always-Prepared Spells (Domain / Oath / Patron / Ranger Favored Enemy / Paladin Smite / Stars Druid / GOO Warlock)
+        // 1. Subclass & Core Class Fixed Always-Prepared Spells (Domain / Oath / Patron / Ranger Favored Enemy / Druid Druidic / Bard Words of Creation / Stars / Shadow / Elements / Wild Heart / GOO / Illusionist)
         char.classes?.forEach { cls ->
             if (cls.classId.equals("ranger", ignoreCase = true) && cls.level >= 1) {
                 ensureFixedSpellGranted("hunters-mark", "class_fixed")
+            }
+            // 2024 PHB Druid Lv 1+ Druidic: Speak with Animals is always prepared
+            if (cls.classId.equals("druid", ignoreCase = true) && cls.level >= 1) {
+                ensureFixedSpellGranted("speak-with-animals", "class_fixed")
+            }
+            // 2024 PHB Bard Lv 20 Words of Creation: Power Word Heal & Power Word Kill always prepared
+            if (cls.classId.equals("bard", ignoreCase = true) && cls.level >= 20) {
+                ensureFixedSpellGranted("power-word-heal", "class_fixed")
+                ensureFixedSpellGranted("power-word-kill", "class_fixed")
             }
             if (!cls.subclassId.isNullOrBlank()) {
                 val subclass = catalog.subclasses.find { it.id == cls.subclassId }
@@ -63,6 +72,24 @@ internal object SpellcastingRules {
                     if (cls.level >= unlockLvl) {
                         spellIds.forEach { ensureFixedSpellGranted(it, "subclass_fixed") }
                     }
+                }
+                // Wild Heart Barbarian (Lv 3+ Animal Speaker, Lv 10+ Nature Speaker)
+                if (cls.classId.equals("barbarian", ignoreCase = true) && cls.subclassId!!.contains("wildheart", ignoreCase = true)) {
+                    if (cls.level >= 3) {
+                        ensureFixedSpellGranted("speak-with-animals", "subclass_fixed")
+                        ensureFixedSpellGranted("beast-sense", "subclass_fixed")
+                    }
+                    if (cls.level >= 10) {
+                        ensureFixedSpellGranted("commune-with-nature", "subclass_fixed")
+                    }
+                }
+                // Warrior of Shadow Monk (Lv 3+ Shadow Arts): Always knows Minor Illusion
+                if (cls.classId.equals("monk", ignoreCase = true) && cls.level >= 3 && cls.subclassId!!.contains("shadow", ignoreCase = true)) {
+                    ensureFixedSpellGranted("minor-illusion", "subclass_fixed")
+                }
+                // Warrior of the Elements Monk (Lv 3+ Manipulate Elements): Always knows Elementalism
+                if (cls.classId.equals("monk", ignoreCase = true) && cls.level >= 3 && cls.subclassId!!.contains("elements", ignoreCase = true)) {
+                    ensureFixedSpellGranted("elementalism", "subclass_fixed")
                 }
                 // Circle of Stars Druid (Lv 3+): Star Map always prepares Guidance & Guiding Bolt
                 if (cls.classId.equals("druid", ignoreCase = true) && cls.level >= 3 && cls.subclassId!!.contains("stars", ignoreCase = true)) {
@@ -173,6 +200,18 @@ internal object SpellcastingRules {
         // Paladin Lv 5+ (2024 PHB): Faithful Steed always prepares Find Steed + 1/LR Free Cast
         if (char.classes?.any { it.classId.equals("paladin", ignoreCase = true) && it.level >= 5 } == true) {
             ensureBoundChoiceSpell("find-steed", "class:paladin:steed:find-steed")
+        }
+        // Warlock Lv 9+ (2024 PHB): Contact Patron always prepares Contact Other Plane + 1/LR Free Cast
+        if (char.classes?.any { it.classId.equals("warlock", ignoreCase = true) && it.level >= 9 } == true) {
+            ensureBoundChoiceSpell("contact-other-plane", "class:warlock:contact-patron:contact-other-plane")
+        }
+        // Psi Warrior Fighter Lv 18+ (2024 PHB): Telekinetic Master grants Telekinesis + 1/LR Free Cast
+        if (char.classes?.any {
+                it.classId.equals("fighter", ignoreCase = true) && it.level >= 18 &&
+                    (it.subclassId?.contains("psi", ignoreCase = true) == true)
+            } == true
+        ) {
+            ensureBoundChoiceSpell("telekinesis", "subclass:fighter-psi-warrior:telekinetic-master:telekinesis")
         }
         // Illusionist Wizard Lv 6+ (2024 PHB): Phantasmal Creatures always prepares Summon Beast & Summon Fey + 1/LR Free Cast each!
         if (char.classes?.any {
@@ -415,8 +454,19 @@ internal object SpellcastingRules {
             }
         }
 
-        // 2b. Warlock Mystic Arcanum (2024 PHB: 1/Long Rest 6th/7th/8th/9th level Warlock spell at Lv 11/13/15/17)
+        // 2b. Warlock Contact Patron (Lv 9+) & Mystic Arcanum (2024 PHB: 1/Long Rest 6th/7th/8th/9th level Warlock spell at Lv 11/13/15/17)
         val warlockLvl = char.classes?.find { it.classId.equals("warlock", ignoreCase = true) }?.level ?: 0
+        if (warlockLvl >= 9) {
+            addChoiceSlot(
+                slotId = "class:warlock:contact-patron:contact-other-plane",
+                sourceType = "class",
+                sourceId = "warlock",
+                sourceName = "Contact Patron — Contact Other Plane (1/LR Free Cast)",
+                spellClassFilter = "fixed:contact-other-plane",
+                spellLevel = 5,
+                grantsFreeCast = true
+            )
+        }
         val arcanumUnlocks = listOf(11 to 6, 13 to 7, 15 to 8, 17 to 9)
         for ((reqLvl, spLvl) in arcanumUnlocks) {
             if (warlockLvl >= reqLvl) {
@@ -551,6 +601,21 @@ internal object SpellcastingRules {
                 sourceId = "sorcerer-draconic",
                 sourceName = "Dragon Companion — Summon Dragon (1/LR Free Cast)",
                 spellClassFilter = "fixed:summon-dragon",
+                spellLevel = 5,
+                grantsFreeCast = true
+            )
+        }
+        val psiWarrior18PlusSlot = char.classes?.any {
+            it.classId.equals("fighter", ignoreCase = true) && it.level >= 18 &&
+                (it.subclassId?.contains("psi", ignoreCase = true) == true)
+        } == true
+        if (psiWarrior18PlusSlot) {
+            addChoiceSlot(
+                slotId = "subclass:fighter-psi-warrior:telekinetic-master:telekinesis",
+                sourceType = "subclass",
+                sourceId = "fighter-psi-warrior",
+                sourceName = "Telekinetic Master — Telekinesis (1/LR Free Cast)",
+                spellClassFilter = "fixed:telekinesis",
                 spellLevel = 5,
                 grantsFreeCast = true
             )

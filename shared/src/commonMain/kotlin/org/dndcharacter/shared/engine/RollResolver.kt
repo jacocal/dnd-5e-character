@@ -379,6 +379,10 @@ object RollResolver {
             return Pair(condAdv, condDisadv)
         }
 
+        val isStarryDragonActive = char.proficiencies?.activeCompanionId.equals("starry-dragon", ignoreCase = true)
+        val hasIndomitableMight = (char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0) >= 18
+        val effectiveStrScore = sheet.abilityScores.find { it.ability.equals("str", ignoreCase = true) }?.effectiveValue ?: char.str
+
         when (rollTypeLower) {
             "skill" -> {
                 val skill = sheet.skills.find {
@@ -399,14 +403,25 @@ object RollResolver {
                 val adv = combineAdvantage(request.advantageMode, skill?.advantageState, riderAdvMode, if (hasForesight) "ADVANTAGE" else "NORMAL")
                 val (d20Rolls, rawChosenD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
 
-                val chosenD20 = if (hasReliableTalent && (skill?.isProficient == true || skill?.isExpertise == true) && rawChosenD20 <= 9) {
-                    triggeredEffects.add("Reliable Talent (Rogue Lv 7+): Proficient d20 roll of $rawChosenD20 treated as 10!")
-                    10
-                } else {
-                    rawChosenD20
+                val chosenD20 = when {
+                    hasReliableTalent && (skill?.isProficient == true || skill?.isExpertise == true) && rawChosenD20 <= 9 -> {
+                        triggeredEffects.add("Reliable Talent (Rogue Lv 7+): Proficient d20 roll of $rawChosenD20 treated as 10!")
+                        10
+                    }
+                    isStarryDragonActive && skill?.ability?.lowercase() in setOf("int", "wis") && rawChosenD20 <= 9 -> {
+                        triggeredEffects.add("Starry Form — Dragon: ${skill?.ability?.uppercase()} check d20 roll of $rawChosenD20 treated as 10!")
+                        10
+                    }
+                    else -> rawChosenD20
                 }
 
-                val total = chosenD20 + mod + riderD20Bonus
+                val rawTotal = chosenD20 + mod + riderD20Bonus
+                val total = if (hasIndomitableMight && skill?.ability.equals("str", ignoreCase = true) && rawTotal < effectiveStrScore) {
+                    triggeredEffects.add("Indomitable Might (Barbarian Lv 18+): Replaced STR check total ($rawTotal) with Strength score ($effectiveStrScore)!")
+                    effectiveStrScore
+                } else {
+                    rawTotal
+                }
                 val success = request.targetAcOrDc?.let { total >= it }
                 val riderSuffix = if (riderD20Strings.isNotEmpty()) " + " + riderD20Strings.joinToString(" + ") else ""
                 val formula = "d20($chosenD20) ${if (mod >= 0) "+ $mod" else "- ${-mod}"}$riderSuffix = $total"
@@ -466,6 +481,9 @@ object RollResolver {
                     if (char.raceId.startsWith("gnome", ignoreCase = true) && targetAb in listOf("int", "wis", "cha")) {
                         triggeredEffects.add("Gnomish Cunning (Species Trait): Automatic Advantage on ${targetAb.uppercase()} Saving Throw!")
                     }
+                    if (targetAb == "dex" && (char.classes?.find { it.classId.equals("barbarian", ignoreCase = true) }?.level ?: 0) >= 2 && !isIncapacitated) {
+                        triggeredEffects.add("Danger Sense (Barbarian Lv 2+): Automatic Advantage on DEX Saving Throw!")
+                    }
                 }
                 val paladinLvl = char.classes?.find { it.classId == "paladin" }?.level ?: 0
                 if (paladinLvl >= 6 && !isIncapacitated) {
@@ -473,8 +491,20 @@ object RollResolver {
                     triggeredEffects.add("Aura of Protection (Paladin Lv 6+): +$chaMod bonus included in Saving Throw!")
                 }
 
-                val (d20Rolls, chosenD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
-                val total = if (save?.autoFail == true) 0 else (chosenD20 + mod + riderD20Bonus)
+                val (d20Rolls, rawSaveD20) = rollD20(adv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
+                val chosenD20 = if (isConc && isStarryDragonActive && rawSaveD20 <= 9) {
+                    triggeredEffects.add("Starry Form — Dragon: Concentration save d20 roll of $rawSaveD20 treated as 10!")
+                    10
+                } else {
+                    rawSaveD20
+                }
+                val rawSaveTotal = if (save?.autoFail == true) 0 else (chosenD20 + mod + riderD20Bonus)
+                val total = if (save?.autoFail != true && !isConc && hasIndomitableMight && targetAb == "str" && rawSaveTotal < effectiveStrScore) {
+                    triggeredEffects.add("Indomitable Might (Barbarian Lv 18+): Replaced STR save total ($rawSaveTotal) with Strength score ($effectiveStrScore)!")
+                    effectiveStrScore
+                } else {
+                    rawSaveTotal
+                }
                 val dc = request.targetAcOrDc ?: (if (isConc) 10 else null)
                 var success = if (save?.autoFail == true) false else dc?.let { total >= it }
                 // Batch 6: Mage Slayer Guarded Mind (1/SR auto-succeed failed INT, WIS, or CHA saving throw)
@@ -540,6 +570,9 @@ object RollResolver {
                 val hasRemarkableAthlete = char.classes?.any {
                     it.classId.equals("fighter", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("champion", ignoreCase = true) == true)
                 } == true
+                val hasAssassinateInit = char.classes?.any {
+                    it.classId.equals("rogue", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("assassin", ignoreCase = true) == true)
+                } == true
                 val initAdvSource = if (isInit) {
                     when {
                         hasForesight -> {
@@ -552,6 +585,10 @@ object RollResolver {
                         }
                         hasRemarkableAthlete -> {
                             triggeredEffects.add("Remarkable Athlete (Champion Fighter Lv 3+): Advantage on Initiative roll!")
+                            "ADVANTAGE"
+                        }
+                        hasAssassinateInit -> {
+                            triggeredEffects.add("Assassinate (Assassin Rogue Lv 3+): Advantage on Initiative roll!")
                             "ADVANTAGE"
                         }
                         isInvisible -> {
@@ -580,8 +617,20 @@ object RollResolver {
                     triggeredEffects.add("Initiative Advantage & Disadvantage cancel out to a straight roll!")
                 }
                 val title = if (isInit) "Initiative Roll" else "${ab.uppercase()} Ability Check"
-                val (d20Rolls, chosenD20) = rollD20(checkAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
-                val total = chosenD20 + mod + riderD20Bonus
+                val (d20Rolls, rawCheckD20) = rollD20(checkAdv, request.diceMode, request.physicalD20Rolls, hasHalflingLucky, triggeredEffects, hasStrokeOfLuck)
+                val chosenD20 = if (!isInit && isStarryDragonActive && ab in setOf("int", "wis") && rawCheckD20 <= 9) {
+                    triggeredEffects.add("Starry Form — Dragon: ${ab.uppercase()} check d20 roll of $rawCheckD20 treated as 10!")
+                    10
+                } else {
+                    rawCheckD20
+                }
+                val rawCheckTotal = chosenD20 + mod + riderD20Bonus
+                val total = if (!isInit && hasIndomitableMight && ab == "str" && rawCheckTotal < effectiveStrScore) {
+                    triggeredEffects.add("Indomitable Might (Barbarian Lv 18+): Replaced STR check total ($rawCheckTotal) with Strength score ($effectiveStrScore)!")
+                    effectiveStrScore
+                } else {
+                    rawCheckTotal
+                }
                 val success = request.targetAcOrDc?.let { total >= it }
                 val riderSuffix = if (riderD20Strings.isNotEmpty()) " + " + riderD20Strings.joinToString(" + ") else ""
                 val formula = "d20($chosenD20) ${if (mod >= 0) "+ $mod" else "- ${-mod}"}$riderSuffix = $total"
@@ -2005,6 +2054,24 @@ object RollResolver {
                         }
                     } else emptyArray()
                     totalHealing = max(1, rolled.sum() + flat)
+                    // 2024 PHB Circle of Stars Druid (Starry Form: Chalice): Casting a healing spell using a spell slot restores an extra 1d8 + WIS (2d8 + WIS at Lv 10+)
+                    val isStarryChaliceActive = char.proficiencies?.activeCompanionId.equals("starry-chalice", ignoreCase = true)
+                    if (isStarryChaliceActive && baseLevel > 0 && !usedFreeCast && !isItemSpell && !request.isRitualCast) {
+                        val druidLvlChalice = char.classes?.find { it.classId.equals("druid", ignoreCase = true) }?.level ?: 0
+                        val chaliceCount = if (druidLvlChalice >= 10) 2 else 1
+                        val wisModChalice = sheet.abilityScores.find { it.ability.equals("wis", ignoreCase = true) }?.modifier ?: 0
+                        val chaliceRolled = rollDice(
+                            DiceSpec(chaliceCount, 8),
+                            isCritical = false,
+                            request.diceMode,
+                            physicalQueue
+                        )
+                        val chaliceHeal = max(1, chaliceRolled.sum() + wisModChalice)
+                        totalHealing += chaliceHeal
+                        triggeredEffects.add(
+                            "Starry Form — Chalice (${chaliceCount}d8 + WIS): Bonus healing +$chaliceHeal HP [${chaliceRolled.joinToString("+")}] ${if (wisModChalice >= 0) "+ $wisModChalice" else "- ${-wisModChalice}"}!"
+                        )
+                    }
                     if (char.feats?.any { it.id.equals("boon-fortitude", ignoreCase = true) } == true) {
                         val bfConBonus = max(1, sheet.abilityScores.find { it.ability.equals("con", ignoreCase = true) }?.modifier ?: 0)
                         totalHealing += bfConBonus
