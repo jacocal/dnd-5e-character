@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { useKmpCharacter } from "@/components/character/kmp/KmpCharacterProvider";
 import { CONDITIONS_LIST } from "@/components/character/kmp/KmpConditionsPanel";
+import { KmpPortentEditorPanel } from "@/components/character/kmp/KmpPortentControls";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -66,6 +67,8 @@ export function KmpVitalsStatusStrip() {
     const [mobileVitalsOpen, setMobileVitalsOpen] = useState(false);
     const [desktopStatusOpen, setDesktopStatusOpen] = useState(false);
     const [mobileStatusOpen, setMobileStatusOpen] = useState(false);
+    const [desktopPortentOpen, setDesktopPortentOpen] = useState(false);
+    const [mobilePortentOpen, setMobilePortentOpen] = useState(false);
     const [statusSearch, setStatusSearch] = useState("");
     const [amountInput, setAmountInput] = useState<string>("5");
     const [damageType, setDamageType] = useState<string>("physical");
@@ -158,6 +161,9 @@ export function KmpVitalsStatusStrip() {
     );
     const portentDice: number[] = Array.isArray(character.proficiencies?.portentDice)
         ? character.proficiencies.portentDice
+        : [];
+    const portentUsedDice: number[] = Array.isArray(character.proficiencies?.portentUsedDice)
+        ? character.proficiencies.portentUsedDice
         : [];
 
     const resolvedSkills: any[] = state?.resolvedSkills || [];
@@ -548,7 +554,7 @@ export function KmpVitalsStatusStrip() {
         </Popover>
     );
 
-    const renderStatusChips = () => (
+    const renderStatusChips = (portentOpen: boolean, setPortentOpen: (open: boolean) => void) => (
         <div className="flex flex-wrap items-center gap-1.5">
             {/* Concentration Chip */}
             {concSpellName && (
@@ -636,22 +642,52 @@ export function KmpVitalsStatusStrip() {
                 </span>
             )}
 
-            {/* Diviner Portent Dice Chip */}
+            {/* Diviner Portent Dice Interactive Popover */}
             {divinerCls && (
-                <div className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-[11px] font-medium">
-                    <Dices className="w-3 h-3 text-indigo-500" />
-                    <span className="font-mono font-semibold tabular-nums">
-                        Portent {portentDice.length > 0 ? `[${portentDice.join(", ")}]` : "Empty"}
-                    </span>
-                    <button
-                        type="button"
-                        onClick={() => viewModel?.rollPortentDice()}
-                        className="p-0.5 rounded-full hover:bg-indigo-500/20"
-                        title="Roll fresh Portent Dice"
-                    >
-                        <RefreshCw className="w-3 h-3" />
-                    </button>
-                </div>
+                <Popover open={portentOpen} onOpenChange={setPortentOpen}>
+                    <PopoverTrigger asChild>
+                        <button
+                            type="button"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/35 text-violet-700 dark:text-violet-300 text-[11px] font-medium transition-colors"
+                            title="Manage Diviner Portent Dice — set physical rolls or mark dice used"
+                        >
+                            <Sparkles className="w-3 h-3 text-violet-500 shrink-0" />
+                            <span>Portent</span>
+                            {portentDice.length === 0 && portentUsedDice.length === 0 ? (
+                                <span className="text-[10px] opacity-75 italic">Set dice</span>
+                            ) : (
+                                <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                                    {portentDice.map((val, idx) => (
+                                        <span
+                                            key={`chip-av-${idx}`}
+                                            className={cn(
+                                                "px-1.5 py-0 rounded font-bold text-[11px]",
+                                                val === 20
+                                                    ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                                                    : val === 1
+                                                      ? "bg-rose-500/20 text-rose-700 dark:text-rose-300"
+                                                      : "bg-violet-500/20 text-violet-800 dark:text-violet-200"
+                                            )}
+                                        >
+                                            {val}
+                                        </span>
+                                    ))}
+                                    {portentUsedDice.map((val, idx) => (
+                                        <span
+                                            key={`chip-used-${idx}`}
+                                            className="px-1 py-0 rounded text-[10px] line-through opacity-55 bg-muted text-muted-foreground"
+                                        >
+                                            {val}
+                                        </span>
+                                    ))}
+                                </span>
+                            )}
+                        </button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-80">
+                        <KmpPortentEditorPanel onClose={() => setPortentOpen(false)} />
+                    </PopoverContent>
+                </Popover>
             )}
 
             {/* Exhaustion Chip (when > 0) */}
@@ -859,7 +895,7 @@ export function KmpVitalsStatusStrip() {
                             <button
                                 type="button"
                                 onClick={() =>
-                                    executeInstantRoll({
+                                    openRollComposer({
                                         rollType: "initiative",
                                         targetId: "initiative",
                                         label: "Initiative Roll"
@@ -867,13 +903,13 @@ export function KmpVitalsStatusStrip() {
                                 }
                                 onContextMenu={(e) => {
                                     e.preventDefault();
-                                    openRollComposer({
+                                    executeInstantRoll({
                                         rollType: "initiative",
                                         targetId: "initiative",
                                         label: "Initiative Roll"
                                     });
                                 }}
-                                title="Click for instant Initiative Roll (right-click for Composer)"
+                                title="Click to open Initiative Roll Composer (right-click for quick auto-roll)"
                                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-muted/50 hover:bg-indigo-500/10 hover:border-indigo-500/40 border border-border/70 text-xs font-mono tabular-nums transition-colors"
                             >
                                 <Zap className="w-3.5 h-3.5 text-amber-500" />
@@ -923,7 +959,7 @@ export function KmpVitalsStatusStrip() {
                         <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mr-1">
                             Active
                         </span>
-                        {renderStatusChips()}
+                        {renderStatusChips(desktopPortentOpen, setDesktopPortentOpen)}
                     </div>
                 )}
             </div>
@@ -957,13 +993,14 @@ export function KmpVitalsStatusStrip() {
                         <button
                             type="button"
                             onClick={() =>
-                                executeInstantRoll({
+                                openRollComposer({
                                     rollType: "initiative",
                                     targetId: "initiative",
                                     label: "Initiative Roll"
                                 })
                             }
                             className="flex items-center gap-0.5 text-xs font-mono font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums"
+                            title="Open Initiative Roll Composer"
                         >
                             <Zap className="w-3.5 h-3.5 text-amber-500" />
                             {initiative >= 0 ? `+${initiative}` : initiative}
@@ -988,7 +1025,7 @@ export function KmpVitalsStatusStrip() {
                     </div>
                 </div>
 
-                {hasStatusRow && <div className="px-0.5">{renderStatusChips()}</div>}
+                {hasStatusRow && <div className="px-0.5">{renderStatusChips(mobilePortentOpen, setMobilePortentOpen)}</div>}
 
                 {/* Mobile Vitals & Rests Bottom Sheet */}
                 <Sheet open={mobileVitalsOpen} onOpenChange={setMobileVitalsOpen}>

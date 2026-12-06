@@ -85,7 +85,9 @@ function KmpPageContent({ characterId }: { characterId: number }) {
         liveUpdateNotice,
         dismissLiveUpdateNotice,
         editMode,
-        setEditMode
+        setEditMode,
+        preferredDiceMode,
+        setPreferredDiceMode
     } = useKmpCharacter();
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -208,6 +210,8 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                 onExecuteRoll={executeQuickRoll}
                 concentrationRequiredDc={concentrationCheckDc}
                 onDismissConcentrationPrompt={dismissConcentrationCheck}
+                defaultDiceMode={preferredDiceMode}
+                onChangeDefaultDiceMode={setPreferredDiceMode}
             />
 
             {/* Slide-Over Activity & Roll History Drawer */}

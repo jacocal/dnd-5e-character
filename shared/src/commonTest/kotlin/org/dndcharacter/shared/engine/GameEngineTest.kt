@@ -3672,8 +3672,24 @@ class GameEngineTest {
         )
         assertEquals(19, portentRoll.lastRollOutcome?.chosenD20) // Replaced d20 with 19!
         assertEquals(2, portentRoll.character.proficiencies?.portentDice?.size) // Consumed index 0 -> [3, 12]
+        assertEquals(listOf(19), portentRoll.character.proficiencies?.portentUsedDice?.toList())
+
+        // Manual physical Portent set, external mark-as-used (e.g. ally/enemy), and undo/restore!
+        val manualPortent = GameEngine.dispatch(diviner, catalog, GameCommandPayload(type = "SET_PORTENT_DICE", textValue = "20, 2, 14"))
+        assertEquals(listOf(20, 2, 14), manualPortent.character.proficiencies?.portentDice?.toList())
+        assertEquals(emptyList<Int>(), manualPortent.character.proficiencies?.portentUsedDice?.toList())
+
+        val usedExternal = GameEngine.dispatch(manualPortent.character, catalog, GameCommandPayload(type = "USE_PORTENT_DIE", intValue = 1, textValue = "Enemy WIS Save"))
+        assertEquals(listOf(20, 14), usedExternal.character.proficiencies?.portentDice?.toList())
+        assertEquals(listOf(2), usedExternal.character.proficiencies?.portentUsedDice?.toList())
+
+        val undoneExternal = GameEngine.dispatch(usedExternal.character, catalog, GameCommandPayload(type = "RESTORE_PORTENT_DIE", intValue = 0))
+        assertEquals(listOf(20, 14, 2), undoneExternal.character.proficiencies?.portentDice?.toList())
+        assertEquals(emptyList<Int>(), undoneExternal.character.proficiencies?.portentUsedDice?.toList())
+
         val divRest = GameEngine.dispatch(portentRoll.character, catalog, GameCommandPayload(type = "LONG_REST"))
         assertEquals(3, divRest.character.proficiencies?.portentDice?.size) // Greater Portent Lv 14+ rolls 3 dice on Long Rest!
+        assertEquals(emptyList<Int>(), divRest.character.proficiencies?.portentUsedDice?.toList())
 
         val illusionist = Character(
             id = 815, name = "Mirage", raceId = "human", level = 10, int = 18, con = 14, hpCurrent = 62, hpMax = 62,

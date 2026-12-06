@@ -7,12 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { KmpPortentResourceRow, useDivinerPortentState } from "./KmpPortentControls";
 
 export function KmpResourceList() {
     const { state, viewModel } = useKmpCharacter();
     const { resolvedResources } = state || {};
+    const { isDiviner } = useDivinerPortentState();
 
-    if (!resolvedResources || resolvedResources.length === 0) {
+    if ((!resolvedResources || resolvedResources.length === 0) && !isDiviner) {
         return (
             <div className="text-center py-5 text-muted-foreground text-xs italic rounded-xl border border-dashed border-border">
                 No trackable class, species, or feat resources.
@@ -22,7 +24,8 @@ export function KmpResourceList() {
 
     return (
         <div className="divide-y divide-border/60 rounded-xl border border-border overflow-hidden bg-background/60">
-            {resolvedResources.map((res: any) => (
+            <KmpPortentResourceRow />
+            {(resolvedResources || []).map((res: any) => (
                 <ResourceRow
                     key={res.resource.id}
                     res={res}

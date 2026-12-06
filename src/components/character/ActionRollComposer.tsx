@@ -59,6 +59,8 @@ interface ActionRollComposerProps {
     onExecuteRoll: (req: RollRequestPayload) => Promise<void>;
     concentrationRequiredDc?: number | null;
     onDismissConcentrationPrompt?: () => void;
+    defaultDiceMode?: "SIMULATED" | "PHYSICAL";
+    onChangeDefaultDiceMode?: (mode: "SIMULATED" | "PHYSICAL") => void;
 }
 
 export function ActionRollComposer({
@@ -69,9 +71,11 @@ export function ActionRollComposer({
     lastRollOutcome,
     onExecuteRoll,
     concentrationRequiredDc,
-    onDismissConcentrationPrompt
+    onDismissConcentrationPrompt,
+    defaultDiceMode = "PHYSICAL",
+    onChangeDefaultDiceMode
 }: ActionRollComposerProps) {
-    const [diceMode, setDiceMode] = useState<"SIMULATED" | "PHYSICAL">("SIMULATED");
+    const [diceMode, setDiceMode] = useState<"SIMULATED" | "PHYSICAL">(defaultDiceMode);
     const [advantageMode, setAdvantageMode] = useState<"NORMAL" | "ADVANTAGE" | "DISADVANTAGE">("NORMAL");
     const [selectedRiderIds, setSelectedRiderIds] = useState<string[]>([]);
     const [useVersatile, setUseVersatile] = useState(false);
@@ -120,7 +124,7 @@ export function ActionRollComposer({
 
     useEffect(() => {
         if (!initialRequest) return;
-        setDiceMode(initialRequest.diceMode || "SIMULATED");
+        setDiceMode(initialRequest.diceMode || defaultDiceMode || "PHYSICAL");
         const defaultAdv =
             initialRequest.advantageMode ||
             (matchedSkill?.advantageState as any) ||
@@ -868,28 +872,19 @@ export function ActionRollComposer({
                         </div>
                     )}
 
-                    {/* Execution Mode Tabs: Simulated Auto-Roll vs Physical Tabletop Dice Input */}
+                    {/* Execution Mode Tabs: Physical Tabletop Dice (Default) vs Simulated Auto-Roll */}
                     <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
                             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                                 Dice Input Mode
                             </span>
                             <div className="flex gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
                                 <button
                                     type="button"
-                                    onClick={() => setDiceMode("SIMULATED")}
-                                    className={cn(
-                                        "px-2.5 py-1 rounded text-[10px] font-bold uppercase transition-colors",
-                                        diceMode === "SIMULATED"
-                                            ? "bg-indigo-600 text-white"
-                                            : "text-slate-400 hover:text-slate-200"
-                                    )}
-                                >
-                                    Simulated Auto-Roll
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setDiceMode("PHYSICAL")}
+                                    onClick={() => {
+                                        setDiceMode("PHYSICAL");
+                                        onChangeDefaultDiceMode?.("PHYSICAL");
+                                    }}
                                     className={cn(
                                         "px-2.5 py-1 rounded text-[10px] font-bold uppercase transition-colors",
                                         diceMode === "PHYSICAL"
@@ -898,6 +893,21 @@ export function ActionRollComposer({
                                     )}
                                 >
                                     Physical Tabletop Dice
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setDiceMode("SIMULATED");
+                                        onChangeDefaultDiceMode?.("SIMULATED");
+                                    }}
+                                    className={cn(
+                                        "px-2.5 py-1 rounded text-[10px] font-bold uppercase transition-colors",
+                                        diceMode === "SIMULATED"
+                                            ? "bg-indigo-600 text-white"
+                                            : "text-slate-400 hover:text-slate-200"
+                                    )}
+                                >
+                                    Simulated Auto-Roll
                                 </button>
                             </div>
                         </div>
@@ -908,30 +918,52 @@ export function ActionRollComposer({
                                     <Label className="text-[10px] text-amber-300 font-semibold">
                                         Physical d20 Roll (1–20)
                                     </Label>
-                                    <div className="flex gap-2">
-                                        <Input
-                                            type="number"
-                                            inputMode="numeric"
-                                            min={1}
-                                            max={20}
-                                            value={physD20First}
-                                            onChange={(e) => setPhysD20First(e.target.value)}
-                                            className="bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
-                                            placeholder="d20 #1"
-                                        />
-                                        {advantageMode !== "NORMAL" && (
+                                    {portentDieIndex !== null &&
+                                    Array.isArray(sheet?.character?.proficiencies?.portentDice) &&
+                                    sheet.character.proficiencies.portentDice[portentDieIndex] != null ? (
+                                        <div className="h-9 sm:h-8 px-3 rounded-md bg-violet-950/60 border border-violet-500/50 text-violet-200 font-mono text-xs flex items-center justify-between">
+                                            <span>
+                                                Portent Die ={" "}
+                                                <strong className="text-white">
+                                                    {sheet.character.proficiencies.portentDice[portentDieIndex]}
+                                                </strong>
+                                            </span>
+                                            <span className="text-[10px] text-violet-300">d20 replaced</span>
+                                        </div>
+                                    ) : (
+                                        <div className="flex gap-2">
                                             <Input
                                                 type="number"
                                                 inputMode="numeric"
                                                 min={1}
                                                 max={20}
-                                                value={physD20Second}
-                                                onChange={(e) => setPhysD20Second(e.target.value)}
+                                                value={physD20First}
+                                                onFocus={(e) => e.currentTarget.select()}
+                                                onChange={(e) => setPhysD20First(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === "Enter") handleRoll("PHYSICAL");
+                                                }}
                                                 className="bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
-                                                placeholder="d20 #2"
+                                                placeholder="d20 #1"
                                             />
-                                        )}
-                                    </div>
+                                            {advantageMode !== "NORMAL" && (
+                                                <Input
+                                                    type="number"
+                                                    inputMode="numeric"
+                                                    min={1}
+                                                    max={20}
+                                                    value={physD20Second}
+                                                    onFocus={(e) => e.currentTarget.select()}
+                                                    onChange={(e) => setPhysD20Second(e.target.value)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === "Enter") handleRoll("PHYSICAL");
+                                                    }}
+                                                    className="bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
+                                                    placeholder="d20 #2"
+                                                />
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
 
                                 {hasDamageOrHealing && (
@@ -941,7 +973,11 @@ export function ActionRollComposer({
                                         </Label>
                                         <Input
                                             value={physDamageRaw}
+                                            onFocus={(e) => e.currentTarget.select()}
                                             onChange={(e) => setPhysDamageRaw(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Enter") handleRoll("PHYSICAL");
+                                            }}
                                             className="bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
                                             placeholder="e.g. 6, 4, 5"
                                         />
@@ -956,7 +992,7 @@ export function ActionRollComposer({
                                 onClick={() => handleRoll()}
                                 disabled={submitting}
                                 className={cn(
-                                    "w-full font-bold text-xs py-2.5 shadow-md",
+                                    "flex-1 font-bold text-xs py-2.5 shadow-md",
                                     diceMode === "PHYSICAL"
                                         ? "bg-amber-600 hover:bg-amber-500 text-white"
                                         : "bg-indigo-600 hover:bg-indigo-500 text-white"
@@ -966,9 +1002,23 @@ export function ActionRollComposer({
                                 {submitting
                                     ? "Resolving in KMP Engine..."
                                     : diceMode === "PHYSICAL"
-                                    ? "Resolve Physical Tabletop Roll"
-                                    : "Execute Simulated Auto-Roll"}
+                                      ? "Resolve Physical Tabletop Roll"
+                                      : "Execute Simulated Auto-Roll"}
                             </Button>
+
+                            {diceMode === "PHYSICAL" && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={submitting}
+                                    onClick={() => handleRoll("SIMULATED")}
+                                    title="Roll digital dice once without changing your Physical default"
+                                    className="px-3 text-xs font-semibold border-indigo-500/40 bg-indigo-950/50 hover:bg-indigo-600 text-indigo-200 hover:text-white shrink-0"
+                                >
+                                    <Zap className="w-3.5 h-3.5 mr-1 text-amber-400" />
+                                    Auto-Roll
+                                </Button>
+                            )}
                         </div>
                     </div>
 

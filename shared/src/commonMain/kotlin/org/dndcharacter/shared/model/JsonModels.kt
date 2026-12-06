@@ -36,7 +36,8 @@ data class CharacterProficiencies(
     val companionUpcastLevel: Int? = null,
     val concentrationSlotLevel: Int? = null,
     val arcaneWardHp: Int? = null,
-    val portentDice: Array<Int> = emptyArray()
+    val portentDice: Array<Int> = emptyArray(),
+    val portentUsedDice: Array<Int> = emptyArray()
 ) {
     // Manual equals/hashCode removed
 }
