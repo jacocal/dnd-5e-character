@@ -2843,4 +2843,383 @@ class GameEngineTest {
         assertEquals(15 + (hlUse.lastRollOutcome?.totalHealing ?: 0), hlUse.character.hpCurrent)
         assertEquals(2, hlUse.sheet.trackedResources.first { it.resource.id == "healing-light" }.used)
     }
+
+    @Test
+    fun testBatch3MultiBeamSpellsAndOngoingEffects() {
+        val warlockClass = RuleClass(
+            id = "warlock", name = "Warlock", hitDie = 8,
+            savingThrows = arrayOf("WIS", "CHA"),
+            spellcastingAbility = "CHA", spellcastingType = "pact"
+        )
+        val wizardClass = RuleClass(
+            id = "wizard", name = "Wizard", hitDie = 6,
+            savingThrows = arrayOf("INT", "WIS"),
+            spellcastingAbility = "INT", spellcastingType = "full"
+        )
+        val paladinClass = RuleClass(
+            id = "paladin", name = "Paladin", hitDie = 10,
+            savingThrows = arrayOf("WIS", "CHA"),
+            spellcastingAbility = "CHA", spellcastingType = "half"
+        )
+        val rangerClass = RuleClass(
+            id = "ranger", name = "Ranger", hitDie = 10,
+            savingThrows = arrayOf("STR", "DEX"),
+            spellcastingAbility = "WIS", spellcastingType = "half"
+        )
+
+        val eldritchBlast = Spell(
+            id = "eldritch-blast", name = "Eldritch Blast", level = 0, school = "Evocation",
+            classes = arrayOf("warlock"),
+            mechanics = SpellMechanics(
+                actionType = "attack",
+                damage = arrayOf(SpellDamagePart(dice = "1d10", type = "force")),
+                cantripScaling = mapOf("5" to "2d10", "11" to "3d10", "17" to "4d10")
+            )
+        )
+        val hexSpell = Spell(
+            id = "hex", name = "Hex", level = 1, school = "Enchantment", isConcentration = true,
+            classes = arrayOf("warlock"),
+            mechanics = SpellMechanics(
+                actionType = "buff",
+                rider = CombatRider(id = "spell-hex", name = "Hex (+1d6 Necrotic)", dice = "1d6", damageType = "necrotic", appliesTo = "attack_damage")
+            )
+        )
+        val scorchingRay = Spell(
+            id = "scorching-ray", name = "Scorching Ray", level = 2, school = "Evocation",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(
+                actionType = "attack",
+                damage = arrayOf(SpellDamagePart(dice = "6d6", type = "fire")),
+                upcast = SpellUpcastRule(perSlotLevel = 1, bonusDice = "2d6")
+            )
+        )
+        val magicMissile = Spell(
+            id = "magic-missile", name = "Magic Missile", level = 1, school = "Evocation",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(
+                actionType = "auto_damage",
+                damage = arrayOf(SpellDamagePart(dice = "3d4", flatBonus = 3, type = "force")),
+                upcast = SpellUpcastRule(perSlotLevel = 1, bonusDice = "1d4", bonusFlat = 1)
+            )
+        )
+        val chromaticOrb = Spell(
+            id = "chromatic-orb", name = "Chromatic Orb", level = 1, school = "Evocation",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(
+                actionType = "attack",
+                damage = arrayOf(SpellDamagePart(dice = "3d8", type = "fire")),
+                upcast = SpellUpcastRule(perSlotLevel = 1, bonusDice = "1d8")
+            )
+        )
+        val dragonsBreath = Spell(
+            id = "dragons-breath", name = "Dragon's Breath", level = 2, school = "Transmutation", isConcentration = true,
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "buff")
+        )
+        val enlargeReduce = Spell(
+            id = "enlargereduce", name = "Enlarge/Reduce", level = 2, school = "Transmutation", isConcentration = true,
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "buff")
+        )
+        val conjureVolleyLegacy = Spell(
+            id = "conjure-volley", name = "Conjure Volley", level = 5, school = "Conjuration",
+            classes = arrayOf("ranger"),
+            mechanics = SpellMechanics(actionType = "save", saveAbility = "DEX", saveHalfDamage = false) // Legacy missing damage array
+        )
+        val timeStop = Spell(
+            id = "time-stop", name = "Time Stop", level = 9, school = "Transmutation",
+            classes = arrayOf("wizard"),
+            mechanics = SpellMechanics(actionType = "utility")
+        )
+        val blessSpell = Spell(
+            id = "bless", name = "Bless", level = 1, school = "Enchantment", isConcentration = true,
+            classes = arrayOf("paladin"),
+            mechanics = SpellMechanics(actionType = "buff")
+        )
+        val searingSmite = Spell(
+            id = "searing-smite", name = "Searing Smite", level = 1, school = "Evocation", isConcentration = false,
+            classes = arrayOf("paladin"),
+            mechanics = SpellMechanics(
+                actionType = "buff",
+                rider = CombatRider(id = "spell-searing-smite", name = "Searing Smite (+1d6 Fire)", dice = "1d6", damageType = "fire", appliesTo = "melee_damage", consumesSlotLevel = 1)
+            )
+        )
+        val cordonOfArrows = Spell(
+            id = "cordon-of-arrows", name = "Cordon of Arrows", level = 2, school = "Transmutation", isConcentration = false,
+            classes = arrayOf("ranger"),
+            mechanics = SpellMechanics(actionType = "save", saveAbility = "DEX", damage = arrayOf(SpellDamagePart(dice = "1d6", type = "piercing")))
+        )
+        val longsword = Item(id = "longsword", name = "Longsword", type = "Martial Melee Weapon", category = "weapon", damageDice = "1d8", damageType = "slashing")
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(warlockClass, wizardClass, paladinClass, rangerClass),
+            items = arrayOf(longsword),
+            spells = arrayOf(
+                eldritchBlast, hexSpell, scorchingRay, magicMissile, chromaticOrb,
+                dragonsBreath, enlargeReduce, conjureVolleyLegacy, timeStop,
+                blessSpell, searingSmite, cordonOfArrows
+            )
+        )
+
+        // 1. Eldritch Blast (Lv 5 Aasimar Warlock with Agonizing Blast + active Hex + active Celestial Revelation)
+        val warlock = Character(
+            id = 601, name = "Wyll", raceId = "aasimar", level = 5, cha = 18, con = 14, hpCurrent = 38, hpMax = 38,
+            classes = arrayOf(CharacterClass(characterId = 601, classId = "warlock", level = 5, hitDie = 8)),
+            proficiencies = CharacterProficiencies(featureChoices = mapOf("warlock:inv:2:1" to "inv-agonizing-blast")),
+            activeModifiers = arrayOf(
+                ActiveModifier("celestial-revelation", "Celestial Revelation", Modifier(type = "state", target = "celestial_revelation", value = 1), "manual_disable")
+            ),
+            spells = arrayOf(
+                CharacterSpell(characterId = 601, spellId = "eldritch-blast", prepared = true, spell = eldritchBlast),
+                CharacterSpell(characterId = 601, spellId = "hex", prepared = true, isConcentrating = true, spell = hexSpell)
+            )
+        )
+        val wSheet = GameEngine.resolve(warlock, catalog)
+        // Both beams hit vs AC 15 (attack bonus +7: 12+7=19 hit, 14+7=21 hit)
+        // Beam 1: d10(6)+4 CHA = 10, Hex d6(4), Celestial Rev +3 PB (1/Turn!)
+        // Beam 2: d10(7)+4 CHA = 11, Hex d6(5) (NO 2nd Celestial Rev!)
+        val ebBothHit = RollResolver.executeRoll(
+            wSheet,
+            RollRequest(
+                rollType = "spell",
+                targetId = "eldritch-blast",
+                targetAcOrDc = 15,
+                selectedRiderIds = arrayOf("spell-hex", "rider-celestial-revelation"),
+                diceMode = "PHYSICAL",
+                physicalD20Rolls = arrayOf(12, 14),
+                physicalDamageRolls = arrayOf(6, 4, 7, 5)
+            )
+        )
+        assertEquals(2, ebBothHit.d20Rolls.size)
+        assertEquals(33, ebBothHit.totalDamage) // (6+4) + 4 + 3 + (7+4) + 5
+        assertEquals(1, ebBothHit.damageParts.count { it.source.contains("Celestial Revelation") })
+        assertEquals(2, ebBothHit.damageParts.count { it.source.contains("Hex") })
+
+        // Beam 1 misses (4+7=11 < 15), Beam 2 hits (14+7=21 >= 15) -> only Beam 2 deals damage!
+        val ebOneHit = RollResolver.executeRoll(
+            wSheet,
+            RollRequest(
+                rollType = "spell",
+                targetId = "eldritch-blast",
+                targetAcOrDc = 15,
+                selectedRiderIds = arrayOf("spell-hex", "rider-celestial-revelation"),
+                diceMode = "PHYSICAL",
+                physicalD20Rolls = arrayOf(4, 14),
+                physicalDamageRolls = arrayOf(8, 3)
+            )
+        )
+        assertEquals(18, ebOneHit.totalDamage) // (8+4) + 3 + 3
+        assertEquals(1, ebOneHit.damageParts.count { it.source.startsWith("Beam 2") })
+        assertEquals(0, ebOneHit.damageParts.count { it.source.startsWith("Beam 1") })
+
+        // 2. Scorching Ray (Lv 3 upcast -> 4 independent rays), Magic Missile (Lv 2 -> 4 darts), Chromatic Orb (2024 Leap), Dragon's Breath, Enlarge/Reduce, Time Stop
+        val wizard = Character(
+            id = 602, name = "Gale", raceId = "human", level = 17, int = 18, str = 10, con = 14, hpCurrent = 100, hpMax = 100,
+            classes = arrayOf(CharacterClass(characterId = 602, classId = "wizard", level = 17, hitDie = 6)),
+            spells = arrayOf(scorchingRay, magicMissile, chromaticOrb, dragonsBreath, enlargeReduce, timeStop).map {
+                CharacterSpell(characterId = 602, spellId = it.id, prepared = true, spell = it)
+            }.toTypedArray()
+        )
+        val wizSheet = GameEngine.resolve(wizard, catalog)
+
+        // Scorching Ray Lv 3 -> 4 rays; atk bonus +10 (+6 PB + 4 INT); AC 16: d20 [15(Hit), 2(Miss), 20(CRIT), 10(Hit)]
+        val srOutcome = RollResolver.executeRoll(
+            wizSheet,
+            RollRequest(
+                rollType = "spell",
+                targetId = "scorching-ray",
+                slotLevel = 3,
+                targetAcOrDc = 16,
+                diceMode = "PHYSICAL",
+                physicalD20Rolls = arrayOf(15, 2, 20, 10),
+                physicalDamageRolls = arrayOf(4, 5, 3, 4, 5, 6, 2, 3) // Ray1(2d6)=9, Ray3 CRIT(4d6)=18, Ray4(2d6)=5
+            )
+        )
+        assertEquals(4, srOutcome.d20Rolls.size)
+        assertEquals(3, srOutcome.damageParts.size)
+        assertEquals(32, srOutcome.totalDamage)
+        assertTrue(srOutcome.isCriticalHit)
+
+        // Magic Missile Lv 2 -> 4 separate 1d4+1 Force darts
+        val mmOutcome = RollResolver.executeRoll(
+            wizSheet,
+            RollRequest(
+                rollType = "spell",
+                targetId = "magic-missile",
+                slotLevel = 2,
+                diceMode = "PHYSICAL",
+                physicalDamageRolls = arrayOf(3, 4, 2, 1)
+            )
+        )
+        assertEquals(4, mmOutcome.damageParts.size)
+        assertEquals(14, mmOutcome.totalDamage) // (3+1)+(4+1)+(2+1)+(1+1)
+
+        // Chromatic Orb (2024 Leap): matching dice [6, 6, 3] triggers Leap; distinct [6, 5, 3] does not!
+        val coLeap = RollResolver.executeRoll(
+            wizSheet,
+            RollRequest(
+                rollType = "spell",
+                targetId = "chromatic-orb",
+                slotLevel = 1,
+                diceMode = "PHYSICAL",
+                physicalD20Rolls = arrayOf(15),
+                physicalDamageRolls = arrayOf(6, 6, 3)
+            )
+        )
+        assertTrue(coLeap.triggeredEffects.any { it.contains("Chromatic Orb Leap") })
+        val coNoLeap = RollResolver.executeRoll(
+            wizSheet,
+            RollRequest(
+                rollType = "spell",
+                targetId = "chromatic-orb",
+                slotLevel = 1,
+                diceMode = "PHYSICAL",
+                physicalD20Rolls = arrayOf(15),
+                physicalDamageRolls = arrayOf(6, 5, 3)
+            )
+        )
+        assertFalse(coNoLeap.triggeredEffects.any { it.contains("Chromatic Orb Leap") })
+
+        // Dragon's Breath: cast -> emits concentration:dragons-breath (fire), SWITCH_EFFECT_VARIANT -> cold!
+        val dbCast = GameEngine.dispatch(
+            wizard, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "dragons-breath", slotLevel = 2))
+        )
+        val dbActionFire = dbCast.sheet.actions.first { it.id == "concentration:dragons-breath" }
+        assertEquals("fire", dbActionFire.damageType)
+        assertEquals("3d6", dbActionFire.baseDamageDice)
+        val dbSwitched = GameEngine.dispatch(
+            dbCast.character, catalog,
+            GameCommandPayload(type = "SWITCH_EFFECT_VARIANT", targetId = "dragons-breath", textValue = "cold")
+        )
+        val dbActionCold = dbSwitched.sheet.actions.first { it.id == "concentration:dragons-breath" }
+        assertEquals("cold", dbActionCold.damageType)
+        val dbFollowUp = GameEngine.dispatch(
+            dbSwitched.character, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "concentration", targetId = "concentration:dragons-breath", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(4, 5, 6))
+            )
+        )
+        assertEquals(null, dbFollowUp.lastRollOutcome?.consumedSlotLevel)
+        assertEquals("cold", dbFollowUp.lastRollOutcome?.damageParts?.firstOrNull()?.damageType)
+        assertEquals(15, dbFollowUp.lastRollOutcome?.totalDamage)
+
+        // Enlarge/Reduce: Enlarge default (+1d4 conc-enlarge rider + STR Adv) -> SWITCH_EFFECT_VARIANT -> Reduce (no conc-enlarge, STR Disadv)!
+        val enCast = GameEngine.dispatch(
+            wizard, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "enlargereduce", slotLevel = 2))
+        )
+        assertTrue(enCast.sheet.availableRiders.any { it.id == "conc-enlarge" })
+        assertEquals("ADVANTAGE", enCast.sheet.savingThrows.first { it.ability == "str" }.advantageState)
+        assertEquals("ADVANTAGE", enCast.sheet.skills.first { it.key == "athletics" }.advantageState)
+        val redSwitch = GameEngine.dispatch(
+            enCast.character, catalog,
+            GameCommandPayload(type = "SWITCH_EFFECT_VARIANT", targetId = "enlargereduce")
+        )
+        assertFalse(redSwitch.sheet.availableRiders.any { it.id == "conc-enlarge" })
+        assertEquals("DISADVANTAGE", redSwitch.sheet.savingThrows.first { it.ability == "str" }.advantageState)
+        assertEquals("DISADVANTAGE", redSwitch.sheet.skills.first { it.key == "athletics" }.advantageState)
+
+        // Time Stop: rolls 1d4+1 extra turns
+        val tsOutcome = RollResolver.executeRoll(
+            wizSheet,
+            RollRequest(rollType = "spell", targetId = "time-stop", slotLevel = 9, diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(3))
+        )
+        assertTrue(tsOutcome.triggeredEffects.any { it.contains("Gained 4 extra turns") })
+
+        // 3. Conjure Volley (legacy empty damage array -> 8d8 Force DEX save half) & Cordon of Arrows (4 -> 3 -> ... -> auto-expire)
+        val ranger = Character(
+            id = 603, name = "Minsc", raceId = "human", level = 17, wis = 16, con = 14, hpCurrent = 120, hpMax = 120,
+            classes = arrayOf(CharacterClass(characterId = 603, classId = "ranger", level = 17, hitDie = 10)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 603, spellId = "conjure-volley", prepared = true, spell = conjureVolleyLegacy),
+                CharacterSpell(characterId = 603, spellId = "cordon-of-arrows", prepared = true, spell = cordonOfArrows)
+            )
+        )
+        val cvOutcome = RollResolver.executeRoll(
+            GameEngine.resolve(ranger, catalog),
+            RollRequest(
+                rollType = "spell",
+                targetId = "conjure-volley",
+                slotLevel = 5,
+                diceMode = "PHYSICAL",
+                physicalDamageRolls = arrayOf(5, 5, 5, 5, 5, 5, 5, 5)
+            )
+        )
+        assertEquals(40, cvOutcome.totalDamage)
+        assertEquals("force", cvOutcome.damageParts.firstOrNull()?.damageType)
+        assertEquals("DEX", cvOutcome.saveAbility)
+
+        val cordonCast = GameEngine.dispatch(
+            ranger, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "cordon-of-arrows", slotLevel = 2))
+        )
+        assertTrue(cordonCast.sheet.actions.any { it.id == "ongoing:cordon-of-arrows" && it.actionCategory == "ongoing" })
+        assertEquals(4, cordonCast.character.activeModifiers?.first { it.sourceId == "cordon-of-arrows" }?.modifier?.value)
+        var curRanger = cordonCast.character
+        for (expectedRem in listOf(3, 2, 1)) {
+            val trig = GameEngine.dispatch(
+                curRanger, catalog,
+                GameCommandPayload(
+                    type = "EXECUTE_ROLL",
+                    rollRequest = RollRequest(rollType = "concentration", targetId = "ongoing:cordon-of-arrows", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(4))
+                )
+            )
+            assertEquals(4, trig.lastRollOutcome?.totalDamage)
+            assertEquals(null, trig.lastRollOutcome?.consumedSlotLevel)
+            assertEquals(expectedRem, trig.character.activeModifiers?.first { it.sourceId == "cordon-of-arrows" }?.modifier?.value)
+            curRanger = trig.character
+        }
+        val finalArrow = GameEngine.dispatch(
+            curRanger, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "concentration", targetId = "ongoing:cordon-of-arrows", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(5))
+            )
+        )
+        assertEquals(5, finalArrow.lastRollOutcome?.totalDamage)
+        assertFalse(finalArrow.character.activeModifiers?.any { it.sourceId == "cordon-of-arrows" } == true) // Auto-expired at 0 arrows!
+
+        // 4. Non-Concentration Searing Smite Ongoing Burn (Lv 2 -> 2d6 Fire, does NOT touch active Bless Concentration!)
+        val paladin = Character(
+            id = 604, name = "Minthara", raceId = "human", level = 5, str = 18, cha = 16, con = 14, hpCurrent = 44, hpMax = 44,
+            classes = arrayOf(CharacterClass(characterId = 604, classId = "paladin", level = 5, hitDie = 10)),
+            inventory = arrayOf(CharacterInventoryItem(id = 1, characterId = 604, itemId = "longsword", equipped = true, item = longsword)),
+            spells = arrayOf(
+                CharacterSpell(characterId = 604, spellId = "bless", prepared = true, isConcentrating = true, spell = blessSpell),
+                CharacterSpell(characterId = 604, spellId = "searing-smite", prepared = true, spell = searingSmite)
+            )
+        )
+        val smiteHit = GameEngine.dispatch(
+            paladin, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(
+                    rollType = "weapon_attack",
+                    targetId = "longsword",
+                    targetAcOrDc = 14,
+                    selectedRiderIds = arrayOf("spell-searing-smite"),
+                    smiteSlotLevel = 2,
+                    diceMode = "PHYSICAL",
+                    physicalD20Rolls = arrayOf(15),
+                    physicalDamageRolls = arrayOf(6, 4, 5)
+                )
+            )
+        )
+        assertTrue(smiteHit.character.spells?.first { it.spellId == "bless" }?.isConcentrating == true) // Bless Concentration untouched!
+        val burnAction = smiteHit.sheet.actions.first { it.id == "ongoing:searing-smite" }
+        assertEquals("ongoing", burnAction.actionCategory)
+        assertEquals("2d6", burnAction.baseDamageDice)
+        val burnTick = GameEngine.dispatch(
+            smiteHit.character, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "concentration", targetId = "ongoing:searing-smite", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(5, 6))
+            )
+        )
+        assertEquals(11, burnTick.lastRollOutcome?.totalDamage)
+        assertEquals(null, burnTick.lastRollOutcome?.consumedSlotLevel)
+        assertTrue(burnTick.character.spells?.first { it.spellId == "bless" }?.isConcentrating == true)
+    }
 }
