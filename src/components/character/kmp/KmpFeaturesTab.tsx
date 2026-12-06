@@ -52,16 +52,16 @@ export function KmpFeaturesTab({ section = "all" }: KmpFeaturesTabProps) {
                         {featureChoiceSlots.map((slot: any) => (
                             <div
                                 key={slot.slotId}
-                                className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.04] space-y-2"
+                                className="min-w-0 overflow-hidden p-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.04] space-y-2"
                             >
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-400">
+                                <div className="flex flex-col gap-1.5 min-w-0">
+                                    <span className="text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-400 leading-tight break-words">
                                         {slot.sourceClass} (L{slot.unlockLevel}) · {slot.category}
                                     </span>
                                     {slot.selectedOptionSummary && (
                                         <Badge
                                             variant="outline"
-                                            className="text-[9px] h-4 px-1.5 border-amber-500/40 text-amber-700 dark:text-amber-300"
+                                            className="w-fit max-w-full h-auto py-0.5 px-2 text-[10px] leading-snug whitespace-normal break-words border-amber-500/40 text-amber-800 dark:text-amber-300"
                                         >
                                             {slot.selectedOptionSummary}
                                         </Badge>
@@ -72,23 +72,28 @@ export function KmpFeaturesTab({ section = "all" }: KmpFeaturesTabProps) {
                                     value={slot.selectedOptionId || ""}
                                     onValueChange={(optId) => viewModel?.selectFeatureChoice(slot.slotId, optId)}
                                 >
-                                    <SelectTrigger className="h-8 text-xs font-medium bg-background border-border">
+                                    <SelectTrigger className="w-full min-w-0 h-8 text-xs font-medium bg-background border-border [&>span]:truncate">
                                         <SelectValue placeholder={`Choose ${slot.category}...`} />
                                     </SelectTrigger>
-                                    <SelectContent className="max-h-72">
+                                    <SelectContent className="max-h-72 max-w-[calc(100vw-2rem)] sm:max-w-[420px]">
                                         {(slot.options || []).map((opt: any) => (
-                                            <SelectItem key={opt.id} value={opt.id}>
-                                                <span className="font-semibold">{opt.name}</span> —{" "}
-                                                <span className="text-muted-foreground text-[11px]">
-                                                    {opt.effectSummary}
-                                                </span>
+                                            <SelectItem key={opt.id} value={opt.id} className="whitespace-normal">
+                                                <span className="font-semibold">{opt.name}</span>
+                                                {opt.effectSummary && (
+                                                    <>
+                                                        {" — "}
+                                                        <span className="text-muted-foreground text-[11px]">
+                                                            {opt.effectSummary}
+                                                        </span>
+                                                    </>
+                                                )}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
                                 </Select>
 
                                 {slot.selectedOptionId && (
-                                    <p className="text-[11px] text-muted-foreground leading-snug">
+                                    <p className="text-[11px] text-muted-foreground leading-snug break-words">
                                         {(slot.options || []).find((o: any) => o.id === slot.selectedOptionId)?.description}
                                     </p>
                                 )}
