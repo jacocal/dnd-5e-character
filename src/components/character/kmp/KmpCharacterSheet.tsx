@@ -263,7 +263,7 @@ function KmpPageContent({ characterId }: { characterId: number }) {
 
                         <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
-                                <h1 className="text-sm sm:text-base font-bold text-foreground leading-tight truncate">
+                                <h1 className="font-display text-base sm:text-lg font-bold tracking-wide text-foreground leading-tight truncate">
                                     {character.name}
                                 </h1>
                                 <Badge

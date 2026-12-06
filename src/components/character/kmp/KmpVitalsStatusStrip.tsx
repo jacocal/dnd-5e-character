@@ -108,6 +108,7 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
     const isBloodied = hpCurrent > 0 && hpCurrent <= Math.floor(effectiveMaxHp / 2);
 
     const combatStats = state?.resolvedCombatStats;
+    const primarySpellStat = (state?.resolvedSpellcastingStats || [])[0];
     const ac: number = combatStats?.armorClass ?? character.armorClass ?? 10;
     const acBreakdown: string = combatStats?.armorClassBreakdown || `AC ${ac}`;
     const initiative: number = combatStats?.initiative ?? 0;
@@ -786,16 +787,16 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
 
     return (
         <TooltipProvider delayDuration={200}>
-            {/* DESKTOP: Single Calm Unified Vitals & Status Strip */}
-            <div className="hidden lg:block rounded-2xl border border-border bg-card shadow-xs px-4 py-3 space-y-2.5">
-                <div className="flex items-center justify-between gap-4">
-                    {/* Left: Single Unified HP Pill (Damage / Heal / Temp HP) */}
-                    <div className="flex items-center gap-3 min-w-0">
+            {/* DESKTOP: Hero Tabletop Vitals & Status Strip */}
+            <div className="hidden lg:block rounded-2xl border border-border bg-card shadow-sm px-4 py-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                    {/* Left: Single Unified HP Pill + Hero Combat Stats */}
+                    <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
                         <Popover open={hpPopoverOpen} onOpenChange={setHpPopoverOpen}>
                             <PopoverTrigger asChild>
                                 <button
                                     type="button"
-                                    className="group flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-muted/60 hover:bg-muted border border-border/80 hover:border-indigo-500/40 transition-colors text-left"
+                                    className="group flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-muted/60 hover:bg-muted border border-border hover:border-amber-600/40 transition-colors text-left"
                                     title="Click to apply Damage, Heal, or Temporary HP"
                                 >
                                     <Heart
@@ -809,16 +810,20 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
                                         )}
                                     />
                                     <div className="space-y-1">
-                                        <div className="flex items-baseline gap-1.5 font-mono tabular-nums leading-none">
-                                            <span className="text-sm font-bold text-foreground">{hpCurrent}</span>
-                                            <span className="text-xs text-muted-foreground">/ {effectiveMaxHp} HP</span>
+                                        <div className="flex items-baseline gap-1.5 leading-none">
+                                            <span className="font-display text-lg font-bold tabular-nums text-foreground">
+                                                {hpCurrent}
+                                            </span>
+                                            <span className="text-xs font-mono text-muted-foreground">
+                                                / {effectiveMaxHp} HP
+                                            </span>
                                             {tempHp > 0 && (
-                                                <span className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+                                                <span className="text-[11px] font-mono font-semibold text-sky-600 dark:text-sky-400">
                                                     (+{tempHp})
                                                 </span>
                                             )}
                                         </div>
-                                        <div className="w-28 h-1.5 rounded-full bg-background overflow-hidden">
+                                        <div className="w-32 h-1.5 rounded-full bg-background overflow-hidden">
                                             <div
                                                 className={cn(
                                                     "h-full transition-all duration-300",
@@ -828,7 +833,7 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
                                             />
                                         </div>
                                     </div>
-                                    <span className="text-[10px] font-mono font-semibold text-muted-foreground group-hover:text-foreground pl-1 border-l border-border/70">
+                                    <span className="text-xs font-mono font-semibold text-muted-foreground group-hover:text-foreground pl-1.5 border-l border-border/70">
                                         ±
                                     </span>
                                 </button>
@@ -838,16 +843,22 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
                             </PopoverContent>
                         </Popover>
 
-                        <Separator orientation="vertical" className="h-7" />
+                        <Separator orientation="vertical" className="h-8" />
 
-                        {/* Core Stat Pills: AC, Init, Speed, Inspiration */}
-                        <div className="flex items-center gap-2">
+                        {/* Core Tabletop Stat Blocks: AC, Init, Speed, Spell DC/Atk (for casters), Inspiration */}
+                        <div className="flex items-center gap-2 flex-wrap">
                             <Tooltip>
                                 <TooltipTrigger asChild>
-                                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-muted/50 border border-border/70 text-xs font-mono tabular-nums cursor-help">
-                                        <Shield className="w-3.5 h-3.5 text-indigo-500" />
-                                        <span className="text-muted-foreground font-sans text-[11px]">AC</span>
-                                        <span className="font-bold text-foreground">{ac}</span>
+                                    <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-muted/50 border border-border cursor-help">
+                                        <Shield className="w-4 h-4 text-primary" />
+                                        <div className="flex items-baseline gap-1.5">
+                                            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                                AC
+                                            </span>
+                                            <span className="font-display text-base font-bold tabular-nums text-foreground leading-none">
+                                                {ac}
+                                            </span>
+                                        </div>
                                     </div>
                                 </TooltipTrigger>
                                 <TooltipContent>
@@ -873,18 +884,23 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
                                     });
                                 }}
                                 title="Click to open Initiative Roll Composer (right-click for quick auto-roll)"
-                                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-muted/50 hover:bg-indigo-500/10 hover:border-indigo-500/40 border border-border/70 text-xs font-mono tabular-nums transition-colors"
+                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-muted/50 hover:bg-amber-500/10 hover:border-amber-500/45 border border-border transition-colors"
                             >
                                 <Zap className="w-3.5 h-3.5 text-amber-500" />
-                                <span className="text-muted-foreground font-sans text-[11px]">Init</span>
-                                <span className="font-bold text-foreground">
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                    Init
+                                </span>
+                                <span className="font-display text-base font-bold tabular-nums text-foreground leading-none">
                                     {initiative >= 0 ? `+${initiative}` : initiative}
                                 </span>
                             </button>
 
-                            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-muted/50 border border-border/70 text-xs font-mono tabular-nums">
+                            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-muted/50 border border-border">
                                 <Footprints className="w-3.5 h-3.5 text-muted-foreground" />
-                                <span className="font-bold text-foreground">{speed} ft</span>
+                                <span className="font-display text-base font-bold tabular-nums text-foreground leading-none">
+                                    {speed}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground">ft</span>
                                 {isDraconicFlightActive && (
                                     <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
                                         <Wind className="w-3 h-3" />
@@ -893,15 +909,40 @@ export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: ()
                                 )}
                             </div>
 
+                            {primarySpellStat && (
+                                <div
+                                    className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-violet-500/10 border border-violet-500/30"
+                                    title={`${primarySpellStat.className} Spellcasting (${primarySpellStat.ability})`}
+                                >
+                                    <div className="flex items-baseline gap-1">
+                                        <span className="text-[10px] font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
+                                            DC
+                                        </span>
+                                        <span className="font-display text-base font-bold tabular-nums text-violet-900 dark:text-violet-200 leading-none">
+                                            {primarySpellStat.saveDC}
+                                        </span>
+                                    </div>
+                                    <span className="text-violet-400/60">·</span>
+                                    <div className="flex items-baseline gap-1">
+                                        <span className="text-[10px] font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
+                                            Atk
+                                        </span>
+                                        <span className="font-display text-base font-bold tabular-nums text-violet-900 dark:text-violet-200 leading-none">
+                                            +{primarySpellStat.attackBonus}
+                                        </span>
+                                    </div>
+                                </div>
+                            )}
+
                             <button
                                 type="button"
                                 onClick={() => viewModel?.toggleInspiration()}
                                 title="Toggle Heroic Inspiration (2024 PHB: Reroll any die)"
                                 className={cn(
-                                    "flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition-colors",
+                                    "flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors",
                                     inspiration
-                                        ? "bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300"
-                                        : "bg-muted/40 border-border/70 text-muted-foreground hover:text-foreground"
+                                        ? "bg-amber-500/15 border-amber-500/45 text-amber-800 dark:text-amber-300"
+                                        : "bg-muted/40 border-border text-muted-foreground hover:text-foreground"
                                 )}
                             >
                                 <Star className={cn("w-3.5 h-3.5", inspiration && "fill-amber-500 text-amber-500")} />
