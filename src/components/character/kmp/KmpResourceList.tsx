@@ -163,6 +163,17 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
                         Heal (2d6)
                     </Button>
                 )}
+                {resourceId === "warrior-of-the-gods" && remaining >= 2 && (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs px-2.5 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                        onClick={() => viewModel?.useResource(resourceId, 2)}
+                        title="Spend 2 Warrior of the Gods dice to roll 2d12 HP heal"
+                    >
+                        Heal (2d12)
+                    </Button>
+                )}
                 {resourceId === "ki-points" && (
                     <>
                         <Button
@@ -234,7 +245,9 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
                         ? " (+5 HP)"
                         : resourceId === "healing-light"
                           ? " (1d6 Heal)"
-                          : ""}
+                          : resourceId === "warrior-of-the-gods"
+                            ? " (1d12 Heal)"
+                            : ""}
                 </Button>
             </div>
 

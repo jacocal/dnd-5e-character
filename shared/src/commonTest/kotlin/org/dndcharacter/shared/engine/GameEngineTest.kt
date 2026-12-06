@@ -3735,4 +3735,269 @@ class GameEngineTest {
         assertEquals("1d8", danceUnarmed.baseDamageDice)
         assertEquals("DEX", danceUnarmed.attackAbility)
     }
+
+    @Test
+    fun testBatch5bHighTierSubclassMechanics() {
+        val bardClass = RuleClass(id = "bard", name = "Bard", hitDie = 8, savingThrows = arrayOf("DEX", "CHA"), spellcastingAbility = "CHA", spellcastingType = "full")
+        val rangerClass = RuleClass(id = "ranger", name = "Ranger", hitDie = 10, savingThrows = arrayOf("STR", "DEX"), spellcastingAbility = "WIS", spellcastingType = "half")
+        val sorcererClass = RuleClass(id = "sorcerer", name = "Sorcerer", hitDie = 6, savingThrows = arrayOf("CON", "CHA"), spellcastingAbility = "CHA", spellcastingType = "full")
+        val druidClass = RuleClass(id = "druid", name = "Druid", hitDie = 8, savingThrows = arrayOf("INT", "WIS"), spellcastingAbility = "WIS", spellcastingType = "full")
+        val clericClass = RuleClass(id = "cleric", name = "Cleric", hitDie = 8, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "WIS", spellcastingType = "full")
+        val wizardClass = RuleClass(id = "wizard", name = "Wizard", hitDie = 6, savingThrows = arrayOf("INT", "WIS"), spellcastingAbility = "INT", spellcastingType = "full")
+        val barbarianClass = RuleClass(id = "barbarian", name = "Barbarian", hitDie = 12, savingThrows = arrayOf("STR", "CON"))
+        val warlockClass = RuleClass(id = "warlock", name = "Warlock", hitDie = 8, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "CHA", spellcastingType = "pact")
+        val paladinClass = RuleClass(id = "paladin", name = "Paladin", hitDie = 10, savingThrows = arrayOf("WIS", "CHA"), spellcastingAbility = "CHA", spellcastingType = "half")
+        val fighterClass = RuleClass(id = "fighter", name = "Fighter", hitDie = 10, savingThrows = arrayOf("STR", "CON"))
+
+        val cdClericRes = RuleResource(id = "channel-divinity-cleric", classId = "cleric", name = "Channel Divinity", maxFormula = "2", rechargeOn = "short", unlockLevel = 2)
+
+        val commandSpell = Spell(id = "command", name = "Command", level = 1, school = "Enchantment", classes = arrayOf("bard", "cleric", "paladin"), mechanics = SpellMechanics(actionType = "save", saveAbility = "WIS"))
+        val summonFey = Spell(id = "summon-fey", name = "Summon Fey", level = 3, school = "Conjuration", classes = arrayOf("druid", "ranger", "warlock", "wizard"), mechanics = SpellMechanics(actionType = "utility"))
+        val summonDragon = Spell(id = "summon-dragon", name = "Summon Dragon", level = 5, school = "Conjuration", classes = arrayOf("sorcerer", "wizard"), mechanics = SpellMechanics(actionType = "utility"))
+        val counterspell = Spell(id = "counterspell", name = "Counterspell", level = 3, school = "Abjuration", classes = arrayOf("sorcerer", "warlock", "wizard"), mechanics = SpellMechanics(actionType = "utility"))
+        val dispelMagic = Spell(id = "dispel-magic", name = "Dispel Magic", level = 3, school = "Abjuration", classes = arrayOf("bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "warlock", "wizard"), mechanics = SpellMechanics(actionType = "utility"))
+        val clairvoyance = Spell(id = "clairvoyance", name = "Clairvoyance", level = 3, school = "Divination", classes = arrayOf("bard", "cleric", "sorcerer", "wizard"), mechanics = SpellMechanics(actionType = "utility"))
+        val cureWounds = Spell(
+            id = "cure-wounds", name = "Cure Wounds", level = 1, school = "Abjuration", classes = arrayOf("cleric"),
+            mechanics = SpellMechanics(actionType = "heal", healing = SpellHealingPart(dice = "2d8", addSpellMod = true), upcast = SpellUpcastRule(perSlotLevel = 1, bonusDice = "2d8"))
+        )
+        val fireball = Spell(
+            id = "fireball", name = "Fireball", level = 3, school = "Evocation", classes = arrayOf("wizard", "sorcerer"),
+            mechanics = SpellMechanics(actionType = "save", saveAbility = "DEX", saveHalfDamage = true, damage = arrayOf(SpellDamagePart(dice = "8d6", type = "fire")))
+        )
+        val phantasmalForce = Spell(
+            id = "phantasmal-force", name = "Phantasmal Force", level = 2, school = "Illusion", classes = arrayOf("warlock", "wizard"),
+            mechanics = SpellMechanics(actionType = "save", saveAbility = "INT", damage = arrayOf(SpellDamagePart(dice = "2d8", type = "fire")))
+        )
+
+        val catalog = RulesCatalog(
+            classes = arrayOf(bardClass, rangerClass, sorcererClass, druidClass, clericClass, wizardClass, barbarianClass, warlockClass, paladinClass, fighterClass),
+            resources = arrayOf(cdClericRes),
+            spells = arrayOf(commandSpell, summonFey, summonDragon, counterspell, dispelMagic, clairvoyance, cureWounds, fireball, phantasmalForce)
+        )
+
+        // 1. Auto-Prepared + 1/LR Free Casts: Glamour Lv 6 Command, Fey Wanderer Lv 11 Summon Fey, Draconic Lv 18 Summon Dragon
+        val glamour6 = Character(
+            id = 901, name = "Lira", raceId = "human", level = 6, cha = 18, hpCurrent = 45, hpMax = 45,
+            classes = arrayOf(CharacterClass(characterId = 901, classId = "bard", subclassId = "bard-glamour", level = 6, hitDie = 8))
+        )
+        val glamourFreeCast = GameEngine.dispatch(
+            glamour6, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "command", useFreeCast = true))
+        )
+        assertEquals(null, glamourFreeCast.lastRollOutcome?.consumedSlotLevel)
+        assertTrue(glamourFreeCast.sheet.spellGrantSlots.first { it.selectedSpellId == "command" }.freeCastUsed)
+
+        val fey11 = Character(
+            id = 902, name = "Sylvan", raceId = "human", level = 11, wis = 16, hpCurrent = 90, hpMax = 90,
+            classes = arrayOf(CharacterClass(characterId = 902, classId = "ranger", subclassId = "ranger-fey", level = 11, hitDie = 10))
+        )
+        val feyFreeCast = GameEngine.dispatch(
+            fey11, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "summon-fey", useFreeCast = true))
+        )
+        assertEquals(null, feyFreeCast.lastRollOutcome?.consumedSlotLevel)
+        assertTrue(feyFreeCast.sheet.spellGrantSlots.first { it.selectedSpellId == "summon-fey" }.freeCastUsed)
+
+        val draconic18 = Character(
+            id = 903, name = "Ignis", raceId = "human", level = 18, cha = 20, hpCurrent = 110, hpMax = 110,
+            classes = arrayOf(CharacterClass(characterId = 903, classId = "sorcerer", subclassId = "sorcerer-draconic", level = 18, hitDie = 6))
+        )
+        val dracFreeCast = GameEngine.dispatch(
+            draconic18, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "summon-dragon", useFreeCast = true))
+        )
+        assertEquals(null, dracFreeCast.lastRollOutcome?.consumedSlotLevel)
+        assertTrue(dracFreeCast.sheet.spellGrantSlots.first { it.selectedSpellId == "summon-dragon" }.freeCastUsed)
+
+        // 2. Land Druid Lv 6 Natural Recovery recovers expended spell slots up to ceil(6/2) = 3 levels!
+        val landDruid6 = Character(
+            id = 904, name = "Moss", raceId = "human", level = 6, wis = 18, hpCurrent = 45, hpMax = 45,
+            classes = arrayOf(CharacterClass(characterId = 904, classId = "druid", subclassId = "druid-land", level = 6, hitDie = 8)),
+            usedSpellSlots = SpellSlotMap(mapOf("3" to 1, "1" to 2))
+        )
+        val nrRes = GameEngine.dispatch(landDruid6, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "natural-recovery"))
+        assertEquals(0, nrRes.character.usedSpellSlots?.slots?.get("3") ?: 0) // Recovered 1 Level 3 slot (3/3 budget)
+        assertEquals(2, nrRes.character.usedSpellSlots?.slots?.get("1") ?: 0) // Level 1 slots untouched
+        assertEquals(1, nrRes.sheet.trackedResources.first { it.resource.id == "natural-recovery" }.used)
+
+        // 3. Life Cleric Lv 17: Supreme Healing maximizes healing dice + Blessed Healer note!
+        val life17 = Character(
+            id = 905, name = "Mercy", raceId = "human", level = 17, wis = 20, hpCurrent = 80, hpMax = 120,
+            classes = arrayOf(CharacterClass(characterId = 905, classId = "cleric", subclassId = "cleric-life", level = 17, hitDie = 8)),
+            spells = arrayOf(CharacterSpell(characterId = 905, spellId = "cure-wounds", prepared = true, spell = cureWounds))
+        )
+        val cwLife = GameEngine.dispatch(
+            life17, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "cure-wounds", slotLevel = 1))
+        )
+        // 2d8 maxed = 16 + 5 WIS + (2+1) Disciple of Life = 24 HP!
+        assertEquals(24, cwLife.lastRollOutcome?.totalHealing)
+        assertTrue(cwLife.lastRollOutcome?.triggeredEffects?.any { it.contains("Supreme Healing") } == true)
+        assertTrue(cwLife.lastRollOutcome?.triggeredEffects?.any { it.contains("Blessed Healer") } == true)
+
+        // 4. Evoker Lv 14: Overchannel maximizes Fireball 8d6 -> 48 (+5 INT Empowered Evocation = 53) and spends 1 overchannel!
+        val evoker14 = Character(
+            id = 906, name = "Pyro", raceId = "human", level = 14, int = 20, hpCurrent = 85, hpMax = 85,
+            classes = arrayOf(CharacterClass(characterId = 906, classId = "wizard", subclassId = "wizard-evoker", level = 14, hitDie = 6)),
+            spells = arrayOf(CharacterSpell(characterId = 906, spellId = "fireball", prepared = true, spell = fireball))
+        )
+        val ocRes = GameEngine.dispatch(
+            evoker14, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "spell", targetId = "fireball", slotLevel = 3, selectedRiderIds = arrayOf("rider-overchannel"))
+            )
+        )
+        assertEquals(53, ocRes.lastRollOutcome?.totalDamage) // 8*6=48 maxed dice + 5 INT Empowered Evocation!
+        assertEquals(1, ocRes.sheet.trackedResources.first { it.resource.id == "overchannel" }.used)
+        assertTrue(ocRes.lastRollOutcome?.triggeredEffects?.any { it.contains("Overchannel (Evoker Lv 14+)") } == true)
+
+        // 5. Light Cleric Lv 3: Radiance of the Dawn deals 2d10 + 3 Radiant & spends 1 Channel Divinity!
+        val light3 = Character(
+            id = 907, name = "Sol", raceId = "human", level = 3, wis = 16, hpCurrent = 24, hpMax = 24,
+            classes = arrayOf(CharacterClass(characterId = 907, classId = "cleric", subclassId = "cleric-light", level = 3, hitDie = 8))
+        )
+        val rodRes = GameEngine.dispatch(
+            light3, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "feature", targetId = "light-radiance-of-the-dawn", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(7, 8))
+            )
+        )
+        assertEquals(18, rodRes.lastRollOutcome?.totalDamage) // 7 + 8 + 3 Cleric Lv
+        assertEquals(1, rodRes.sheet.trackedResources.first { it.resource.id == "channel-divinity-cleric" }.used)
+
+        // 6. Zealot Barbarian Lv 6: Warrior of the Gods (max 5 d12s) -> spend 2 rolls 2d12 and heals HP!
+        val zealot6 = Character(
+            id = 908, name = "Valkyrie", raceId = "human", level = 6, str = 18, con = 16, hpCurrent = 30, hpMax = 65,
+            classes = arrayOf(CharacterClass(characterId = 908, classId = "barbarian", subclassId = "barbarian-zealot", level = 6, hitDie = 12))
+        )
+        val wgUse = GameEngine.dispatch(zealot6, catalog, GameCommandPayload(type = "USE_RESOURCE", targetId = "warrior-of-the-gods", amount = 2))
+        val wgTracked = wgUse.sheet.trackedResources.first { it.resource.id == "warrior-of-the-gods" }
+        assertEquals(5, wgTracked.max)
+        assertEquals(2, wgTracked.used)
+        assertTrue((wgUse.lastRollOutcome?.totalHealing ?: 0) in 2..24)
+        assertEquals(30 + (wgUse.lastRollOutcome?.totalHealing ?: 0), wgUse.character.hpCurrent)
+
+        // 7. Stars Druid Lv 14: Full of Stars halves physical dmg while in Starry Form + Cosmic Omen adds +1d6!
+        val stars14 = Character(
+            id = 909, name = "Astra", raceId = "human", level = 14, wis = 20, con = 14, hpCurrent = 100, hpMax = 100,
+            classes = arrayOf(CharacterClass(characterId = 909, classId = "druid", subclassId = "druid-stars", level = 14, hitDie = 8)),
+            proficiencies = CharacterProficiencies(activeCompanionId = "starry-archer")
+        )
+        val starsHit = GameEngine.dispatch(stars14, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 20, damageType = "slashing"))
+        assertEquals(90, starsHit.character.hpCurrent) // Full of Stars halved 20 -> 10!
+        val cosmicRoll = GameEngine.dispatch(
+            stars14, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "skill", targetId = "perception", selectedRiderIds = arrayOf("rider-cosmic-omen"), diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(10), physicalDamageRolls = arrayOf(5))
+            )
+        )
+        assertEquals(20, cosmicRoll.lastRollOutcome?.totalD20Result) // 10 d20 + 5 WIS + 5 Cosmic Omen d6
+        assertEquals(1, cosmicRoll.sheet.trackedResources.first { it.resource.id == "cosmic-omen" }.used)
+
+        // 8. GOO Warlock Lv 3: Psychic Spells converts Enchantment/Illusion spell damage to Psychic!
+        val goo3 = Character(
+            id = 910, name = "Vex", raceId = "human", level = 3, cha = 16, hpCurrent = 24, hpMax = 24,
+            classes = arrayOf(CharacterClass(characterId = 910, classId = "warlock", subclassId = "warlock-greatoldone", level = 3, hitDie = 8)),
+            spells = arrayOf(CharacterSpell(characterId = 910, spellId = "phantasmal-force", prepared = true, spell = phantasmalForce))
+        )
+        val gooCast = GameEngine.dispatch(
+            goo3, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "spell", targetId = "phantasmal-force", usePactSlot = true, selectedRiderIds = arrayOf("rider-goo-psychic-spells"), diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(5, 6))
+            )
+        )
+        assertEquals("psychic", gooCast.lastRollOutcome?.damageParts?.first()?.damageType)
+        assertTrue(gooCast.lastRollOutcome?.triggeredEffects?.any { it.contains("Psychic Spells") } == true)
+
+        // 9. Ancients Paladin Lv 15: Undying Sentinel drops to min(hpMax, 3*15=45) instead of 0 HP (1/LR)!
+        val ancients15 = Character(
+            id = 911, name = "Gawain", raceId = "human", level = 15, cha = 18, con = 16, hpCurrent = 20, hpMax = 135,
+            classes = arrayOf(CharacterClass(characterId = 911, classId = "paladin", subclassId = "paladin-ancients", level = 15, hitDie = 10))
+        )
+        val undyingHit = GameEngine.dispatch(ancients15, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 30, damageType = "slashing"))
+        assertEquals(45, undyingHit.character.hpCurrent)
+        assertEquals(1, undyingHit.character.usedSpellSlots?.slots?.get("free:undying-sentinel"))
+        // Second lethal hit drops to 0 HP (1/LR already used!)
+        val secondHit = GameEngine.dispatch(undyingHit.character, catalog, GameCommandPayload(type = "TAKE_DAMAGE", amount = 50, damageType = "slashing"))
+        assertEquals(0, secondHit.character.hpCurrent)
+
+        // 10. Champion Fighter Lv 18: Survivor Death Save Adv (18 -> Nat 20 recovery) & Bloodied Start-of-Turn 5+CON Heal!
+        val champ18 = Character(
+            id = 912, name = "Leonidas", raceId = "human", level = 18, str = 20, con = 18, hpCurrent = 50, hpMax = 180,
+            classes = arrayOf(CharacterClass(characterId = 912, classId = "fighter", subclassId = "fighter-champion", level = 18, hitDie = 10))
+        )
+        val champDeathSave = GameEngine.dispatch(
+            champ18.copy(hpCurrent = 0), catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "death_save", targetId = "death_save", diceMode = "PHYSICAL", physicalD20Rolls = arrayOf(4, 18))
+            )
+        )
+        assertEquals("ADVANTAGE", champDeathSave.lastRollOutcome?.advantageMode)
+        assertTrue(champDeathSave.lastRollOutcome?.isCriticalHit == true) // 18 counts as Nat 20 for Champion Lv 18!
+        assertEquals(1, champDeathSave.character.hpCurrent)
+        val champHeal = GameEngine.dispatch(
+            champ18, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "champion-survivor-heal"))
+        )
+        assertEquals(9, champHeal.lastRollOutcome?.totalHealing) // 5 + 4 CON
+        assertEquals(59, champHeal.character.hpCurrent)
+
+        // 11. Celestial Warlock Lv 14: Searing Vengeance restores ½ Max HP + 2d8+CHA Radiant AoE (1/LR)!
+        val cel14 = Character(
+            id = 913, name = "Seraph", raceId = "human", level = 14, cha = 20, con = 14, hpCurrent = 0, hpMax = 101,
+            classes = arrayOf(CharacterClass(characterId = 913, classId = "warlock", subclassId = "warlock-celestial", level = 14, hitDie = 8)),
+            conditions = arrayOf(CharacterCondition(characterId = 913, conditionId = "unconscious"))
+        )
+        val svUse = GameEngine.dispatch(
+            cel14, catalog,
+            GameCommandPayload(
+                type = "EXECUTE_ROLL",
+                rollRequest = RollRequest(rollType = "feature", targetId = "celestial-searing-vengeance", diceMode = "PHYSICAL", physicalDamageRolls = arrayOf(6, 7))
+            )
+        )
+        assertEquals(50, svUse.lastRollOutcome?.totalHealing)
+        assertEquals(50, svUse.character.hpCurrent) // Revived to ½ Max HP!
+        assertEquals(18, svUse.lastRollOutcome?.totalDamage) // 6 + 7 + 5 CHA Radiant AoE
+        assertFalse(svUse.character.conditions?.any { it.conditionId == "unconscious" } == true)
+        // Second use blocked until Long Rest!
+        val svBlocked = GameEngine.dispatch(
+            svUse.character, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "feature", targetId = "celestial-searing-vengeance"))
+        )
+        assertEquals(false, svBlocked.lastRollOutcome?.isSuccess)
+
+        // 12. Refund Heads-Ups ONLY: Diviner Lv 6 Expert Divination (no auto-refund!) & Abjurer Lv 10 Spell Breaker!
+        val diviner6 = Character(
+            id = 914, name = "Seer", raceId = "human", level = 6, int = 18, hpCurrent = 40, hpMax = 40,
+            classes = arrayOf(CharacterClass(characterId = 914, classId = "wizard", subclassId = "wizard-diviner", level = 6, hitDie = 6)),
+            usedSpellSlots = SpellSlotMap(mapOf("2" to 1)),
+            spells = arrayOf(CharacterSpell(characterId = 914, spellId = "clairvoyance", prepared = true, spell = clairvoyance))
+        )
+        val divCast = GameEngine.dispatch(
+            diviner6, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "clairvoyance", slotLevel = 3))
+        )
+        assertTrue(divCast.lastRollOutcome?.triggeredEffects?.any { it.contains("Expert Divination (Heads-Up)") && it.contains("Level 2") } == true)
+        assertEquals(1, divCast.character.usedSpellSlots?.slots?.get("3") ?: 0)
+        assertEquals(1, divCast.character.usedSpellSlots?.slots?.get("2") ?: 0) // NOT auto-refunded!
+
+        val abjurer10 = Character(
+            id = 915, name = "Aegis", raceId = "human", level = 10, int = 18, hpCurrent = 62, hpMax = 62,
+            classes = arrayOf(CharacterClass(characterId = 915, classId = "wizard", subclassId = "wizard-abjurer", level = 10, hitDie = 6))
+        )
+        val abjSheet = GameEngine.resolve(abjurer10, catalog)
+        assertTrue(abjSheet.knownSpells.any { it.spell.id == "counterspell" && it.alwaysPrepared })
+        assertTrue(abjSheet.knownSpells.any { it.spell.id == "dispel-magic" && it.alwaysPrepared })
+        val abjCounter = GameEngine.dispatch(
+            abjurer10, catalog,
+            GameCommandPayload(type = "EXECUTE_ROLL", rollRequest = RollRequest(rollType = "spell", targetId = "counterspell", slotLevel = 3))
+        )
+        assertTrue(abjCounter.lastRollOutcome?.triggeredEffects?.any { it.contains("Spell Breaker (Heads-Up)") } == true)
+    }
 }

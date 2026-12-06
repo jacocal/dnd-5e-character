@@ -101,6 +101,18 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
             out.push({ type: t, source: "Wild Heart (Bear)" });
         }
     }
+    const activeCompanionId = String(character?.proficiencies?.activeCompanionId || "").toLowerCase();
+    const isStarsDruid14Plus = (character?.classes || []).some(
+        (c: any) =>
+            String(c?.classId || "").toLowerCase() === "druid" &&
+            (c?.level ?? 0) >= 14 &&
+            String(c?.subclassId || "").toLowerCase().includes("stars")
+    );
+    if (isStarsDruid14Plus && activeCompanionId.startsWith("starry-")) {
+        for (const t of ["bludgeoning", "piercing", "slashing"]) {
+            out.push({ type: t, source: "Full of Stars (Starry Form)" });
+        }
+    }
 
     for (const tr of character?.traits || []) {
         for (const m of tr?.modifiers || []) {
