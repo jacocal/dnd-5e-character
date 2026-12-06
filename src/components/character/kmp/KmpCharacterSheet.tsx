@@ -321,6 +321,28 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                     className="cursor-pointer gap-2 text-xs"
+                                    onSelect={() => {
+                                        const clsList: any[] = character.classes || [];
+                                        const availCls =
+                                            clsList.find((c: any) => (c.level || 1) - (c.hitDiceUsed || 0) > 0) ||
+                                            clsList[0];
+                                        openRollComposer({
+                                            rollType: "hit_die",
+                                            targetId: availCls?.classId || "hit_die",
+                                            label: `Spend ${availCls?.className || "Class"} Hit Die (1d${availCls?.hitDie || 8})`
+                                        });
+                                    }}
+                                >
+                                    <Dices className="w-3.5 h-3.5 text-emerald-500" />
+                                    <div>
+                                        <div className="font-semibold">Spend Hit Die</div>
+                                        <div className="text-[10px] text-muted-foreground">
+                                            Roll Hit Die + CON to heal (Short Rest)
+                                        </div>
+                                    </div>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    className="cursor-pointer gap-2 text-xs"
                                     onSelect={() => vm?.longRest()}
                                 >
                                     <Moon className="w-3.5 h-3.5 text-indigo-400" />

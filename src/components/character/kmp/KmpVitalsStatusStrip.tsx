@@ -63,7 +63,7 @@ function getNextInCycle(current: string, list: string[]): string {
 export function KmpVitalsStatusStrip() {
     const { state, sheet, viewModel, executeInstantRoll, openRollComposer } = useKmpCharacter();
     const [hpPopoverOpen, setHpPopoverOpen] = useState(false);
-    const [hpPopoverTab, setHpPopoverTab] = useState<"damage" | "heal">("damage");
+    const [hpPopoverTab, setHpPopoverTab] = useState<"damage" | "heal" | "temp">("damage");
     const [mobileVitalsOpen, setMobileVitalsOpen] = useState(false);
     const [desktopStatusOpen, setDesktopStatusOpen] = useState(false);
     const [mobileStatusOpen, setMobileStatusOpen] = useState(false);
@@ -72,7 +72,6 @@ export function KmpVitalsStatusStrip() {
     const [statusSearch, setStatusSearch] = useState("");
     const [amountInput, setAmountInput] = useState<string>("5");
     const [damageType, setDamageType] = useState<string>("physical");
-    const [selectedHitDieClassId, setSelectedHitDieClassId] = useState<string>("");
 
     const character = state?.character;
 
@@ -119,14 +118,6 @@ export function KmpVitalsStatusStrip() {
     const deathSaveFailure: number = character.deathSaveFailure ?? 0;
 
     const charClasses: any[] = character.classes || [];
-    const activeHitDieClass =
-        charClasses.find((c: any) => c.classId === selectedHitDieClassId && (c.level || 1) - (c.hitDiceUsed || 0) > 0) ||
-        charClasses.find((c: any) => (c.level || 1) - (c.hitDiceUsed || 0) > 0) ||
-        charClasses[0];
-    const hitDiceRemainingTotal = charClasses.reduce(
-        (acc: number, c: any) => acc + Math.max(0, (c.level || 1) - (c.hitDiceUsed || 0)),
-        0
-    );
 
     const activeConditions: any[] = state?.resolvedConditions || [];
     const activeConditionIds = new Set(
@@ -206,269 +197,261 @@ export function KmpVitalsStatusStrip() {
         !!divinerCls ||
         exhaustion > 0;
 
-    const renderHpControlsBody = (includeRestButtons: boolean) => (
-        <div className="space-y-4">
-            {/* HP Readout + Bar */}
-            <div className="space-y-1.5">
-                <div className="flex items-baseline justify-between">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                        Hit Points
-                    </span>
-                    <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
-                        <span
-                            className={cn(
-                                "text-xl font-bold",
-                                isDying
-                                    ? "text-destructive"
-                                    : isBloodied
-                                      ? "text-amber-600 dark:text-amber-400"
-                                      : "text-foreground"
-                            )}
-                        >
-                            {hpCurrent}
+    const renderHpControlsBody = (includeRestButtons: boolean) => {
+        const handleSubmitHpMode = () => {
+            if (parsedAmount <= 0) return;
+            if (hpPopoverTab === "damage") handleApplyDamage();
+            else if (hpPopoverTab === "heal") handleApplyHeal();
+            else handleApplyTempHp();
+        };
+
+        return (
+            <div className="space-y-3.5">
+                {/* HP Readout + Bar */}
+                <div className="space-y-1.5">
+                    <div className="flex items-baseline justify-between">
+                        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                            Hit Points
                         </span>
-                        <span className="text-xs text-muted-foreground">/ {effectiveMaxHp}</span>
-                        {tempHp > 0 && (
-                            <Badge variant="secondary" className="text-[11px] font-mono text-sky-600 dark:text-sky-400">
-                                +{tempHp} Temp
-                            </Badge>
-                        )}
-                    </div>
-                </div>
-                <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
-                    <div
-                        className={cn(
-                            "h-full transition-all duration-300",
-                            isDying ? "bg-destructive" : isBloodied ? "bg-amber-500" : "bg-emerald-500"
-                        )}
-                        style={{ width: `${hpPercent}%` }}
-                    />
-                </div>
-            </div>
-
-            {/* Amount + Damage Type */}
-            <div className="grid grid-cols-5 gap-2">
-                <Input
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    value={amountInput}
-                    onChange={(e) => setAmountInput(e.target.value)}
-                    placeholder="HP"
-                    className="col-span-2 h-9 font-mono text-center font-bold tabular-nums"
-                />
-                <select
-                    value={damageType}
-                    onChange={(e) => setDamageType(e.target.value)}
-                    aria-label="Damage type"
-                    className="col-span-3 h-9 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                >
-                    {DAMAGE_TYPES.map((t) => (
-                        <option key={t.value} value={t.value}>
-                            {t.label}
-                        </option>
-                    ))}
-                </select>
-            </div>
-
-            {/* Primary Damage / Heal / Temp HP Buttons */}
-            <div className="grid grid-cols-3 gap-2">
-                <Button
-                    type="button"
-                    size="sm"
-                    variant={hpPopoverTab === "damage" ? "destructive" : "outline"}
-                    onClick={handleApplyDamage}
-                    disabled={parsedAmount <= 0}
-                    className="h-9 text-xs font-semibold"
-                >
-                    <Minus className="w-3.5 h-3.5 mr-1" />
-                    Damage
-                </Button>
-                <Button
-                    type="button"
-                    size="sm"
-                    onClick={handleApplyHeal}
-                    disabled={parsedAmount <= 0}
-                    className="h-9 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white"
-                >
-                    <Plus className="w-3.5 h-3.5 mr-1" />
-                    Heal
-                </Button>
-                <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handleApplyTempHp}
-                    disabled={parsedAmount <= 0}
-                    className="h-9 text-xs font-semibold border-sky-500/40 text-sky-700 dark:text-sky-300 hover:bg-sky-500/10"
-                >
-                    +Temp HP
-                </Button>
-            </div>
-
-            {tempHp > 0 && (
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>Current Temporary HP: {tempHp}</span>
-                    <button
-                        type="button"
-                        onClick={() => viewModel?.setTempHp(0)}
-                        className="text-[11px] font-medium text-muted-foreground hover:text-foreground underline"
-                    >
-                        Clear Temp HP
-                    </button>
-                </div>
-            )}
-
-            <Separator />
-
-            {/* Hit Dice & Death Saves */}
-            <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                    <div className="space-y-0.5">
-                        <div className="text-xs font-semibold text-foreground">Hit Dice</div>
-                        <div className="flex flex-wrap gap-1">
-                            {charClasses.map((c: any, idx: number) => {
-                                const rem = Math.max(0, (c.level || 1) - (c.hitDiceUsed || 0));
-                                const isSel = (activeHitDieClass?.classId || "") === c.classId;
-                                return (
-                                    <button
-                                        key={c.classId || idx}
-                                        type="button"
-                                        disabled={rem <= 0}
-                                        onClick={() => setSelectedHitDieClassId(c.classId)}
-                                        className={cn(
-                                            "px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors",
-                                            isSel && rem > 0
-                                                ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-bold"
-                                                : "border-border text-muted-foreground",
-                                            rem <= 0 && "opacity-40 line-through"
-                                        )}
-                                    >
-                                        {rem}/{c.level || 1}d{c.hitDie || 8}
-                                    </button>
-                                );
-                            })}
+                        <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
+                            <span
+                                className={cn(
+                                    "text-xl font-bold",
+                                    isDying
+                                        ? "text-destructive"
+                                        : isBloodied
+                                          ? "text-amber-600 dark:text-amber-400"
+                                          : "text-foreground"
+                                )}
+                            >
+                                {hpCurrent}
+                            </span>
+                            <span className="text-xs text-muted-foreground">/ {effectiveMaxHp}</span>
+                            {tempHp > 0 && (
+                                <Badge variant="secondary" className="text-[11px] font-mono text-sky-600 dark:text-sky-400">
+                                    +{tempHp} Temp
+                                </Badge>
+                            )}
                         </div>
                     </div>
+                    <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                        <div
+                            className={cn(
+                                "h-full transition-all duration-300",
+                                isDying ? "bg-destructive" : isBloodied ? "bg-amber-500" : "bg-emerald-500"
+                            )}
+                            style={{ width: `${hpPercent}%` }}
+                        />
+                    </div>
+                </div>
+
+                {/* Focused Segmented Mode Switcher: Damage | Heal | Temp HP */}
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-muted/70 border border-border/70">
+                    {(
+                        [
+                            { id: "damage", label: "Damage" },
+                            { id: "heal", label: "Heal" },
+                            { id: "temp", label: "Temp HP" }
+                        ] as const
+                    ).map((tab) => (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setHpPopoverTab(tab.id)}
+                            className={cn(
+                                "py-1.5 rounded-md text-xs font-semibold transition-all",
+                                hpPopoverTab === tab.id
+                                    ? tab.id === "damage"
+                                        ? "bg-destructive text-white shadow-xs"
+                                        : tab.id === "heal"
+                                          ? "bg-emerald-600 text-white shadow-xs"
+                                          : "bg-sky-600 text-white shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                            )}
+                        >
+                            {tab.label}
+                        </button>
+                    ))}
+                </div>
+
+                {/* Amount + Conditional Damage Type + Primary Apply */}
+                <div className="space-y-2">
+                    <div className={cn("grid gap-2", hpPopoverTab === "damage" ? "grid-cols-5" : "grid-cols-1")}>
+                        <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            value={amountInput}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onChange={(e) => setAmountInput(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === "Enter") handleSubmitHpMode();
+                            }}
+                            placeholder="Amount"
+                            className={cn(
+                                "h-9 font-mono text-center font-bold tabular-nums",
+                                hpPopoverTab === "damage" && "col-span-2"
+                            )}
+                        />
+                        {hpPopoverTab === "damage" && (
+                            <select
+                                value={damageType}
+                                onChange={(e) => setDamageType(e.target.value)}
+                                aria-label="Damage type"
+                                className="col-span-3 h-9 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                            >
+                                {DAMAGE_TYPES.map((t) => (
+                                    <option key={t.value} value={t.value}>
+                                        {t.label}
+                                    </option>
+                                ))}
+                            </select>
+                        )}
+                    </div>
+
                     <Button
                         type="button"
                         size="sm"
-                        variant="outline"
-                        disabled={hitDiceRemainingTotal <= 0}
-                        onClick={() =>
-                            executeInstantRoll({
-                                rollType: "hit_die",
-                                targetId: activeHitDieClass?.classId || "hit_die",
-                                label: `Spend ${activeHitDieClass?.className || "Class"} Hit Die (1d${activeHitDieClass?.hitDie || 8})`
-                            })
-                        }
-                        className="h-8 text-xs gap-1.5"
+                        variant={hpPopoverTab === "damage" ? "destructive" : "default"}
+                        onClick={handleSubmitHpMode}
+                        disabled={parsedAmount <= 0}
+                        className={cn(
+                            "w-full h-9 text-xs font-semibold",
+                            hpPopoverTab === "heal" && "bg-emerald-600 hover:bg-emerald-500 text-white",
+                            hpPopoverTab === "temp" && "bg-sky-600 hover:bg-sky-500 text-white"
+                        )}
                     >
-                        <Dices className="w-3.5 h-3.5 text-emerald-500" />
-                        Spend Hit Die
+                        {hpPopoverTab === "damage"
+                            ? `Take ${parsedAmount || 0} ${damageType} Damage`
+                            : hpPopoverTab === "heal"
+                              ? `Heal +${parsedAmount || 0} HP`
+                              : `Set ${parsedAmount || 0} Temporary HP`}
                     </Button>
                 </div>
 
-                {(isDying || deathSaveSuccess > 0 || deathSaveFailure > 0) && (
-                    <div className="p-2.5 rounded-xl bg-destructive/5 border border-destructive/20 space-y-2">
-                        <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-destructive flex items-center gap-1.5">
-                                <Skull className="w-3.5 h-3.5" />
-                                Death Saves
-                            </span>
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="destructive"
-                                onClick={() =>
-                                    executeInstantRoll({
-                                        rollType: "death_save",
-                                        targetId: "death_save",
-                                        label: "Death Saving Throw"
-                                    })
-                                }
-                                className="h-7 text-[11px] px-2.5"
-                            >
-                                Roll Death Save
-                            </Button>
-                        </div>
-                        <div className="flex items-center justify-between text-[11px]">
-                            <div className="flex items-center gap-1.5">
-                                <span className="text-muted-foreground font-medium">Pass</span>
-                                {[1, 2, 3].map((i) => (
-                                    <button
-                                        key={`ds-s-${i}`}
-                                        type="button"
-                                        onClick={() =>
-                                            viewModel?.setDeathSaves(deathSaveSuccess === i ? i - 1 : i, deathSaveFailure)
-                                        }
-                                        className={cn(
-                                            "w-4 h-4 rounded-full border transition-colors",
-                                            i <= deathSaveSuccess
-                                                ? "bg-emerald-500 border-emerald-500"
-                                                : "border-muted-foreground/40 hover:border-emerald-500"
-                                        )}
-                                    />
-                                ))}
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                                <span className="text-muted-foreground font-medium">Fail</span>
-                                {[1, 2, 3].map((i) => (
-                                    <button
-                                        key={`ds-f-${i}`}
-                                        type="button"
-                                        onClick={() =>
-                                            viewModel?.setDeathSaves(deathSaveSuccess, deathSaveFailure === i ? i - 1 : i)
-                                        }
-                                        className={cn(
-                                            "w-4 h-4 rounded-full border transition-colors",
-                                            i <= deathSaveFailure
-                                                ? "bg-destructive border-destructive"
-                                                : "border-muted-foreground/40 hover:border-destructive"
-                                        )}
-                                    />
-                                ))}
-                            </div>
-                        </div>
+                {tempHp > 0 && (
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                        <span>Current Temporary HP: {tempHp}</span>
+                        <button
+                            type="button"
+                            onClick={() => viewModel?.setTempHp(0)}
+                            className="text-[11px] font-medium text-muted-foreground hover:text-foreground underline"
+                        >
+                            Clear Temp HP
+                        </button>
                     </div>
                 )}
-            </div>
 
-            {includeRestButtons && (
-                <>
-                    <Separator />
-                    <div className="grid grid-cols-2 gap-2">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                                viewModel?.shortRest();
-                                setMobileVitalsOpen(false);
-                            }}
-                            className="h-9 text-xs gap-1.5"
-                        >
-                            <Sun className="w-3.5 h-3.5 text-amber-500" />
-                            Short Rest
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                                viewModel?.longRest();
-                                setMobileVitalsOpen(false);
-                            }}
-                            className="h-9 text-xs gap-1.5"
-                        >
-                            <Moon className="w-3.5 h-3.5 text-indigo-400" />
-                            Long Rest
-                        </Button>
-                    </div>
-                </>
-            )}
-        </div>
-    );
+                {/* Death Saves (only shown when dying or tracking saves) */}
+                {(isDying || deathSaveSuccess > 0 || deathSaveFailure > 0) && (
+                    <>
+                        <Separator />
+                        <div className="p-2.5 rounded-xl bg-destructive/5 border border-destructive/20 space-y-2">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-destructive flex items-center gap-1.5">
+                                    <Skull className="w-3.5 h-3.5" />
+                                    Death Saves
+                                </span>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="destructive"
+                                    onClick={() =>
+                                        openRollComposer({
+                                            rollType: "death_save",
+                                            targetId: "death_save",
+                                            label: "Death Saving Throw"
+                                        })
+                                    }
+                                    className="h-7 text-[11px] px-2.5"
+                                >
+                                    Roll Death Save
+                                </Button>
+                            </div>
+                            <div className="flex items-center justify-between text-[11px]">
+                                <div className="flex items-center gap-1.5">
+                                    <span className="text-muted-foreground font-medium">Pass</span>
+                                    {[1, 2, 3].map((i) => (
+                                        <button
+                                            key={`ds-s-${i}`}
+                                            type="button"
+                                            onClick={() =>
+                                                viewModel?.setDeathSaves(
+                                                    deathSaveSuccess === i ? i - 1 : i,
+                                                    deathSaveFailure
+                                                )
+                                            }
+                                            className={cn(
+                                                "w-4 h-4 rounded-full border transition-colors",
+                                                i <= deathSaveSuccess
+                                                    ? "bg-emerald-500 border-emerald-500"
+                                                    : "border-muted-foreground/40 hover:border-emerald-500"
+                                            )}
+                                        />
+                                    ))}
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                    <span className="text-muted-foreground font-medium">Fail</span>
+                                    {[1, 2, 3].map((i) => (
+                                        <button
+                                            key={`ds-f-${i}`}
+                                            type="button"
+                                            onClick={() =>
+                                                viewModel?.setDeathSaves(
+                                                    deathSaveSuccess,
+                                                    deathSaveFailure === i ? i - 1 : i
+                                                )
+                                            }
+                                            className={cn(
+                                                "w-4 h-4 rounded-full border transition-colors",
+                                                i <= deathSaveFailure
+                                                    ? "bg-destructive border-destructive"
+                                                    : "border-muted-foreground/40 hover:border-destructive"
+                                            )}
+                                        />
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    </>
+                )}
+
+                {includeRestButtons && (
+                    <>
+                        <Separator />
+                        <div className="grid grid-cols-2 gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                    viewModel?.shortRest();
+                                    setMobileVitalsOpen(false);
+                                }}
+                                className="h-9 text-xs gap-1.5"
+                            >
+                                <Sun className="w-3.5 h-3.5 text-amber-500" />
+                                Short Rest
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                    viewModel?.longRest();
+                                    setMobileVitalsOpen(false);
+                                }}
+                                className="h-9 text-xs gap-1.5"
+                            >
+                                <Moon className="w-3.5 h-3.5 text-indigo-400" />
+                                Long Rest
+                            </Button>
+                        </div>
+                    </>
+                )}
+            </div>
+        );
+    };
 
     const renderStatusPopover = (open: boolean, setOpen: (v: boolean) => void) => (
         <Popover open={open} onOpenChange={setOpen}>
@@ -802,14 +785,14 @@ export function KmpVitalsStatusStrip() {
             {/* DESKTOP: Single Calm Unified Vitals & Status Strip */}
             <div className="hidden lg:block rounded-2xl border border-border bg-card shadow-xs px-4 py-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-4">
-                    {/* Left: HP + Quick -Dmg / +Heal Popover */}
+                    {/* Left: Single Unified HP Pill (Damage / Heal / Temp HP) */}
                     <div className="flex items-center gap-3 min-w-0">
                         <Popover open={hpPopoverOpen} onOpenChange={setHpPopoverOpen}>
                             <PopoverTrigger asChild>
                                 <button
                                     type="button"
-                                    className="group flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-muted/60 hover:bg-muted border border-border/80 transition-colors text-left"
-                                    title="Click to manage HP, Temp HP, Hit Dice & Death Saves"
+                                    className="group flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-muted/60 hover:bg-muted border border-border/80 hover:border-indigo-500/40 transition-colors text-left"
+                                    title="Click to apply Damage, Heal, or Temporary HP"
                                 >
                                     <Heart
                                         className={cn(
@@ -841,39 +824,15 @@ export function KmpVitalsStatusStrip() {
                                             />
                                         </div>
                                     </div>
+                                    <span className="text-[10px] font-mono font-semibold text-muted-foreground group-hover:text-foreground pl-1 border-l border-border/70">
+                                        ±
+                                    </span>
                                 </button>
                             </PopoverTrigger>
-                            <PopoverContent align="start" className="w-80">
+                            <PopoverContent align="start" className="w-72">
                                 {renderHpControlsBody(false)}
                             </PopoverContent>
                         </Popover>
-
-                        <div className="flex items-center gap-1">
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => {
-                                    setHpPopoverTab("damage");
-                                    setHpPopoverOpen(true);
-                                }}
-                                className="h-8 px-2.5 text-xs font-medium text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
-                            >
-                                -Dmg
-                            </Button>
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => {
-                                    setHpPopoverTab("heal");
-                                    setHpPopoverOpen(true);
-                                }}
-                                className="h-8 px-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
-                            >
-                                +Heal
-                            </Button>
-                        </div>
 
                         <Separator orientation="vertical" className="h-7" />
 
