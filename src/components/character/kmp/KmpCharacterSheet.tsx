@@ -5,6 +5,7 @@ import { KmpCharacterProvider, useKmpCharacter } from "@/components/character/km
 import { KmpAbilityScoreList } from "@/components/character/kmp/KmpAbilityScoreList";
 import { KmpCombatStats } from "@/components/character/kmp/KmpCombatStats";
 import { KmpVitalsStatusStrip } from "@/components/character/kmp/KmpVitalsStatusStrip";
+import { KmpShortRestDialog } from "@/components/character/kmp/KmpShortRestDialog";
 import { KmpSpellList } from "@/components/character/kmp/KmpSpellList";
 import { KmpInventoryList } from "@/components/character/kmp/KmpInventoryList";
 import { KmpAttacksList } from "@/components/character/kmp/KmpAttacksList";
@@ -94,6 +95,7 @@ function KmpPageContent({ characterId }: { characterId: number }) {
     const [classes, setClasses] = useState<any[]>([]);
     const [activeTab, setActiveTab] = useState<WorkspaceTab>("actions");
     const [activityLogOpen, setActivityLogOpen] = useState(false);
+    const [shortRestOpen, setShortRestOpen] = useState(false);
     const [openQuestIdFromHud, setOpenQuestIdFromHud] = useState<number | null>(null);
 
     useEffect(() => {
@@ -214,6 +216,9 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                 onChangeDefaultDiceMode={setPreferredDiceMode}
             />
 
+            {/* Dedicated Short Rest & Hit Dice Dialog */}
+            <KmpShortRestDialog open={shortRestOpen} onOpenChange={setShortRestOpen} />
+
             {/* Slide-Over Activity & Roll History Drawer */}
             <Sheet open={activityLogOpen} onOpenChange={setActivityLogOpen}>
                 <SheetContent side="right" className="w-full sm:max-w-md flex flex-col">
@@ -309,35 +314,23 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                             <DropdownMenuContent align="end" className="w-52">
                                 <DropdownMenuItem
                                     className="cursor-pointer gap-2 text-xs"
-                                    onSelect={() => vm?.shortRest()}
+                                    onSelect={() => setShortRestOpen(true)}
                                 >
                                     <Sun className="w-3.5 h-3.5 text-amber-500" />
-                                    <div>
-                                        <div className="font-semibold">Short Rest</div>
-                                        <div className="text-[10px] text-muted-foreground">
-                                            Pact Slots &amp; Short Rest features
+                                    <div className="flex-1">
+                                        <div className="font-semibold flex items-center justify-between gap-2">
+                                            <span>Short Rest</span>
+                                            <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                                                {(character.classes || []).reduce(
+                                                    (acc: number, c: any) =>
+                                                        acc + Math.max(0, (c.level || 1) - (c.hitDiceUsed || 0)),
+                                                    0
+                                                )}
+                                                /{character.hitDiceMax ?? character.level ?? 1} HD
+                                            </span>
                                         </div>
-                                    </div>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    className="cursor-pointer gap-2 text-xs"
-                                    onSelect={() => {
-                                        const clsList: any[] = character.classes || [];
-                                        const availCls =
-                                            clsList.find((c: any) => (c.level || 1) - (c.hitDiceUsed || 0) > 0) ||
-                                            clsList[0];
-                                        openRollComposer({
-                                            rollType: "hit_die",
-                                            targetId: availCls?.classId || "hit_die",
-                                            label: `Spend ${availCls?.className || "Class"} Hit Die (1d${availCls?.hitDie || 8})`
-                                        });
-                                    }}
-                                >
-                                    <Dices className="w-3.5 h-3.5 text-emerald-500" />
-                                    <div>
-                                        <div className="font-semibold">Spend Hit Die</div>
                                         <div className="text-[10px] text-muted-foreground">
-                                            Roll Hit Die + CON to heal (Short Rest)
+                                            Spend Hit Dice &amp; restore SR features
                                         </div>
                                     </div>
                                 </DropdownMenuItem>
@@ -523,7 +516,7 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                 )}
 
                 {/* ONE Unified Vitals & Status Strip (Desktop Strip + Mobile 1-Row Pill & Bottom Sheet) */}
-                <KmpVitalsStatusStrip />
+                <KmpVitalsStatusStrip onOpenShortRest={() => setShortRestOpen(true)} />
 
                 {/* Optional Pinned Quest Chip (renders null unless a quest is actively pinned) */}
                 <PinnedQuestHudBanner

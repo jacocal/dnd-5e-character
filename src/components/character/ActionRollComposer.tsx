@@ -258,10 +258,19 @@ export function ActionRollComposer({
         }
     }
 
+    const needsD20 =
+        effectiveRollType === "skill" ||
+        effectiveRollType === "ability_check" ||
+        effectiveRollType === "saving_throw" ||
+        effectiveRollType === "concentration_save" ||
+        effectiveRollType === "initiative" ||
+        effectiveRollType === "death_save" ||
+        effectiveRollType === "weapon_attack" ||
+        ((effectiveRollType === "spell" || effectiveRollType === "concentration" || effectiveRollType === "feature") &&
+            matchedAction?.toHitBonus != null);
+
     const hasDamageOrHealing =
         effectiveRollType === "weapon_attack" ||
-        effectiveRollType === "spell" ||
-        effectiveRollType === "concentration" ||
         effectiveRollType === "hit_die" ||
         effectiveRollType === "custom_dice" ||
         !!matchedAction?.baseDamageDice ||
@@ -350,58 +359,59 @@ export function ActionRollComposer({
                         </div>
                     )}
 
-                    {/* Advantage / Normal / Disadvantage Toggle + Target AC/DC */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                        <div className="sm:col-span-2 space-y-1.5">
-                            <Label className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">
-                                d20 Roll State
-                            </Label>
-                            <div className="grid grid-cols-3 gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800">
-                                {(["DISADVANTAGE", "NORMAL", "ADVANTAGE"] as const).map((mode) => (
-                                    <button
-                                        key={mode}
-                                        type="button"
-                                        onClick={() => setAdvantageMode(mode)}
-                                        className={cn(
-                                            "py-1.5 px-2 rounded-md text-[10px] font-bold uppercase transition-all",
-                                            advantageMode === mode
-                                                ? mode === "ADVANTAGE"
-                                                    ? "bg-emerald-600 text-white shadow-sm"
-                                                    : mode === "DISADVANTAGE"
-                                                    ? "bg-red-600 text-white shadow-sm"
-                                                    : "bg-indigo-600 text-white shadow-sm"
-                                                : "text-slate-400 hover:text-slate-200"
-                                        )}
-                                    >
-                                        {mode === "DISADVANTAGE" ? "Disadv" : mode === "ADVANTAGE" ? "Advantage" : "Normal"}
-                                    </button>
-                                ))}
+                    {/* Advantage / Normal / Disadvantage Toggle + Target AC/DC (only for d20 rolls) */}
+                    {needsD20 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                            <div className="sm:col-span-2 space-y-1.5">
+                                <Label className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">
+                                    d20 Roll State
+                                </Label>
+                                <div className="grid grid-cols-3 gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800">
+                                    {(["DISADVANTAGE", "NORMAL", "ADVANTAGE"] as const).map((mode) => (
+                                        <button
+                                            key={mode}
+                                            type="button"
+                                            onClick={() => setAdvantageMode(mode)}
+                                            className={cn(
+                                                "py-1.5 px-2 rounded-md text-[10px] font-bold uppercase transition-all",
+                                                advantageMode === mode
+                                                    ? mode === "ADVANTAGE"
+                                                        ? "bg-emerald-600 text-white shadow-sm"
+                                                        : mode === "DISADVANTAGE"
+                                                        ? "bg-red-600 text-white shadow-sm"
+                                                        : "bg-indigo-600 text-white shadow-sm"
+                                                    : "text-slate-400 hover:text-slate-200"
+                                            )}
+                                        >
+                                            {mode === "DISADVANTAGE" ? "Disadv" : mode === "ADVANTAGE" ? "Advantage" : "Normal"}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-400 text-[10px] uppercase font-bold tracking-wider flex items-center gap-1">
+                                    <Target className="w-3 h-3 text-indigo-400" />
+                                    Target AC / DC
+                                </Label>
+                                <Input
+                                    type="number"
+                                    inputMode="numeric"
+                                    value={targetAcOrDc}
+                                    onChange={(e) => setTargetAcOrDc(e.target.value)}
+                                    placeholder={matchedAction?.saveDC ? `DC ${matchedAction.saveDC}` : "Optional"}
+                                    className="h-9 sm:h-8 bg-slate-900 border-slate-700 text-slate-100 font-mono text-base sm:text-xs"
+                                />
                             </div>
                         </div>
-
-                        <div className="space-y-1.5">
-                            <Label className="text-slate-400 text-[10px] uppercase font-bold tracking-wider flex items-center gap-1">
-                                <Target className="w-3 h-3 text-indigo-400" />
-                                Target AC / DC
-                            </Label>
-                            <Input
-                                type="number"
-                                inputMode="numeric"
-                                value={targetAcOrDc}
-                                onChange={(e) => setTargetAcOrDc(e.target.value)}
-                                placeholder={matchedAction?.saveDC ? `DC ${matchedAction.saveDC}` : "Optional"}
-                                className="h-9 sm:h-8 bg-slate-900 border-slate-700 text-slate-100 font-mono text-base sm:text-xs"
-                            />
-                        </div>
-                    </div>
+                    )}
 
                     {/* Diviner Wizard Portent Die Selector (replaces any d20 roll!) */}
                     {(() => {
                         const portentDice: number[] = Array.isArray(sheet?.character?.proficiencies?.portentDice)
                             ? sheet.character.proficiencies.portentDice
                             : [];
-                        const isD20Roll = !["feature", "hit_die", "custom_dice"].includes(effectiveRollType);
-                        if (!isD20Roll || portentDice.length === 0) return null;
+                        if (!needsD20 || portentDice.length === 0) return null;
                         return (
                             <div className="p-2.5 rounded-lg bg-violet-950/40 border border-violet-500/40 flex items-center justify-between gap-2 flex-wrap">
                                 <div className="text-[11px] text-violet-200">
@@ -912,64 +922,66 @@ export function ActionRollComposer({
                             </div>
                         </div>
 
-                        {diceMode === "PHYSICAL" && (
+                        {diceMode === "PHYSICAL" && (needsD20 || hasDamageOrHealing) && (
                             <div
                                 className={cn(
                                     "grid grid-cols-1 gap-3 items-end pt-2 border-t border-slate-800 animate-in fade-in duration-150",
-                                    hasDamageOrHealing && "sm:grid-cols-2"
+                                    needsD20 && hasDamageOrHealing && "sm:grid-cols-2"
                                 )}
                             >
-                                <div className="space-y-1.5">
-                                    <Label className="block text-[10px] leading-none text-amber-300 font-semibold">
-                                        Physical d20 (1–20)
-                                    </Label>
-                                    {portentDieIndex !== null &&
-                                    Array.isArray(sheet?.character?.proficiencies?.portentDice) &&
-                                    sheet.character.proficiencies.portentDice[portentDieIndex] != null ? (
-                                        <div className="h-9 px-3 rounded-md bg-violet-950/60 border border-violet-500/50 text-violet-200 font-mono text-xs flex items-center justify-between">
-                                            <span>
-                                                Portent Die ={" "}
-                                                <strong className="text-white">
-                                                    {sheet.character.proficiencies.portentDice[portentDieIndex]}
-                                                </strong>
-                                            </span>
-                                            <span className="text-[10px] text-violet-300">d20 replaced</span>
-                                        </div>
-                                    ) : (
-                                        <div className="flex gap-2">
-                                            <Input
-                                                type="number"
-                                                inputMode="numeric"
-                                                min={1}
-                                                max={20}
-                                                value={physD20First}
-                                                onFocus={(e) => e.currentTarget.select()}
-                                                onChange={(e) => setPhysD20First(e.target.value)}
-                                                onKeyDown={(e) => {
-                                                    if (e.key === "Enter") handleRoll("PHYSICAL");
-                                                }}
-                                                className="h-9 bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
-                                                placeholder="d20 #1"
-                                            />
-                                            {advantageMode !== "NORMAL" && (
+                                {needsD20 && (
+                                    <div className="space-y-1.5">
+                                        <Label className="block text-[10px] leading-none text-amber-300 font-semibold">
+                                            Physical d20 (1–20)
+                                        </Label>
+                                        {portentDieIndex !== null &&
+                                        Array.isArray(sheet?.character?.proficiencies?.portentDice) &&
+                                        sheet.character.proficiencies.portentDice[portentDieIndex] != null ? (
+                                            <div className="h-9 px-3 rounded-md bg-violet-950/60 border border-violet-500/50 text-violet-200 font-mono text-xs flex items-center justify-between">
+                                                <span>
+                                                    Portent Die ={" "}
+                                                    <strong className="text-white">
+                                                        {sheet.character.proficiencies.portentDice[portentDieIndex]}
+                                                    </strong>
+                                                </span>
+                                                <span className="text-[10px] text-violet-300">d20 replaced</span>
+                                            </div>
+                                        ) : (
+                                            <div className="flex gap-2">
                                                 <Input
                                                     type="number"
                                                     inputMode="numeric"
                                                     min={1}
                                                     max={20}
-                                                    value={physD20Second}
+                                                    value={physD20First}
                                                     onFocus={(e) => e.currentTarget.select()}
-                                                    onChange={(e) => setPhysD20Second(e.target.value)}
+                                                    onChange={(e) => setPhysD20First(e.target.value)}
                                                     onKeyDown={(e) => {
                                                         if (e.key === "Enter") handleRoll("PHYSICAL");
                                                     }}
                                                     className="h-9 bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
-                                                    placeholder="d20 #2"
+                                                    placeholder="d20 #1"
                                                 />
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
+                                                {advantageMode !== "NORMAL" && (
+                                                    <Input
+                                                        type="number"
+                                                        inputMode="numeric"
+                                                        min={1}
+                                                        max={20}
+                                                        value={physD20Second}
+                                                        onFocus={(e) => e.currentTarget.select()}
+                                                        onChange={(e) => setPhysD20Second(e.target.value)}
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === "Enter") handleRoll("PHYSICAL");
+                                                        }}
+                                                        className="h-9 bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
+                                                        placeholder="d20 #2"
+                                                    />
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
 
                                 {hasDamageOrHealing && (
                                     <div className="space-y-1.5">
@@ -977,7 +989,9 @@ export function ActionRollComposer({
                                             className="block text-[10px] leading-none text-amber-300 font-semibold"
                                             title="Enter comma-separated physical damage or healing dice values (e.g. 6, 4, 5)"
                                         >
-                                            Damage / Heal Dice (comma-sep.)
+                                            {effectiveRollType === "hit_die"
+                                                ? "Physical Hit Die Roll"
+                                                : "Damage / Heal Dice (comma-sep.)"}
                                         </Label>
                                         <Input
                                             value={physDamageRaw}
@@ -987,7 +1001,7 @@ export function ActionRollComposer({
                                                 if (e.key === "Enter") handleRoll("PHYSICAL");
                                             }}
                                             className="h-9 bg-slate-950 border-amber-500/40 text-white font-mono text-base sm:text-sm"
-                                            placeholder="e.g. 6, 4, 5"
+                                            placeholder={effectiveRollType === "hit_die" ? "e.g. 4" : "e.g. 6, 4, 5"}
                                         />
                                     </div>
                                 )}

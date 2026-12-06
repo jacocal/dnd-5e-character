@@ -60,7 +60,7 @@ function getNextInCycle(current: string, list: string[]): string {
     return list[(idx + 1) % list.length];
 }
 
-export function KmpVitalsStatusStrip() {
+export function KmpVitalsStatusStrip({ onOpenShortRest }: { onOpenShortRest?: () => void } = {}) {
     const { state, sheet, viewModel, executeInstantRoll, openRollComposer } = useKmpCharacter();
     const [hpPopoverOpen, setHpPopoverOpen] = useState(false);
     const [hpPopoverTab, setHpPopoverTab] = useState<"damage" | "heal" | "temp">("damage");
@@ -425,8 +425,12 @@ export function KmpVitalsStatusStrip() {
                                 variant="outline"
                                 size="sm"
                                 onClick={() => {
-                                    viewModel?.shortRest();
                                     setMobileVitalsOpen(false);
+                                    if (onOpenShortRest) {
+                                        onOpenShortRest();
+                                    } else {
+                                        viewModel?.shortRest();
+                                    }
                                 }}
                                 className="h-9 text-xs gap-1.5"
                             >
