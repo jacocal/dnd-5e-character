@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { cn } from "@/lib/utils";
-import { Check, MoreHorizontal, Pencil, Search, X } from "lucide-react";
+import { Check, Pencil, Search, X, Zap } from "lucide-react";
 import { useKmpCharacter } from "@/components/character/kmp/KmpCharacterProvider";
 import { Input } from "@/components/ui/input";
 
@@ -39,7 +39,8 @@ export function KmpSkillsPanel({ className }: { className?: string }) {
         viewModel.updateCharacterSkill(skill.name, nextState);
     };
 
-    const handleInstantRoll = (skill: ResolvedSkill) => {
+    const handleInstantRoll = (e: React.MouseEvent, skill: ResolvedSkill) => {
+        e.stopPropagation();
         executeInstantRoll({
             rollType: "skill",
             targetId: skill.key,
@@ -48,8 +49,7 @@ export function KmpSkillsPanel({ className }: { className?: string }) {
         });
     };
 
-    const handleOpenComposer = (e: React.MouseEvent, skill: ResolvedSkill) => {
-        e.stopPropagation();
+    const handleOpenComposer = (skill: ResolvedSkill) => {
         openRollComposer({
             rollType: "skill",
             targetId: skill.key,
@@ -86,7 +86,7 @@ export function KmpSkillsPanel({ className }: { className?: string }) {
                         <Pencil className="w-2.5 h-2.5" /> Tap to cycle prof
                     </span>
                 ) : (
-                    <span className="text-[10px] text-muted-foreground/80">Tap to roll</span>
+                    <span className="text-[10px] text-muted-foreground/80">Tap to compose · ⚡ Quick</span>
                 )}
             </div>
 
@@ -156,7 +156,7 @@ export function KmpSkillsPanel({ className }: { className?: string }) {
                             if (editMode) {
                                 handleToggleSkill(skill);
                             } else {
-                                handleInstantRoll(skill);
+                                handleOpenComposer(skill);
                             }
                         };
 
@@ -175,7 +175,7 @@ export function KmpSkillsPanel({ className }: { className?: string }) {
                                 title={
                                     editMode
                                         ? `Click to cycle ${name} Proficiency (None → Proficient → Expertise)`
-                                        : `Tap to roll ${name} (${abilityLabel}) Check · Passive ${passive}`
+                                        : `Tap to open ${name} (${abilityLabel}) in Roll Composer · Passive ${passive}`
                                 }
                                 className={cn(
                                     "group flex items-center justify-between gap-2 px-2.5 py-2 cursor-pointer transition-colors select-none",
@@ -271,12 +271,12 @@ export function KmpSkillsPanel({ className }: { className?: string }) {
                                     {!editMode && (
                                         <button
                                             type="button"
-                                            onClick={(e) => handleOpenComposer(e, skill)}
-                                            title={`Configure ${name} in Roll Composer (Physical Dice / Guidance / Bardic)`}
-                                            aria-label={`Configure ${name} Check`}
-                                            className="p-1 rounded-md text-muted-foreground/50 opacity-75 sm:opacity-0 group-hover:opacity-100 hover:text-foreground hover:bg-muted transition-all"
+                                            onClick={(e) => handleInstantRoll(e, skill)}
+                                            title={`Quick Auto-Roll ${name} Check`}
+                                            aria-label={`Quick Auto-Roll ${name} Check`}
+                                            className="p-1 rounded-md text-amber-500/75 opacity-75 sm:opacity-0 group-hover:opacity-100 hover:text-amber-500 hover:bg-muted transition-all"
                                         >
-                                            <MoreHorizontal className="w-3.5 h-3.5" />
+                                            <Zap className="w-3.5 h-3.5" />
                                         </button>
                                     )}
                                 </div>

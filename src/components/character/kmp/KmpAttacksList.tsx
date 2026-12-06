@@ -6,10 +6,10 @@ import { cn } from "@/lib/utils";
 import {
     ChevronDown,
     Focus,
-    MoreHorizontal,
     Sparkles,
     Sword,
-    Wand2
+    Wand2,
+    Zap
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { KmpCompanionPanel } from "./KmpCompanionPanel";
@@ -164,7 +164,8 @@ export function KmpAttacksList() {
             (r: any) => selectedForThisAction.includes(r.id) && !String(r.id || "").startsWith("item-extra-")
         );
 
-        const triggerInstantRoll = () => {
+        const triggerInstantRoll = (e: React.MouseEvent) => {
+            e.stopPropagation();
             executeInstantRoll({
                 rollType: resolvedRollType,
                 targetId: atk.id,
@@ -179,8 +180,7 @@ export function KmpAttacksList() {
             }
         };
 
-        const openActionComposer = (e: React.MouseEvent) => {
-            e.stopPropagation();
+        const openActionComposer = () => {
             openRollComposer({
                 rollType: resolvedRollType,
                 targetId: atk.id,
@@ -224,21 +224,21 @@ export function KmpAttacksList() {
                           : "bg-background/60"
                 )}
             >
-                {/* Calm 1-Line Tap-to-Roll Row */}
+                {/* Calm 1-Line Tap-to-Compose Row */}
                 <div
                     role="button"
                     tabIndex={0}
-                    onClick={triggerInstantRoll}
+                    onClick={openActionComposer}
                     onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            triggerInstantRoll();
+                            openActionComposer();
                         }
                     }}
                     title={
                         isZeroSlotRecurring
-                            ? `Tap to trigger ${atk.name} (0 slots)`
-                            : `Tap to roll ${atk.name} (applies active stances/riders)`
+                            ? `Tap to open ${atk.name} in Composer (0 slots)`
+                            : `Tap to open ${atk.name} in Roll Composer (Physical Dice / Riders / Portent)`
                     }
                     className={cn(
                         "group flex items-center justify-between gap-2 px-3 py-2.5 cursor-pointer select-none transition-colors",
@@ -374,12 +374,12 @@ export function KmpAttacksList() {
                         <div className="flex items-center gap-0.5 pl-1 border-l border-border/60">
                             <button
                                 type="button"
-                                onClick={openActionComposer}
-                                title={`Open ${atk.name} in Roll Composer (Advantage / Physical Dice / Riders)`}
-                                aria-label={`Configure ${atk.name}`}
-                                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                                onClick={triggerInstantRoll}
+                                title={`Quick Auto-Roll ${atk.name}`}
+                                aria-label={`Quick Auto-Roll ${atk.name}`}
+                                className="p-1.5 rounded-md text-amber-500/80 hover:text-amber-500 hover:bg-muted transition-colors"
                             >
-                                <MoreHorizontal className="w-3.5 h-3.5" />
+                                <Zap className="w-3.5 h-3.5" />
                             </button>
                             {hasDetails && (
                                 <button
@@ -520,7 +520,7 @@ export function KmpAttacksList() {
                                     )}
                                 </div>
                                 <span className="text-[10px] text-muted-foreground">
-                                    Tap to roll · ⋯ Composer
+                                    Tap to compose · ⚡ Quick roll
                                 </span>
                             </div>
                             <div className="divide-y divide-border/60 rounded-xl border border-border overflow-hidden">

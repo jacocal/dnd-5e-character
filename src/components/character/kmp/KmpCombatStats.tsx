@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useKmpCharacter } from "@/components/character/kmp/KmpCharacterProvider";
-import { Check, Eye, Award, Swords, ShieldAlert, Plus, X, MoreHorizontal, Pencil } from "lucide-react";
+import { Check, Eye, Award, Swords, ShieldAlert, Plus, X, Zap, Pencil } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -252,7 +252,7 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                                     <Pencil className="w-2.5 h-2.5" /> Tap to toggle prof
                                 </span>
                             ) : (
-                                <span className="text-[10px] text-muted-foreground/80">Tap to roll</span>
+                                <span className="text-[10px] text-muted-foreground/80">Tap to compose · ⚡ Quick</span>
                             )}
                         </div>
 
@@ -267,7 +267,7 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                                     if (editMode) {
                                         viewModel?.toggleSavingThrowProficiency(ability);
                                     } else {
-                                        executeInstantRoll({
+                                        openRollComposer({
                                             rollType: "saving_throw",
                                             targetId: ability,
                                             advantageMode: (advantageState as any) || "NORMAL",
@@ -291,7 +291,7 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                                         title={
                                             editMode
                                                 ? `Click to toggle ${ability.toUpperCase()} Saving Throw proficiency`
-                                                : `Tap to roll ${ability.toUpperCase()} Saving Throw`
+                                                : `Tap to open ${ability.toUpperCase()} Saving Throw in Roll Composer`
                                         }
                                         className={cn(
                                             "group relative flex items-center justify-between gap-1 rounded-lg border px-2 py-2 transition-all select-none cursor-pointer active:scale-[0.98]",
@@ -354,18 +354,18 @@ export function KmpCombatStats({ className }: KmpCombatStatsProps) {
                                                     type="button"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
-                                                        openRollComposer({
+                                                        executeInstantRoll({
                                                             rollType: "saving_throw",
                                                             targetId: ability,
                                                             advantageMode: (advantageState as any) || "NORMAL",
                                                             label: `${ability.toUpperCase()} Saving Throw`
                                                         });
                                                     }}
-                                                    title={`Configure ${ability.toUpperCase()} Save in Roll Composer`}
-                                                    aria-label={`Configure ${ability.toUpperCase()} Save`}
-                                                    className="p-0.5 rounded text-muted-foreground/50 opacity-60 sm:opacity-0 group-hover:opacity-100 hover:text-foreground hover:bg-muted transition-all"
+                                                    title={`Quick Auto-Roll ${ability.toUpperCase()} Save`}
+                                                    aria-label={`Quick Auto-Roll ${ability.toUpperCase()} Save`}
+                                                    className="p-0.5 rounded text-amber-500/70 opacity-60 sm:opacity-0 group-hover:opacity-100 hover:text-amber-500 hover:bg-muted transition-all"
                                                 >
-                                                    <MoreHorizontal className="w-3 h-3" />
+                                                    <Zap className="w-3 h-3" />
                                                 </button>
                                             )}
                                         </div>

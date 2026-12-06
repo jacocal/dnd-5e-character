@@ -135,8 +135,13 @@ internal object CommandDispatcher {
                 if (req.portentDieIndex != null && outcome.triggeredEffects.any { it.contains("Portent (Diviner Wizard)", ignoreCase = true) }) {
                     val curDice = (char.proficiencies?.portentDice ?: emptyArray()).toMutableList()
                     if (req.portentDieIndex in curDice.indices) {
-                        curDice.removeAt(req.portentDieIndex)
-                        val nextProfs = (char.proficiencies ?: CharacterProficiencies()).copy(portentDice = curDice.toTypedArray())
+                        val spentVal = curDice.removeAt(req.portentDieIndex)
+                        val curUsed = (char.proficiencies?.portentUsedDice ?: emptyArray()).toMutableList()
+                        curUsed.add(spentVal)
+                        val nextProfs = (char.proficiencies ?: CharacterProficiencies()).copy(
+                            portentDice = curDice.toTypedArray(),
+                            portentUsedDice = curUsed.toTypedArray()
+                        )
                         char = char.copy(proficiencies = nextProfs)
                     }
                 }
@@ -1198,7 +1203,8 @@ internal object CommandDispatcher {
                 val clearedRestProfs = (char.proficiencies ?: CharacterProficiencies()).copy(
                     concentrationSlotLevel = null,
                     arcaneWardHp = restoredWardHp,
-                    portentDice = rolledPortentDice
+                    portentDice = rolledPortentDice,
+                    portentUsedDice = if (divinerRestCls != null) emptyArray() else (char.proficiencies?.portentUsedDice ?: emptyArray())
                 )
                 val restedDraft = char.copy(
                     classes = resetClasses,
@@ -2025,9 +2031,65 @@ internal object CommandDispatcher {
                 if (divinerCls != null) {
                     val count = if (divinerCls.level >= 14) 3 else 2
                     val rolled = Array(count) { Random.nextInt(1, 21) }
-                    val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(portentDice = rolled)
+                    val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(
+                        portentDice = rolled,
+                        portentUsedDice = emptyArray()
+                    )
                     char = char.copy(proficiencies = updatedProfs)
-                    logEvent("roll", "Rolled Diviner Portent Dice", "Stored ${count} Portent dice: [${rolled.joinToString(", ")}]. Use them in the Roll Composer to replace any d20 roll!")
+                    logEvent("roll", "Rolled Diviner Portent Dice", "Stored ${count} Portent dice: [${rolled.joinToString(", ")}]. Use them in the Roll Composer or mark them spent on ally/enemy rolls!")
+                }
+            }
+
+            "SET_PORTENT_DICE" -> {
+                val divinerCls = char.classes?.find {
+                    it.classId.equals("wizard", ignoreCase = true) && it.level >= 3 && (it.subclassId?.contains("diviner", ignoreCase = true) == true)
+                }
+                if (divinerCls != null) {
+                    val maxCount = if (divinerCls.level >= 14) 3 else 2
+                    val parsed = (command.textValue ?: "")
+                        .split(",")
+                        .mapNotNull { it.trim().toIntOrNull()?.coerceIn(1, 20) }
+                        .take(maxCount)
+                        .toTypedArray()
+                    val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(
+                        portentDice = parsed,
+                        portentUsedDice = emptyArray()
+                    )
+                    char = char.copy(proficiencies = updatedProfs)
+                    logEvent("roll", "Set Diviner Portent Dice", "Stored physical Portent dice: [${parsed.joinToString(", ")}].")
+                }
+            }
+
+            "USE_PORTENT_DIE" -> {
+                val idx = command.intValue ?: return EngineResult(char, preSheet)
+                val curDice = (char.proficiencies?.portentDice ?: emptyArray()).toMutableList()
+                if (idx in curDice.indices) {
+                    val spentVal = curDice.removeAt(idx)
+                    val curUsed = (char.proficiencies?.portentUsedDice ?: emptyArray()).toMutableList()
+                    curUsed.add(spentVal)
+                    val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(
+                        portentDice = curDice.toTypedArray(),
+                        portentUsedDice = curUsed.toTypedArray()
+                    )
+                    char = char.copy(proficiencies = updatedProfs)
+                    val note = command.textValue?.takeIf { it.isNotBlank() } ?: "Replaced a d20 roll at the table"
+                    logEvent("resource", "Used Portent Die [$spentVal]", "$note (${curDice.size} Portent ${if (curDice.size == 1) "die" else "dice"} remaining)")
+                }
+            }
+
+            "RESTORE_PORTENT_DIE" -> {
+                val idx = command.intValue ?: return EngineResult(char, preSheet)
+                val curUsed = (char.proficiencies?.portentUsedDice ?: emptyArray()).toMutableList()
+                if (idx in curUsed.indices) {
+                    val restoredVal = curUsed.removeAt(idx)
+                    val curDice = (char.proficiencies?.portentDice ?: emptyArray()).toMutableList()
+                    curDice.add(restoredVal)
+                    val updatedProfs = (char.proficiencies ?: CharacterProficiencies()).copy(
+                        portentDice = curDice.toTypedArray(),
+                        portentUsedDice = curUsed.toTypedArray()
+                    )
+                    char = char.copy(proficiencies = updatedProfs)
+                    logEvent("resource", "Restored Portent Die [$restoredVal]", "Moved Portent die [$restoredVal] back to available pool")
                 }
             }
 

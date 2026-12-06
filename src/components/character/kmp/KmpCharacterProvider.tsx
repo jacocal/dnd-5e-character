@@ -149,6 +149,46 @@ function applyOptimisticCommand(prevSheet: any, command: any, catalog: any): any
             ).length;
             break;
         }
+        case "LEARN_SPELL": {
+            const spellId = command.targetId;
+            const existing = (prevSheet.knownSpells || []).some((ks: any) => ks.spell?.id === spellId);
+            if (!existing && spellId) {
+                const ruleSpell =
+                    (catalog?.spells || []).find((s: any) => s.id === spellId) ||
+                    (prevSheet.availableClassSpells || []).find((s: any) => s.id === spellId);
+                if (ruleSpell) {
+                    const isCantrip = (ruleSpell.level ?? 0) === 0;
+                    nextSheet.knownSpells = [
+                        ...(prevSheet.knownSpells || []),
+                        {
+                            spell: ruleSpell,
+                            prepared: isCantrip,
+                            alwaysPrepared: false,
+                            isRitual: !!ruleSpell.isRitual,
+                            isConcentrating: false,
+                            source: "class"
+                        }
+                    ];
+                    if (isCantrip) {
+                        nextSheet.knownCantripsCount = (prevSheet.knownCantripsCount || 0) + 1;
+                    }
+                }
+            }
+            break;
+        }
+        case "FORGET_SPELL": {
+            const spellId = command.targetId;
+            nextSheet.knownSpells = (prevSheet.knownSpells || []).filter((ks: any) => ks.spell?.id !== spellId);
+            nextSheet.preparedSpellsCount = (nextSheet.knownSpells || []).filter(
+                (ks: any) =>
+                    ks.spell?.level > 0 &&
+                    ks.prepared &&
+                    !ks.alwaysPrepared &&
+                    !String(ks.source || "").startsWith("choice:") &&
+                    !String(ks.source || "").endsWith("_fixed")
+            ).length;
+            break;
+        }
         case "RESTORE_RESOURCE": {
             const resId = command.targetId;
             const amt = command.amount ?? 1;
@@ -167,6 +207,56 @@ function applyOptimisticCommand(prevSheet: any, command: any, catalog: any): any
                     ? { ...tr, used: Math.min(tr.max || 1, (tr.used || 0) + amt) }
                     : tr
             );
+            break;
+        }
+        case "SET_PORTENT_DICE": {
+            const parsed = String(command.textValue || "")
+                .split(",")
+                .map((s) => parseInt(s.trim(), 10))
+                .filter((n) => !isNaN(n) && n >= 1 && n <= 20);
+            char.proficiencies = {
+                ...(char.proficiencies || {}),
+                portentDice: parsed,
+                portentUsedDice: []
+            };
+            break;
+        }
+        case "USE_PORTENT_DIE": {
+            const idx = command.intValue ?? -1;
+            const cur: number[] = Array.isArray(char.proficiencies?.portentDice)
+                ? [...char.proficiencies.portentDice]
+                : [];
+            const used: number[] = Array.isArray(char.proficiencies?.portentUsedDice)
+                ? [...char.proficiencies.portentUsedDice]
+                : [];
+            if (idx >= 0 && idx < cur.length) {
+                const [val] = cur.splice(idx, 1);
+                used.push(val);
+                char.proficiencies = {
+                    ...(char.proficiencies || {}),
+                    portentDice: cur,
+                    portentUsedDice: used
+                };
+            }
+            break;
+        }
+        case "RESTORE_PORTENT_DIE": {
+            const idx = command.intValue ?? -1;
+            const cur: number[] = Array.isArray(char.proficiencies?.portentDice)
+                ? [...char.proficiencies.portentDice]
+                : [];
+            const used: number[] = Array.isArray(char.proficiencies?.portentUsedDice)
+                ? [...char.proficiencies.portentUsedDice]
+                : [];
+            if (idx >= 0 && idx < used.length) {
+                const [val] = used.splice(idx, 1);
+                cur.push(val);
+                char.proficiencies = {
+                    ...(char.proficiencies || {}),
+                    portentDice: cur,
+                    portentUsedDice: used
+                };
+            }
             break;
         }
         default:
@@ -201,6 +291,8 @@ interface KmpContextType {
     dismissLiveUpdateNotice: () => void;
     editMode: boolean;
     setEditMode: (editing: boolean) => void;
+    preferredDiceMode: "PHYSICAL" | "SIMULATED";
+    setPreferredDiceMode: (mode: "PHYSICAL" | "SIMULATED") => void;
 }
 
 const KmpContext = createContext<KmpContextType | undefined>(undefined);
@@ -301,6 +393,22 @@ export function KmpCharacterProvider({
     const [concentrationCheckDc, setConcentrationCheckDc] = useState<number | null>(null);
     const [liveUpdateNotice, setLiveUpdateNotice] = useState<{ title: string; summary?: string } | null>(null);
     const [editMode, setEditMode] = useState(false);
+    const [preferredDiceMode, setPreferredDiceModeState] = useState<"PHYSICAL" | "SIMULATED">("PHYSICAL");
+
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const saved = window.localStorage.getItem("dnd_preferred_dice_mode");
+        if (saved === "SIMULATED" || saved === "PHYSICAL") {
+            setPreferredDiceModeState(saved);
+        }
+    }, []);
+
+    const setPreferredDiceMode = useCallback((mode: "PHYSICAL" | "SIMULATED") => {
+        setPreferredDiceModeState(mode);
+        if (typeof window !== "undefined") {
+            window.localStorage.setItem("dnd_preferred_dice_mode", mode);
+        }
+    }, []);
     const inFlightCountRef = useRef<number>(0);
     const latestSeqRef = useRef<number>(0);
     const lastSelfCommandAtRef = useRef<number>(0);
@@ -567,6 +675,12 @@ export function KmpCharacterProvider({
                 dispatchCommand({ type: "USE_RESOURCE", targetId: "bardic-inspiration", textValue: "mantle-of-inspiration" }),
             rollPortentDice: () =>
                 dispatchCommand({ type: "ROLL_PORTENT_DICE" }),
+            setPortentDice: (values: number[]) =>
+                dispatchCommand({ type: "SET_PORTENT_DICE", textValue: values.join(",") }),
+            usePortentDie: (index: number, note?: string) =>
+                dispatchCommand({ type: "USE_PORTENT_DIE", intValue: index, textValue: note ?? null }),
+            restorePortentDie: (index: number) =>
+                dispatchCommand({ type: "RESTORE_PORTENT_DIE", intValue: index }),
             updateResource: (resourceId: string, newUsed: number) => {
                 const current = (sheet?.trackedResources || []).find((r: any) => r.resource.id === resourceId);
                 if (!current) return;
@@ -831,7 +945,9 @@ export function KmpCharacterProvider({
                 liveUpdateNotice,
                 dismissLiveUpdateNotice: () => setLiveUpdateNotice(null),
                 editMode,
-                setEditMode
+                setEditMode,
+                preferredDiceMode,
+                setPreferredDiceMode
             }}
         >
             {children}

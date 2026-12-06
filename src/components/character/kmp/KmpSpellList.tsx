@@ -24,7 +24,6 @@ import {
     CheckCircle2,
     ChevronDown,
     Lock,
-    MoreHorizontal,
     Plus,
     RefreshCw,
     Search,
@@ -32,7 +31,8 @@ import {
     SlidersHorizontal,
     Sparkles,
     Trash2,
-    X
+    X,
+    Zap
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -58,6 +58,7 @@ export function KmpSpellList() {
 
     // Slide-over "Prepare & Manage Spells" Drawer state
     const [prepDrawerOpen, setPrepDrawerOpen] = useState(false);
+    const [addSpellDialogOpen, setAddSpellDialogOpen] = useState(false);
     const [prepFilter, setPrepFilter] = useState<"all" | "prepared" | "unprepared">("all");
     const [prepSearch, setPrepSearch] = useState("");
     const [editingGrantSlotId, setEditingGrantSlotId] = useState<string | null>(null);
@@ -415,7 +416,7 @@ export function KmpSpellList() {
                                         {lvl === 0 ? "Cantrips · At-Will" : `Level ${lvl}`}
                                     </h3>
                                     <span className="text-[10px] text-muted-foreground">
-                                        Tap to cast · ⋯ Upcast / Composer
+                                        Tap to cast in Composer · ⚡ Quick roll
                                     </span>
                                 </div>
 
@@ -428,7 +429,8 @@ export function KmpSpellList() {
                                         const nums = getSpellSummaryNumbers(sp);
                                         const isRitualOnly = item.kind === "ritual_only";
 
-                                        const handleInstantCast = () => {
+                                        const handleInstantCast = (e: React.MouseEvent) => {
+                                            e.stopPropagation();
                                             executeInstantRoll({
                                                 rollType: "spell",
                                                 targetId: sp.id,
@@ -440,8 +442,7 @@ export function KmpSpellList() {
                                             });
                                         };
 
-                                        const handleOpenComposer = (e: React.MouseEvent) => {
-                                            e.stopPropagation();
+                                        const handleOpenComposer = () => {
                                             openRollComposer({
                                                 rollType: "spell",
                                                 targetId: sp.id,
@@ -458,19 +459,19 @@ export function KmpSpellList() {
                                                 <div
                                                     role="button"
                                                     tabIndex={0}
-                                                    onClick={handleInstantCast}
+                                                    onClick={handleOpenComposer}
                                                     onKeyDown={(e) => {
                                                         if (e.key === "Enter" || e.key === " ") {
                                                             e.preventDefault();
-                                                            handleInstantCast();
+                                                            handleOpenComposer();
                                                         }
                                                     }}
                                                     title={
                                                         item.freeCastReady
-                                                            ? `Tap to cast ${sp.name} (1/LR Free Cast)`
+                                                            ? `Tap to cast ${sp.name} in Composer (1/LR Free Cast)`
                                                             : isRitualOnly
-                                                              ? `Tap to Ritual Cast ${sp.name} (0 slots)`
-                                                              : `Tap to cast ${sp.name}`
+                                                              ? `Tap to Ritual Cast ${sp.name} in Composer (0 slots)`
+                                                              : `Tap to open ${sp.name} in Cast Composer (Physical Dice / Upcast / Portent)`
                                                     }
                                                     className="group flex items-center justify-between gap-2 px-3 py-2.5 cursor-pointer select-none hover:bg-indigo-500/[0.05] active:bg-indigo-500/10 transition-colors"
                                                 >
@@ -555,12 +556,12 @@ export function KmpSpellList() {
                                                         <div className="flex items-center gap-0.5 pl-1 border-l border-border/60">
                                                             <button
                                                                 type="button"
-                                                                onClick={handleOpenComposer}
-                                                                title={`Upcast / configure ${sp.name} in Roll Composer`}
-                                                                aria-label={`Configure ${sp.name}`}
-                                                                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                                                                onClick={handleInstantCast}
+                                                                title={`Quick Auto-Cast ${sp.name}`}
+                                                                aria-label={`Quick Auto-Cast ${sp.name}`}
+                                                                className="p-1.5 rounded-md text-amber-500/80 hover:text-amber-500 hover:bg-muted transition-colors"
                                                             >
-                                                                <MoreHorizontal className="w-3.5 h-3.5" />
+                                                                <Zap className="w-3.5 h-3.5" />
                                                             </button>
                                                             <button
                                                                 type="button"
@@ -622,15 +623,19 @@ export function KmpSpellList() {
                     <SheetHeader className="px-5 pt-5 pb-3 border-b border-border space-y-2">
                         <div className="flex items-center justify-between gap-2 pr-6">
                             <SheetTitle className="text-base">Prepare &amp; Manage Spells</SheetTitle>
-                            <KmpAddContentDialog
-                                type="spell"
-                                trigger={
-                                    <Button size="sm" variant="outline" className="h-7 gap-1 text-xs">
-                                        <Plus className="w-3.5 h-3.5" />
-                                        Add Spell
-                                    </Button>
-                                }
-                            />
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 gap-1 text-xs"
+                                onClick={() => {
+                                    setPrepDrawerOpen(false);
+                                    setAddSpellDialogOpen(true);
+                                }}
+                            >
+                                <Plus className="w-3.5 h-3.5" />
+                                Add Spell
+                            </Button>
                         </div>
                         <SheetDescription className="text-xs">
                             Prepare daily spells up to your total limit, manage your spellbook, and pick Feat/Lineage grants.
@@ -956,6 +961,18 @@ export function KmpSpellList() {
                     </div>
                 </SheetContent>
             </Sheet>
+
+            {/* Mounted as sibling of Sheet (and never simultaneously modal) so scrolling is always native & smooth */}
+            <KmpAddContentDialog
+                type="spell"
+                open={addSpellDialogOpen}
+                onOpenChange={(nextOpen) => {
+                    setAddSpellDialogOpen(nextOpen);
+                    if (!nextOpen) {
+                        setPrepDrawerOpen(true);
+                    }
+                }}
+            />
         </TooltipProvider>
     );
 }
