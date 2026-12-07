@@ -1015,24 +1015,25 @@ internal object CommandDispatcher {
                     }
                     catalog.races.find { it.id.equals(char.raceId, ignoreCase = true) }?.modifiers?.forEach { add(it) }
                 }
+                fun matchesDefenseType(def: String): Boolean {
+                    val d = def.lowercase()
+                    return d == dmgType ||
+                        d == "all" ||
+                        (isPhysicalDmg && d == "physical") ||
+                        (dmgType == "physical" && d in setOf("bludgeoning", "piercing", "slashing"))
+                }
                 val dynamicImmMatch = dynamicModifiers.any { m ->
-                    m.type.equals("damage_immunity", ignoreCase = true) &&
-                        (m.target.equals(dmgType, ignoreCase = true) || m.target.equals("all", ignoreCase = true))
+                    m.type.equals("damage_immunity", ignoreCase = true) && matchesDefenseType(m.target)
                 }
                 val dynamicResMatch = dynamicModifiers.any { m ->
-                    m.type.equals("damage_resistance", ignoreCase = true) && (
-                        m.target.equals(dmgType, ignoreCase = true) ||
-                            m.target.equals("all", ignoreCase = true) ||
-                            (isPhysicalDmg && m.target.equals("physical", ignoreCase = true)) ||
-                            (dmgType == "physical" && m.target.lowercase() in setOf("bludgeoning", "piercing", "slashing"))
-                        )
+                    m.type.equals("damage_resistance", ignoreCase = true) && matchesDefenseType(m.target)
                 }
                 val hasExplicitImmunity = itemImmunitySource != null || dynamicImmMatch ||
-                    char.immunities.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
+                    char.immunities.any(::matchesDefenseType)
                 val hasExplicitResistance = itemResistanceSource != null || dynamicResMatch ||
-                    char.resistances.any { it.equals(dmgType, ignoreCase = true) || it.equals("all", ignoreCase = true) }
+                    char.resistances.any(::matchesDefenseType)
                 val hasExplicitVulnerability = itemVulnerabilitySource != null ||
-                    char.vulnerabilities.any { it.equals(dmgType, ignoreCase = true) }
+                    char.vulnerabilities.any(::matchesDefenseType)
 
                 val resistReason = when {
                     itemImmunitySource != null -> "Item Immunity (${itemImmunitySource.item.name})"

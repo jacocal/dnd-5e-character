@@ -8,16 +8,19 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 
 const DAMAGE_TYPES = [
     "physical",
-    "fire",
-    "cold",
-    "poison",
-    "lightning",
+    "bludgeoning",
+    "piercing",
+    "slashing",
     "acid",
-    "thunder",
-    "necrotic",
-    "radiant",
-    "psychic",
+    "cold",
+    "fire",
     "force",
+    "lightning",
+    "necrotic",
+    "poison",
+    "psychic",
+    "radiant",
+    "thunder",
     "all"
 ] as const;
 
