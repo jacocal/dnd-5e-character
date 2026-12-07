@@ -22,13 +22,14 @@ function BattleMapPageContent() {
     const searchParams = useSearchParams();
     const queryCharId = searchParams.get("characterId");
     const parsedQueryCharId = queryCharId ? parseInt(queryCharId, 10) : NaN;
-    const [storedCharId] = useState<number | undefined>(() => {
+    const [storedCharId, setStoredCharId] = useState<number | undefined>(() => {
         if (typeof window === "undefined") return undefined;
         const saved = window.localStorage.getItem("dnd_battlemap_char_id");
         const parsed = saved ? parseInt(saved, 10) : NaN;
         return !isNaN(parsed) ? parsed : undefined;
     });
     const [charCtx, setCharCtx] = useState<MapCharacterContext | null>(null);
+    const [archivedNoticeName, setArchivedNoticeName] = useState<string | null>(null);
 
     const activeCharId = !isNaN(parsedQueryCharId) ? parsedQueryCharId : storedCharId;
 
@@ -45,6 +46,16 @@ function BattleMapPageContent() {
             .then((res) => (res.ok ? res.json() : null))
             .then((sheet) => {
                 if (cancelled || !sheet?.character) return;
+                if (sheet.character.isArchived) {
+                    setCharCtx(null);
+                    setArchivedNoticeName(sheet.character.name || `Character #${activeCharId}`);
+                    setStoredCharId(undefined);
+                    if (typeof window !== "undefined") {
+                        window.localStorage.removeItem("dnd_battlemap_char_id");
+                    }
+                    return;
+                }
+                setArchivedNoticeName(null);
                 setCharCtx({
                     name: sheet.character.name || `Character #${activeCharId}`,
                     hpCurrent: sheet.character.hpCurrent ?? 0,
@@ -61,6 +72,8 @@ function BattleMapPageContent() {
             cancelled = true;
         };
     }, [activeCharId]);
+
+    const effectiveMapCharId = archivedNoticeName ? undefined : activeCharId;
 
     return (
         <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col p-3 sm:p-4 gap-3">
@@ -142,10 +155,21 @@ function BattleMapPageContent() {
                 </div>
             </header>
 
+            {archivedNoticeName && (
+                <div className="px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs flex items-center justify-between gap-2 flex-wrap">
+                    <span>
+                        <strong>{archivedNoticeName}</strong> is archived and cannot join the Battle Map. Restore them from the Party Roster to re-enable.
+                    </span>
+                    <Link href="/" className="font-semibold underline text-amber-300 hover:text-amber-100 shrink-0">
+                        Go to Party Roster →
+                    </Link>
+                </div>
+            )}
+
             <BattleMapCanvas
                 role="player"
                 allowRoleSwitch={true}
-                characterId={activeCharId}
+                characterId={effectiveMapCharId}
                 characterName={charCtx?.name}
                 characterActions={charCtx?.actions || []}
                 className="flex-1"

@@ -57,7 +57,9 @@ import {
     Pencil,
     History,
     ChevronDown,
-    ArrowUpRight
+    ArrowUpRight,
+    Archive,
+    ArchiveRestore
 } from "lucide-react";
 import Link from "next/link";
 import { fetchClasses } from "@/app/actions";
@@ -286,18 +288,20 @@ function KmpPageContent({ characterId }: { characterId: number }) {
 
                     {/* Right: Calm Minimal Controls */}
                     <div className="flex items-center gap-1.5 shrink-0">
-                        {/* Direct Link to Character-Scoped Battle Map */}
-                        <Link href={`/map?characterId=${characterId}`}>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-8 px-2.5 gap-1.5 text-xs font-medium"
-                                title="Open Full-Screen Battle Map for this character"
-                            >
-                                <Compass className="w-3.5 h-3.5 text-indigo-500" />
-                                <span className="hidden sm:inline">Battle Map</span>
-                            </Button>
-                        </Link>
+                        {/* Direct Link to Character-Scoped Battle Map (hidden while archived) */}
+                        {!character.isArchived && (
+                            <Link href={`/map?characterId=${characterId}`}>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-8 px-2.5 gap-1.5 text-xs font-medium"
+                                    title="Open Full-Screen Battle Map for this character"
+                                >
+                                    <Compass className="w-3.5 h-3.5 text-indigo-500" />
+                                    <span className="hidden sm:inline">Battle Map</span>
+                                </Button>
+                            </Link>
+                        )}
 
                         {/* Rest Dropdown (Desktop; mobile uses Vitals Bottom Sheet) */}
                         <DropdownMenu>
@@ -477,6 +481,30 @@ function KmpPageContent({ characterId }: { characterId: number }) {
                                     <FileJson className="w-3.5 h-3.5 text-emerald-500" />
                                     <span>Download JSON Backup</span>
                                 </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                    className="cursor-pointer gap-2 text-xs"
+                                    onSelect={async () => {
+                                        const nextArchived = !character.isArchived;
+                                        await fetch(`/api/engine/characters/${characterId}/archive`, {
+                                            method: "POST",
+                                            headers: { "Content-Type": "application/json" },
+                                            body: JSON.stringify({ archived: nextArchived })
+                                        });
+                                    }}
+                                >
+                                    {character.isArchived ? (
+                                        <>
+                                            <ArchiveRestore className="w-3.5 h-3.5 text-emerald-500" />
+                                            <span>Restore to Active Party</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Archive className="w-3.5 h-3.5 text-amber-500" />
+                                            <span>Archive Character</span>
+                                        </>
+                                    )}
+                                </DropdownMenuItem>
                             </DropdownMenuContent>
                         </DropdownMenu>
                     </div>
@@ -484,6 +512,33 @@ function KmpPageContent({ characterId }: { characterId: number }) {
             </header>
 
             <main className="container mx-auto px-3 sm:px-5 pt-3 sm:pt-4 flex-grow w-full max-w-7xl space-y-4">
+                {/* Archived Character Banner */}
+                {character.isArchived && (
+                    <div className="px-3.5 py-2.5 rounded-xl bg-muted border border-border text-foreground flex items-center justify-between gap-2 flex-wrap text-xs">
+                        <span className="flex items-center gap-2">
+                            <Archive className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                            <span>
+                                <strong>Archived Character</strong> — hidden from the Battle Map and DM Command Center.
+                            </span>
+                        </span>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs gap-1.5 font-semibold"
+                            onClick={async () => {
+                                await fetch(`/api/engine/characters/${characterId}/archive`, {
+                                    method: "POST",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({ archived: false })
+                                });
+                            }}
+                        >
+                            <ArchiveRestore className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            Restore to Party
+                        </Button>
+                    </div>
+                )}
+
                 {/* Quiet Actionable Notices (only when actually needed) */}
                 {editMode && (
                     <div className="px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2 text-xs">

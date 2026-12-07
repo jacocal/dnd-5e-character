@@ -38,8 +38,25 @@ class InMemoryEngineRepository(
 
     override fun getCharacter(id: Int): Character? = characters[id]
 
-    override fun getAllCharacters(includeQuestsAndEvents: Boolean): List<ResolvedCharacterSheet> =
-        characters.values.sortedBy { it.id }.map { GameEngine.resolve(it, catalog) }
+    override fun getAllCharacters(includeQuestsAndEvents: Boolean, includeArchived: Boolean): List<ResolvedCharacterSheet> =
+        characters.values
+            .filter { includeArchived || !it.isArchived }
+            .sortedBy { it.id }
+            .map { GameEngine.resolve(it, catalog) }
+
+    override fun setCharacterArchived(id: Int, archived: Boolean): ResolvedCharacterSheet? {
+        val existing = characters[id] ?: return null
+        val updated = existing.copy(isArchived = archived)
+        characters[id] = updated
+        if (archived) {
+            activeScene = activeScene.copy(
+                tokens = activeScene.tokens.filterNot { tk ->
+                    tk.characterId == id && (tk.tokenType == "player" || tk.tokenType == "companion")
+                }.toTypedArray()
+            )
+        }
+        return GameEngine.resolve(updated, catalog)
+    }
 
     override fun saveEngineResult(result: EngineResult): EngineResult {
         val current = characters[result.character.id]
@@ -144,7 +161,10 @@ class InMemoryEngineRepository(
     override fun deleteCharacter(id: Int): Boolean = characters.remove(id) != null
 
     override fun getBattleMapState(connectedClients: Int, latestPing: BattleMapPing?): BattleMapStatePayload {
-        val syncedTokens = activeScene.tokens.map { tk ->
+        val syncedTokens = activeScene.tokens.filterNot { tk ->
+            val cid = tk.characterId
+            cid != null && (tk.tokenType == "player" || tk.tokenType == "companion") && characters[cid]?.isArchived != false
+        }.map { tk ->
             val cid = tk.characterId
             val char = if (cid != null) characters[cid] else null
             if (char != null && tk.id == "char-$cid") {
@@ -213,8 +233,12 @@ class InMemoryEngineRepository(
     ): BattleMapStatePayload {
         when (command.type.uppercase()) {
             "SYNC_PARTY_TOKENS" -> {
-                val tokens = activeScene.tokens.toMutableList()
-                characters.values.sortedBy { it.id }.forEachIndexed { idx, c ->
+                val activeChars = characters.values.filter { !it.isArchived }.sortedBy { it.id }
+                val activeIds = activeChars.map { it.id }.toSet()
+                val tokens = activeScene.tokens.filterNot { tk ->
+                    tk.characterId != null && (tk.tokenType == "player" || tk.tokenType == "companion") && tk.characterId !in activeIds
+                }.toMutableList()
+                activeChars.forEachIndexed { idx, c ->
                     val sheet = GameEngine.resolve(c, catalog)
                     val activeWs = sheet.activeCompanion?.takeIf { it.isWildShape }
                     val tokId = "char-${c.id}"

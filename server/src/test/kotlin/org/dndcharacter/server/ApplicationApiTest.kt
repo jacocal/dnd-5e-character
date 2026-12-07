@@ -498,4 +498,82 @@ class ApplicationApiTest {
         assertTrue(wizSheet.knownSpells.any { it.spell.id == "shield" && it.prepared })
         assertTrue(wizSheet.knownSpells.any { it.spell.id == "sleep" && !it.prepared })
     }
+
+    @Test
+    fun testArchiveAndRestoreExcludesFromDmAndBattleMap() = testApplication {
+        val repo = InMemoryEngineRepository()
+        application { configureDndServer(repo, port = 8081) }
+
+        val createRes = client.post("/api/engine/characters") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(CreateCharacterRequest(name = "Retired Hero", raceId = "human", classId = "fighter", level = 3)))
+        }
+        assertEquals(HttpStatusCode.Created, createRes.status)
+        val created = json.decodeFromString<ResolvedCharacterSheet>(createRes.bodyAsText())
+        val heroId = created.character.id
+
+        // Sync party tokens onto Battle Map -> hero token appears
+        val syncBefore = client.post("/api/engine/battlemap/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(BattleMapCommand(type = "SYNC_PARTY_TOKENS")))
+        }
+        val mapBefore = json.decodeFromString<BattleMapStatePayload>(syncBefore.bodyAsText())
+        assertTrue(mapBefore.activeScene.tokens.any { it.characterId == heroId })
+
+        // Archive character -> removed from DM players, default characters, AND Battle Map!
+        val archiveRes = client.post("/api/engine/characters/$heroId/archive") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(ArchiveCharacterRequest(archived = true)))
+        }
+        assertEquals(HttpStatusCode.OK, archiveRes.status)
+        val archivedSheet = json.decodeFromString<ResolvedCharacterSheet>(archiveRes.bodyAsText())
+        assertTrue(archivedSheet.character.isArchived)
+
+        val dmPlayersAfterArchive = json.decodeFromString<List<ResolvedCharacterSheet>>(
+            client.get("/api/engine/dm/players").bodyAsText()
+        )
+        assertTrue(dmPlayersAfterArchive.none { it.character.id == heroId }, "Archived hero must not appear in DM Control Center")
+
+        val activeChars = json.decodeFromString<List<ResolvedCharacterSheet>>(
+            client.get("/api/engine/characters").bodyAsText()
+        )
+        assertTrue(activeChars.none { it.character.id == heroId }, "Archived hero must not appear in default active characters list")
+
+        val allCharsInclArchived = json.decodeFromString<List<ResolvedCharacterSheet>>(
+            client.get("/api/engine/characters?includeArchived=true").bodyAsText()
+        )
+        assertTrue(allCharsInclArchived.any { it.character.id == heroId && it.character.isArchived })
+
+        // Battle Map must immediately drop the archived hero's token and SYNC_PARTY_TOKENS must not re-add it
+        val syncWhileArchived = client.post("/api/engine/battlemap/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(BattleMapCommand(type = "SYNC_PARTY_TOKENS")))
+        }
+        val mapWhileArchived = json.decodeFromString<BattleMapStatePayload>(syncWhileArchived.bodyAsText())
+        assertTrue(
+            mapWhileArchived.activeScene.tokens.none { it.characterId == heroId },
+            "Archived hero must not be available on the Battle Map"
+        )
+
+        // Restore character -> back in DM Control Center, active characters, and Battle Map sync!
+        val restoreRes = client.post("/api/engine/characters/$heroId/archive") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(ArchiveCharacterRequest(archived = false)))
+        }
+        assertEquals(HttpStatusCode.OK, restoreRes.status)
+        val restoredSheet = json.decodeFromString<ResolvedCharacterSheet>(restoreRes.bodyAsText())
+        assertFalse(restoredSheet.character.isArchived)
+
+        val dmPlayersAfterRestore = json.decodeFromString<List<ResolvedCharacterSheet>>(
+            client.get("/api/engine/dm/players").bodyAsText()
+        )
+        assertTrue(dmPlayersAfterRestore.any { it.character.id == heroId })
+
+        val syncAfterRestore = client.post("/api/engine/battlemap/commands") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(BattleMapCommand(type = "SYNC_PARTY_TOKENS")))
+        }
+        val mapAfterRestore = json.decodeFromString<BattleMapStatePayload>(syncAfterRestore.bodyAsText())
+        assertTrue(mapAfterRestore.activeScene.tokens.any { it.characterId == heroId })
+    }
 }

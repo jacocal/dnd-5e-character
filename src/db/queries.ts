@@ -34,19 +34,41 @@ export async function getLanguages() {
 
 export async function getAllCharacters() {
     noStore();
-    return await db.query.characters.findMany({
-        with: {
-            raceEntry: true,
-            background: true,
-            classes: {
-                with: {
-                    class: true,
-                    subclass: true
+    try {
+        return await db.query.characters.findMany({
+            with: {
+                raceEntry: true,
+                background: true,
+                classes: {
+                    with: {
+                        class: true,
+                        subclass: true
+                    }
                 }
-            }
-        },
-        orderBy: (characters, { desc }) => [desc(characters.updatedAt)]
-    });
+            },
+            orderBy: (characters, { desc }) => [desc(characters.updatedAt)]
+        });
+    } catch (err: any) {
+        const msg = `${err?.message || ""} ${err?.cause?.message || ""}`;
+        if (err?.cause?.code === "42703" || msg.includes("is_archived")) {
+            const rows = await db.query.characters.findMany({
+                columns: { isArchived: false },
+                with: {
+                    raceEntry: true,
+                    background: true,
+                    classes: {
+                        with: {
+                            class: true,
+                            subclass: true
+                        }
+                    }
+                },
+                orderBy: (characters, { desc }) => [desc(characters.updatedAt)]
+            });
+            return rows.map((r) => ({ ...r, isArchived: false }));
+        }
+        throw err;
+    }
 }
 
 
