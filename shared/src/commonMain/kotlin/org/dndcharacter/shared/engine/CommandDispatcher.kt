@@ -1591,7 +1591,11 @@ internal object CommandDispatcher {
                     val currentList = (char.resources?.toList() ?: emptyList()).toMutableList()
                     val idx = currentList.indexOfFirst { it.resourceId == resId }
                     val spendAmount = when (resId) {
-                        "lay-on-hands" -> min(command.amount ?: 5, tracked.max - tracked.used).coerceAtLeast(1)
+                        "lay-on-hands" -> {
+                            val isCure = command.textValue?.trim()?.lowercase()?.startsWith("cure:") == true
+                            val defaultAmt = if (isCure) 5 else (tracked.max - tracked.used)
+                            min(command.amount ?: defaultAmt, tracked.max - tracked.used).coerceAtLeast(1)
+                        }
                         "healing-light" -> {
                             val chaModMax = max(1, preSheet.abilityScores.find { it.ability == "cha" }?.modifier ?: 1)
                             min(min(command.amount ?: 1, chaModMax), tracked.max - tracked.used).coerceAtLeast(1)
@@ -1729,8 +1733,10 @@ internal object CommandDispatcher {
                             extraEffectSummary = "Restored all Focus/Ki Points & healed +$healed HP ($newHp/${char.hpMax} HP)!"
                         }
                         "lay-on-hands" -> {
-                            val cureTarget = command.textValue?.trim()?.lowercase()?.takeIf { it.startsWith("cure:") }
-                                ?.removePrefix("cure:")
+                            val rawText = command.textValue?.trim()?.lowercase()
+                            val cureTarget = rawText?.takeIf { it.startsWith("cure:") }?.removePrefix("cure:")
+                            val isAllyHeal = rawText == "ally"
+                            val remAfter = (tracked.max - (tracked.used + spendAmount)).coerceAtLeast(0)
                             if (cureTarget != null) {
                                 val palLvlLoh = char.classes?.find { it.classId.equals("paladin", ignoreCase = true) }?.level ?: 0
                                 val curableSet = if (palLvlLoh >= 14) {
@@ -1744,12 +1750,46 @@ internal object CommandDispatcher {
                                     }.toTypedArray()
                                     char = char.copy(conditions = filteredConds)
                                     val label = cureTarget.replaceFirstChar { it.uppercase() }
+                                    val msg = "Lay on Hands: Cured $label ($spendAmount pts • $remAfter/${tracked.max} HP left)"
+                                    rollOutcome = RollOutcome(
+                                        rollType = "feature",
+                                        targetId = "lay-on-hands",
+                                        title = "Lay on Hands (Cure $label)",
+                                        diceMode = "FIXED",
+                                        advantageMode = "NORMAL",
+                                        summary = msg,
+                                        detailedFormula = msg
+                                    )
                                     extraEffectSummary = "Cured $label condition ($spendAmount Lay on Hands pts) • $extraEffectSummary"
                                 } else {
                                     extraEffectSummary = "Need 5 Lay on Hands pts (and Lv 14+ Restoring Touch for non-Poisoned conditions) • $extraEffectSummary"
                                 }
+                            } else if (isAllyHeal) {
+                                val msg = "Lay on Hands (Ally): Restored +$spendAmount HP to touched ally ($remAfter/${tracked.max} HP left)"
+                                rollOutcome = RollOutcome(
+                                    rollType = "feature",
+                                    targetId = "lay-on-hands",
+                                    title = "Lay on Hands (Ally)",
+                                    diceMode = "FIXED",
+                                    advantageMode = "NORMAL",
+                                    totalHealing = spendAmount,
+                                    summary = msg,
+                                    detailedFormula = msg
+                                )
+                                extraEffectSummary = "Restored +$spendAmount HP to ally ($remAfter/${tracked.max} pool left) • $extraEffectSummary"
                             } else {
                                 newHp = (char.hpCurrent + spendAmount).coerceAtMost(char.hpMax)
+                                val msg = "Lay on Hands: Restored +$spendAmount HP ($newHp/${char.hpMax} HP • $remAfter/${tracked.max} pool left)"
+                                rollOutcome = RollOutcome(
+                                    rollType = "feature",
+                                    targetId = "lay-on-hands",
+                                    title = "Lay on Hands",
+                                    diceMode = "FIXED",
+                                    advantageMode = "NORMAL",
+                                    totalHealing = spendAmount,
+                                    summary = msg,
+                                    detailedFormula = msg
+                                )
                                 extraEffectSummary = "Restored +$spendAmount HP ($newHp/${char.hpMax} HP) • $extraEffectSummary"
                             }
                         }

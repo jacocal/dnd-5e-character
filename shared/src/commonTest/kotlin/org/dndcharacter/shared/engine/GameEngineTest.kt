@@ -5278,5 +5278,30 @@ class GameEngineTest {
             gwfRoll.lastRollOutcome?.triggeredEffects?.any { it.contains("1→3+2→3") } == true,
             "GWF should log exact raw→3 upgrades: ${gwfRoll.lastRollOutcome?.triggeredEffects?.joinToString()}"
         )
+
+        // 6. Lay on Hands Pool = Paladin Level * 5, exact 1-for-1 HP spend, Ally heal, and full-pool default
+        val lohRes = RuleResource(id = "lay-on-hands", classId = "paladin", name = "Lay on Hands", maxFormula = "level_x5", rechargeOn = "long", unlockLevel = 1)
+        val lohCatalog = smiteCatalog.copy(resources = arrayOf(lohRes))
+        val injuredPal = goliathPal.copy(hpCurrent = 10, hpMax = 28) // Lv 3 -> 15 HP pool
+        val lohSheet = GameEngine.resolve(injuredPal, lohCatalog)
+        assertEquals(15, lohSheet.trackedResources.first { it.resource.id == "lay-on-hands" }.max)
+
+        // Spend 1 pt on an ally -> pool drops 15 -> 14, self HP stays 10
+        val allyHeal = GameEngine.dispatch(
+            injuredPal, lohCatalog,
+            GameCommandPayload(type = "USE_RESOURCE", targetId = "lay-on-hands", amount = 1, textValue = "ally")
+        )
+        assertEquals(1, allyHeal.sheet.trackedResources.first { it.resource.id == "lay-on-hands" }.used)
+        assertEquals(10, allyHeal.character.hpCurrent)
+        assertEquals(1, allyHeal.lastRollOutcome?.totalHealing)
+
+        // Spend default (no amount) on self -> spends full remaining 14 HP pool (not flat 5!) -> HP 10 + 14 = 24
+        val fullSelfHeal = GameEngine.dispatch(
+            allyHeal.character, lohCatalog,
+            GameCommandPayload(type = "USE_RESOURCE", targetId = "lay-on-hands")
+        )
+        assertEquals(15, fullSelfHeal.sheet.trackedResources.first { it.resource.id == "lay-on-hands" }.used)
+        assertEquals(24, fullSelfHeal.character.hpCurrent)
+        assertEquals(14, fullSelfHeal.lastRollOutcome?.totalHealing)
     }
 }
