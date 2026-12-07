@@ -6,12 +6,24 @@ import fs from "fs";
 const KTOR_PORT = process.env.KTOR_PORT || "8081";
 const KTOR_BASE_URL = process.env.KTOR_URL || `http://127.0.0.1:${KTOR_PORT}`;
 
-let startingPromise: Promise<void> | null = null;
-let spawnedKtorPid: number | null = null;
-const activeStreamControllers = new Set<AbortController>();
-
 declare global {
     var __dndKtorProxyShutdownHooked: boolean | undefined;
+    var __dndKtorActiveStreams: Set<AbortController> | undefined;
+    var __dndKtorSpawnedPid: number | null | undefined;
+    var __dndKtorStartingPromise: Promise<void> | null | undefined;
+}
+
+// Store shared proxy state on globalThis so separate Next.js route bundles
+// (/api/engine/*, /api/ag-ui/*) all share the SAME stream registry and Ktor PID!
+const activeStreamControllers: Set<AbortController> =
+    globalThis.__dndKtorActiveStreams ?? (globalThis.__dndKtorActiveStreams = new Set<AbortController>());
+
+function getSpawnedKtorPid(): number | null {
+    return globalThis.__dndKtorSpawnedPid ?? null;
+}
+
+function setSpawnedKtorPid(pid: number | null) {
+    globalThis.__dndKtorSpawnedPid = pid;
 }
 
 function registerShutdownCleanup() {
@@ -19,7 +31,7 @@ function registerShutdownCleanup() {
     globalThis.__dndKtorProxyShutdownHooked = true;
 
     const handleShutdown = () => {
-        // 1. Immediately abort all open SSE / streaming proxy requests so `next start` / `next dev` exits cleanly on Ctrl+C
+        // 1. Immediately abort all open SSE / streaming proxy requests across ALL route bundles
         for (const controller of activeStreamControllers) {
             try {
                 controller.abort();
@@ -30,9 +42,9 @@ function registerShutdownCleanup() {
         activeStreamControllers.clear();
 
         // 2. If Next.js auto-spawned Ktor itself, terminate that process group cleanly too
-        if (spawnedKtorPid != null) {
-            const pid = spawnedKtorPid;
-            spawnedKtorPid = null;
+        const pid = getSpawnedKtorPid();
+        if (pid != null) {
+            setSpawnedKtorPid(null);
             try {
                 process.kill(-pid, "SIGTERM");
             } catch {
@@ -43,6 +55,11 @@ function registerShutdownCleanup() {
                 }
             }
         }
+
+        // 3. Guarantee clean exit even if a browser keeps a half-open HTTP keep-alive socket
+        setTimeout(() => {
+            process.exit(0);
+        }, 250).unref();
     };
 
     process.once("SIGINT", handleShutdown);
@@ -74,12 +91,12 @@ async function isKtorHealthy(): Promise<boolean> {
 export async function ensureKtorServerRunning(): Promise<void> {
     if (await isKtorHealthy()) return;
 
-    if (startingPromise) {
-        await startingPromise;
+    if (globalThis.__dndKtorStartingPromise) {
+        await globalThis.__dndKtorStartingPromise;
         return;
     }
 
-    startingPromise = (async () => {
+    globalThis.__dndKtorStartingPromise = (async () => {
         try {
             const binaryPath = path.join(process.cwd(), "server", "build", "install", "server", "bin", "server");
             if (fs.existsSync(binaryPath)) {
@@ -97,7 +114,7 @@ export async function ensureKtorServerRunning(): Promise<void> {
                             "postgres://postgres:postgres@localhost:5432/dnd_character_db",
                     },
                 });
-                spawnedKtorPid = child.pid ?? null;
+                setSpawnedKtorPid(child.pid ?? null);
                 child.unref();
             } else {
                 console.warn("[ktor-proxy] Compiled Ktor binary not found at", binaryPath);
@@ -111,11 +128,11 @@ export async function ensureKtorServerRunning(): Promise<void> {
                 }
             }
         } finally {
-            startingPromise = null;
+            globalThis.__dndKtorStartingPromise = null;
         }
     })();
 
-    await startingPromise;
+    await globalThis.__dndKtorStartingPromise;
 }
 
 export async function proxyToKtor(req: NextRequest, targetPath: string): Promise<Response> {
