@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useKmpCharacter } from "@/components/character/kmp/KmpCharacterProvider";
-import { ChevronDown, Minus, MoreHorizontal, Plus, RotateCcw, Zap } from "lucide-react";
+import { ChevronDown, Heart, Minus, MoreHorizontal, Plus, RotateCcw, Sparkles, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -49,9 +49,29 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
     const [adjustOpen, setAdjustOpen] = useState(false);
     const [expanded, setExpanded] = useState(false);
 
+    // Lay on Hands specialized popover state (1..remaining HP pool, Self/Ally, Cure Condition)
+    const isLayOnHands = resourceId === "lay-on-hands";
+    const [lohOpen, setLohOpen] = useState(false);
+    const [lohTarget, setLohTarget] = useState<"self" | "ally">("self");
+    const [lohAmount, setLohAmount] = useState<string>(String(remaining));
+    const [lohCureCondition, setLohCureCondition] = useState<string>("poisoned");
+
+    const charHpCurrent: number = state?.character?.hpCurrent ?? 0;
+    const charHpMax: number = state?.character?.hpMax ?? 0;
+    const missingHp = Math.max(0, charHpMax - charHpCurrent);
+
     useEffect(() => {
         setLocalRemaining(String(remaining));
     }, [remaining]);
+
+    useEffect(() => {
+        if (!isLayOnHands || !lohOpen) return;
+        const suggested =
+            lohTarget === "self" && missingHp > 0
+                ? Math.min(missingHp, remaining)
+                : remaining;
+        setLohAmount(String(Math.max(1, suggested)));
+    }, [isLayOnHands, lohOpen, lohTarget, missingHp, remaining]);
 
     const setRemainingExact = (nextRemRaw: number) => {
         const clampedRem = Math.max(0, Math.min(max, nextRemRaw));
@@ -124,7 +144,7 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
 
     const useLabel =
         resourceId === "lay-on-hands"
-            ? "+5 HP"
+            ? "Heal"
             : resourceId === "healing-light"
               ? "1d6 Heal"
               : resourceId === "warrior-of-the-gods"
@@ -137,7 +157,18 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
                       ? "+Temp HP"
                       : "Use";
 
-    const usePips = max <= 8;
+    const usePips = max <= 8 && !isLayOnHands;
+    const paladinLvl =
+        classesList.find((c: any) => String(c.classId).toLowerCase() === "paladin")?.level || 0;
+    const lohCurableConditions =
+        paladinLvl >= 14
+            ? ["poisoned", "blinded", "charmed", "deafened", "frightened", "paralyzed", "stunned"]
+            : ["poisoned"];
+    const parsedLohAmount = (() => {
+        const n = parseInt(lohAmount, 10);
+        if (!Number.isFinite(n) || n < 1) return 0;
+        return Math.min(remaining, n);
+    })();
 
     return (
         <div className="transition-colors">
@@ -207,8 +238,9 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
                             usePips && "sm:hidden",
                             remaining === 0 ? "text-muted-foreground" : "text-foreground"
                         )}
+                        title={isLayOnHands ? `Healing Pool: ${remaining} / ${max} HP (Paladin Level × 5)` : undefined}
                     >
-                        {remaining}/{max}
+                        {isLayOnHands ? `${remaining}/${max} HP` : `${remaining}/${max}`}
                     </span>
 
                     {/* Sub-Actions Toggle Pill (Font of Magic, Focus, Mantle, Multi-die Heal) */}
@@ -231,20 +263,197 @@ function ResourceRow({ res, state, viewModel }: { res: any; state: any; viewMode
                         </button>
                     )}
 
-                    {/* Primary Use Button */}
-                    <Button
-                        size="sm"
-                        variant={remaining > 0 ? "default" : "outline"}
-                        className={cn(
-                            "h-7 px-2.5 text-xs font-semibold",
-                            remaining > 0 && "bg-indigo-600 hover:bg-indigo-500 text-white"
-                        )}
-                        onClick={() => viewModel?.useResource(resourceId)}
-                        disabled={remaining <= 0}
-                        title="Use Resource & Trigger Automated Class Mechanics"
-                    >
-                        {useLabel}
-                    </Button>
+                    {/* Primary Use Button (Lay on Hands opens exact HP Pool & Cure Picker) */}
+                    {isLayOnHands ? (
+                        <Popover open={lohOpen} onOpenChange={setLohOpen}>
+                            <PopoverTrigger asChild>
+                                <Button
+                                    size="sm"
+                                    variant={remaining > 0 ? "default" : "outline"}
+                                    className={cn(
+                                        "h-7 px-2.5 text-xs font-semibold gap-1",
+                                        remaining > 0 && "bg-emerald-600 hover:bg-emerald-500 text-white"
+                                    )}
+                                    disabled={remaining <= 0}
+                                    title={`Spend 1–${remaining} HP from your Lay on Hands pool (Paladin Lv × 5) or 5 pts to cure Poisoned`}
+                                >
+                                    <Heart className="w-3 h-3" />
+                                    {useLabel}
+                                </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="w-64 p-3 space-y-3 bg-card border-border text-foreground">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-bold flex items-center gap-1.5">
+                                        <Heart className="w-3.5 h-3.5 text-emerald-500" />
+                                        Lay on Hands
+                                    </span>
+                                    <span className="text-[10px] font-mono font-semibold text-muted-foreground">
+                                        Pool: {remaining}/{max} HP
+                                    </span>
+                                </div>
+
+                                {/* Self vs Ally Target */}
+                                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-muted/70 border border-border">
+                                    {(["self", "ally"] as const).map((t) => (
+                                        <button
+                                            key={t}
+                                            type="button"
+                                            onClick={() => setLohTarget(t)}
+                                            className={cn(
+                                                "py-1 rounded-md text-[11px] font-semibold transition-all",
+                                                lohTarget === t
+                                                    ? "bg-background text-foreground shadow-2xs"
+                                                    : "text-muted-foreground hover:text-foreground"
+                                            )}
+                                        >
+                                            {t === "self" ? "Heal Self" : "Heal Ally"}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                {/* Exact HP Amount Input + Quick Presets */}
+                                <div className="space-y-1.5">
+                                    <div className="flex items-center gap-1.5">
+                                        <Input
+                                            type="number"
+                                            inputMode="numeric"
+                                            min={1}
+                                            max={remaining}
+                                            value={lohAmount}
+                                            onFocus={(e) => e.currentTarget.select()}
+                                            onChange={(e) => setLohAmount(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Enter" && parsedLohAmount > 0) {
+                                                    viewModel?.useResource(
+                                                        "lay-on-hands",
+                                                        parsedLohAmount,
+                                                        lohTarget === "ally" ? "ally" : null
+                                                    );
+                                                    setLohOpen(false);
+                                                }
+                                            }}
+                                            className="h-8 text-center font-mono font-bold text-sm"
+                                        />
+                                        <span className="text-xs font-mono text-muted-foreground shrink-0">
+                                            / {remaining} HP
+                                        </span>
+                                    </div>
+
+                                    <div className="flex flex-wrap gap-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => setLohAmount("1")}
+                                            className="px-2 py-0.5 rounded border border-border bg-muted/50 hover:bg-accent text-[10px] font-mono font-semibold"
+                                        >
+                                            1 HP
+                                        </button>
+                                        {remaining >= 5 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setLohAmount("5")}
+                                                className="px-2 py-0.5 rounded border border-border bg-muted/50 hover:bg-accent text-[10px] font-mono font-semibold"
+                                            >
+                                                5 HP
+                                            </button>
+                                        )}
+                                        {lohTarget === "self" && missingHp > 0 && missingHp < remaining && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setLohAmount(String(missingHp))}
+                                                className="px-2 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px] font-mono font-semibold"
+                                            >
+                                                To Full ({missingHp})
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => setLohAmount(String(remaining))}
+                                            className="px-2 py-0.5 rounded border border-border bg-muted/50 hover:bg-accent text-[10px] font-mono font-semibold"
+                                        >
+                                            All ({remaining})
+                                        </button>
+                                    </div>
+
+                                    {lohTarget === "self" && parsedLohAmount > 0 && (
+                                        <div className="text-[10px] font-mono text-muted-foreground">
+                                            HP: {charHpCurrent} → {Math.min(charHpMax, charHpCurrent + parsedLohAmount)} / {charHpMax}
+                                        </div>
+                                    )}
+                                </div>
+
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={parsedLohAmount <= 0}
+                                    onClick={() => {
+                                        if (parsedLohAmount <= 0) return;
+                                        viewModel?.useResource(
+                                            "lay-on-hands",
+                                            parsedLohAmount,
+                                            lohTarget === "ally" ? "ally" : null
+                                        );
+                                        setLohOpen(false);
+                                    }}
+                                    className="w-full h-8 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white"
+                                >
+                                    Restore +{parsedLohAmount} HP ({lohTarget === "self" ? "Self" : "Ally"})
+                                </Button>
+
+                                {/* Cure Condition (5 pts) */}
+                                <div className="pt-2 border-t border-border space-y-1.5">
+                                    <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                                        <span className="font-semibold flex items-center gap-1">
+                                            <Sparkles className="w-3 h-3 text-amber-500" />
+                                            {paladinLvl >= 14 ? "Restoring Touch (5 pts)" : "Cure Poisoned (5 pts)"}
+                                        </span>
+                                        <span className="font-mono">5 HP</span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        {lohCurableConditions.length > 1 && (
+                                            <select
+                                                value={lohCureCondition}
+                                                onChange={(e) => setLohCureCondition(e.target.value)}
+                                                className="h-7 flex-1 rounded-md border border-input bg-background px-1.5 text-[11px] capitalize"
+                                            >
+                                                {lohCurableConditions.map((cond) => (
+                                                    <option key={cond} value={cond}>
+                                                        {cond}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        )}
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={remaining < 5}
+                                            onClick={() => {
+                                                viewModel?.useResource("lay-on-hands", 5, `cure:${lohCureCondition}`);
+                                                setLohOpen(false);
+                                            }}
+                                            className={cn("h-7 text-[11px] font-semibold", lohCurableConditions.length === 1 && "w-full")}
+                                        >
+                                            Cure {lohCureCondition.charAt(0).toUpperCase() + lohCureCondition.slice(1)} (-5)
+                                        </Button>
+                                    </div>
+                                </div>
+                            </PopoverContent>
+                        </Popover>
+                    ) : (
+                        <Button
+                            size="sm"
+                            variant={remaining > 0 ? "default" : "outline"}
+                            className={cn(
+                                "h-7 px-2.5 text-xs font-semibold",
+                                remaining > 0 && "bg-indigo-600 hover:bg-indigo-500 text-white"
+                            )}
+                            onClick={() => viewModel?.useResource(resourceId)}
+                            disabled={remaining <= 0}
+                            title="Use Resource & Trigger Automated Class Mechanics"
+                        >
+                            {useLabel}
+                        </Button>
+                    )}
 
                     {/* Fine-Tune Adjustment Popover (⋯) */}
                     <Popover open={adjustOpen} onOpenChange={setAdjustOpen}>

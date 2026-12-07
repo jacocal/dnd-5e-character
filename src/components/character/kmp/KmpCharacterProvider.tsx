@@ -664,8 +664,13 @@ export function KmpCharacterProvider({
                 dispatchCommand({ type: "TOGGLE_DAMAGE_DEFENSE", targetId: damageType, textValue: kind }),
 
             // Resources & Active Effects
-            useResource: (resourceId: string, amount?: number) =>
-                dispatchCommand({ type: "USE_RESOURCE", targetId: resourceId, amount: amount ?? null }),
+            useResource: (resourceId: string, amount?: number, textValue?: string | null) =>
+                dispatchCommand({
+                    type: "USE_RESOURCE",
+                    targetId: resourceId,
+                    amount: amount ?? null,
+                    textValue: textValue ?? null
+                }),
             useFocusAction: (action: "patient-defense" | "step-of-the-wind" | "elemental-attunement") =>
                 dispatchCommand({ type: "USE_RESOURCE", targetId: "ki-points", textValue: action }),
             convertSorceryPoints: (direction: "to_slot" | "to_sp", slotLevel: number) =>
