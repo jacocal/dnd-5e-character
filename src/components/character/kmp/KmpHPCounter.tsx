@@ -192,15 +192,18 @@ export function KmpHPCounter({ className }: KmpHPCounterProps) {
                         className="h-9 px-2 text-xs rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium"
                     >
                         <option value="physical">⚔️ Physical</option>
-                        <option value="poison">☠️ Poison</option>
-                        <option value="fire">🔥 Fire</option>
-                        <option value="cold">❄️ Cold</option>
-                        <option value="lightning">⚡ Lightning</option>
-                        <option value="radiant">✨ Radiant</option>
-                        <option value="necrotic">💀 Necrotic</option>
-                        <option value="psychic">🧠 Psychic</option>
-                        <option value="force">🔮 Force</option>
+                        <option value="bludgeoning">🔨 Bludgeoning</option>
+                        <option value="piercing">🏹 Piercing</option>
+                        <option value="slashing">🗡️ Slashing</option>
                         <option value="acid">🧪 Acid</option>
+                        <option value="cold">❄️ Cold</option>
+                        <option value="fire">🔥 Fire</option>
+                        <option value="force">🔮 Force</option>
+                        <option value="lightning">⚡ Lightning</option>
+                        <option value="necrotic">💀 Necrotic</option>
+                        <option value="poison">☠️ Poison</option>
+                        <option value="psychic">🧠 Psychic</option>
+                        <option value="radiant">✨ Radiant</option>
                         <option value="thunder">🌩️ Thunder</option>
                     </select>
                     <div className="flex flex-1 gap-1 min-w-[140px]">

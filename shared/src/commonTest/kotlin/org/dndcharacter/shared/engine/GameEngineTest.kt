@@ -5303,5 +5303,39 @@ class GameEngineTest {
         assertEquals(15, fullSelfHeal.sheet.trackedResources.first { it.resource.id == "lay-on-hands" }.used)
         assertEquals(24, fullSelfHeal.character.hpCurrent)
         assertEquals(14, fullSelfHeal.lastRollOutcome?.totalHealing)
+
+        // 7. Bludgeoning, Piercing, Slashing & Physical Damage Defenses
+        val bpsHero = goliathPal.copy(
+            hpCurrent = 40,
+            hpMax = 40,
+            resistances = arrayOf("slashing"),
+            immunities = arrayOf("piercing"),
+            vulnerabilities = arrayOf("bludgeoning")
+        )
+        val afterSlash = GameEngine.dispatch(
+            bpsHero, lohCatalog,
+            GameCommandPayload(type = "TAKE_DAMAGE", amount = 10, damageType = "slashing")
+        )
+        assertEquals(35, afterSlash.character.hpCurrent) // 10 / 2 = 5
+
+        val afterPierce = GameEngine.dispatch(
+            afterSlash.character, lohCatalog,
+            GameCommandPayload(type = "TAKE_DAMAGE", amount = 10, damageType = "piercing")
+        )
+        assertEquals(35, afterPierce.character.hpCurrent) // Immune -> 0
+
+        val afterBludge = GameEngine.dispatch(
+            afterPierce.character, lohCatalog,
+            GameCommandPayload(type = "TAKE_DAMAGE", amount = 6, damageType = "bludgeoning")
+        )
+        assertEquals(23, afterBludge.character.hpCurrent) // 6 * 2 = 12
+
+        // Explicit "physical" resistance also halves incoming slashing, piercing, and bludgeoning damage
+        val physResHero = goliathPal.copy(hpCurrent = 40, hpMax = 40, resistances = arrayOf("physical"))
+        val afterPhysSlash = GameEngine.dispatch(
+            physResHero, lohCatalog,
+            GameCommandPayload(type = "TAKE_DAMAGE", amount = 12, damageType = "slashing")
+        )
+        assertEquals(34, afterPhysSlash.character.hpCurrent) // 12 / 2 = 6
     }
 }
