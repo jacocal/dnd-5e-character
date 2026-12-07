@@ -10,7 +10,8 @@ interface EngineRepository {
     fun invalidateCatalogCache()
     fun getRulesCatalog(forceRefresh: Boolean = false): RulesCatalog
     fun getCharacter(id: Int): Character?
-    fun getAllCharacters(includeQuestsAndEvents: Boolean = true): List<ResolvedCharacterSheet>
+    fun getAllCharacters(includeQuestsAndEvents: Boolean = true, includeArchived: Boolean = false): List<ResolvedCharacterSheet>
+    fun setCharacterArchived(id: Int, archived: Boolean): ResolvedCharacterSheet?
     fun saveEngineResult(result: EngineResult): EngineResult
     fun handleQuestCommand(characterId: Int, command: GameCommandPayload): ResolvedCharacterSheet?
     fun createGlobalItem(item: Item): Item

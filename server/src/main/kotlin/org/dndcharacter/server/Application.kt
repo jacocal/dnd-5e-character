@@ -55,6 +55,11 @@ data class CharacterExportBundle(
 )
 
 @Serializable
+data class ArchiveCharacterRequest(
+    val archived: Boolean
+)
+
+@Serializable
 data class CharacterImportResponse(
     val importedId: Int,
     val sheet: ResolvedCharacterSheet,
@@ -186,7 +191,8 @@ fun Application.configureDndServer(
             }
 
             get("/api/engine/characters") {
-                val sheets = repo.getAllCharacters()
+                val includeArchived = call.request.queryParameters["includeArchived"]?.equals("true", ignoreCase = true) == true
+                val sheets = repo.getAllCharacters(includeArchived = includeArchived)
                 call.respond(sheets)
             }
 
@@ -322,6 +328,25 @@ fun Application.configureDndServer(
                         mapOf("error" to "Invalid character JSON: ${e.message ?: "Failed to parse"}")
                     )
                 }
+            }
+
+            post("/api/engine/characters/{id}/archive") {
+                val id = call.parameters["id"]?.toIntOrNull()
+                if (id == null) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid character ID"))
+                    return@post
+                }
+                val req = call.receive<ArchiveCharacterRequest>()
+                val updatedSheet = repo.setCharacterArchived(id, req.archived)
+                    ?: return@post call.respond(HttpStatusCode.NotFound, mapOf("error" to "Character not found"))
+                characterUpdateFlow.tryEmit(updatedSheet)
+                battleMapFlow.tryEmit(
+                    repo.getBattleMapState(
+                        connectedClients = connectedMapClients.get().coerceAtLeast(1),
+                        latestPing = latestMapPing
+                    )
+                )
+                call.respond(updatedSheet)
             }
 
             delete("/api/engine/characters/{id}") {

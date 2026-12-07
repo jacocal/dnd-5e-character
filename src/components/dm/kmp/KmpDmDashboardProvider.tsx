@@ -87,6 +87,10 @@ export function KmpDmDashboardProvider({ children }: { children: React.ReactNode
             try {
                 const updatedSheet = JSON.parse(ev.data);
                 if (!updatedSheet?.character?.id) return;
+                if (updatedSheet.character.isArchived) {
+                    setPlayers((prev) => prev.filter((p) => p.id !== updatedSheet.character.id));
+                    return;
+                }
                 const mapped = mapSheetToDmPlayer(updatedSheet);
                 setPlayers((prev) => {
                     const exists = prev.some((p) => p.id === mapped.id);

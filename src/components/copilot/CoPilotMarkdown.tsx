@@ -42,16 +42,16 @@ const COMMON_SPELLS = [
 ];
 
 const DAMAGE_TYPES: Record<string, string> = {
-    fire: "text-orange-300 bg-orange-500/15 border-orange-500/30",
-    lightning: "text-cyan-300 bg-cyan-500/15 border-cyan-500/30",
-    cold: "text-sky-300 bg-sky-500/15 border-sky-500/30",
-    necrotic: "text-purple-300 bg-purple-500/15 border-purple-500/30",
-    radiant: "text-amber-200 bg-amber-400/15 border-amber-400/30",
-    acid: "text-lime-300 bg-lime-500/15 border-lime-500/30",
-    poison: "text-emerald-300 bg-emerald-500/15 border-emerald-500/30",
-    psychic: "text-fuchsia-300 bg-fuchsia-500/15 border-fuchsia-500/30",
-    force: "text-indigo-300 bg-indigo-500/15 border-indigo-500/30",
-    thunder: "text-blue-300 bg-blue-500/15 border-blue-500/30"
+    fire: "text-orange-800 dark:text-orange-300 bg-orange-500/12 border-orange-500/30",
+    lightning: "text-sky-800 dark:text-sky-300 bg-sky-500/12 border-sky-500/30",
+    cold: "text-cyan-800 dark:text-cyan-300 bg-cyan-500/12 border-cyan-500/30",
+    necrotic: "text-emerald-900 dark:text-emerald-300 bg-emerald-600/12 border-emerald-600/30",
+    radiant: "text-amber-800 dark:text-amber-300 bg-amber-500/15 border-amber-500/35",
+    acid: "text-lime-800 dark:text-lime-300 bg-lime-500/12 border-lime-500/30",
+    poison: "text-emerald-800 dark:text-emerald-300 bg-emerald-500/12 border-emerald-500/30",
+    psychic: "text-fuchsia-800 dark:text-fuchsia-300 bg-fuchsia-500/12 border-fuchsia-500/30",
+    force: "text-primary bg-primary/10 border-primary/25",
+    thunder: "text-blue-800 dark:text-blue-300 bg-blue-500/12 border-blue-500/30"
 };
 
 function escapeRegExp(s: string): string {
@@ -120,7 +120,7 @@ function renderGameTokens(
             out.push(
                 <span
                     key={k}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-purple-500/20 border border-purple-400/40 text-purple-200 font-semibold text-[11px] align-baseline"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary font-semibold text-[11px] align-baseline"
                 >
                     <span className="text-[10px]">✨</span>
                     {token}
@@ -130,7 +130,7 @@ function renderGameTokens(
             out.push(
                 <span
                     key={k}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-amber-500/15 border border-amber-400/35 text-amber-200 font-semibold text-[11px] align-baseline"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-amber-500/12 border border-amber-500/30 text-amber-800 dark:text-amber-300 font-semibold text-[11px] align-baseline"
                 >
                     <span className="text-[10px]">⚔️</span>
                     {token}
@@ -140,7 +140,7 @@ function renderGameTokens(
             out.push(
                 <span
                     key={k}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-200 font-mono font-bold text-[11px]"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded bg-rose-500/12 border border-rose-500/30 text-rose-800 dark:text-rose-300 font-mono font-bold text-[11px]"
                 >
                     ❤️ {token}
                 </span>
@@ -149,7 +149,7 @@ function renderGameTokens(
             out.push(
                 <span
                     key={k}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-sky-200 font-mono font-bold text-[11px]"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded bg-sky-500/12 border border-sky-500/30 text-sky-800 dark:text-sky-300 font-mono font-bold text-[11px]"
                 >
                     🛡️ {token}
                 </span>
@@ -158,7 +158,7 @@ function renderGameTokens(
             out.push(
                 <span
                     key={k}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 font-mono font-bold text-[11px]"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded bg-primary/10 border border-primary/25 text-primary font-mono font-bold text-[11px]"
                 >
                     🎯 {token}
                 </span>
@@ -167,7 +167,7 @@ function renderGameTokens(
             out.push(
                 <span
                     key={k}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 font-mono font-bold text-[11px]"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-800 dark:text-amber-300 font-mono font-bold text-[11px]"
                 >
                     🎲 {token}
                 </span>
@@ -176,7 +176,7 @@ function renderGameTokens(
             out.push(
                 <span
                     key={k}
-                    className="px-1 py-0.2 mx-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono font-bold text-[11px]"
+                    className="px-1 py-0.2 mx-0.5 rounded bg-emerald-500/12 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 font-mono font-bold text-[11px]"
                 >
                     {token}
                 </span>
@@ -185,7 +185,7 @@ function renderGameTokens(
             out.push(
                 <span
                     key={k}
-                    className="px-1 py-0.2 mx-0.5 rounded bg-teal-500/15 border border-teal-400/30 text-teal-200 font-mono font-bold text-[10px] uppercase"
+                    className="px-1 py-0.2 mx-0.5 rounded bg-muted border border-border text-foreground font-mono font-bold text-[10px] uppercase"
                 >
                     {token}
                 </span>
@@ -200,17 +200,17 @@ function renderGameTokens(
                     className={cn(
                         "inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded font-semibold text-[11px] border",
                         isConc
-                            ? "bg-purple-500/20 border-purple-400/45 text-purple-200"
+                            ? "bg-primary/10 border-primary/30 text-primary"
                             : isDis
-                            ? "bg-red-500/15 border-red-500/35 text-red-300"
-                            : "bg-emerald-500/15 border-emerald-500/35 text-emerald-200"
+                            ? "bg-destructive/12 border-destructive/30 text-destructive"
+                            : "bg-emerald-500/12 border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
                     )}
                 >
                     {isConc ? `⚡ ${token}` : token}
                 </span>
             );
         } else if (groups.dmg) {
-            const cls = DAMAGE_TYPES[token.toLowerCase()] || "text-slate-200 bg-slate-800 border-slate-700";
+            const cls = DAMAGE_TYPES[token.toLowerCase()] || "text-foreground bg-muted border-border";
             out.push(
                 <span
                     key={k}
@@ -260,7 +260,7 @@ function renderInlineMarkdown(
                 nodes.push(
                     <span
                         key={k}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-purple-500/20 border border-purple-400/40 text-purple-200 font-semibold text-[11px]"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary font-semibold text-[11px]"
                     >
                         ✨ {inner}
                     </span>
@@ -269,7 +269,7 @@ function renderInlineMarkdown(
                 nodes.push(
                     <span
                         key={k}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-amber-500/15 border border-amber-400/35 text-amber-200 font-semibold text-[11px]"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-amber-500/12 border border-amber-500/30 text-amber-800 dark:text-amber-300 font-semibold text-[11px]"
                     >
                         ⚔️ {inner}
                     </span>
@@ -278,7 +278,7 @@ function renderInlineMarkdown(
                 nodes.push(
                     <code
                         key={k}
-                        className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700/80 text-indigo-200 font-mono text-[11px]"
+                        className="px-1.5 py-0.5 rounded bg-muted border border-border text-foreground font-mono text-[11px]"
                     >
                         {inner}
                     </code>
@@ -287,7 +287,7 @@ function renderInlineMarkdown(
         } else if (raw.startsWith("**") && raw.endsWith("**")) {
             const inner = raw.slice(2, -2);
             nodes.push(
-                <strong key={k} className="font-bold text-white">
+                <strong key={k} className="font-bold text-foreground">
                     {renderGameTokens(inner, lookup, `${k}-b`)}
                 </strong>
             );
@@ -298,7 +298,7 @@ function renderInlineMarkdown(
                 nodes.push(
                     <span
                         key={k}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-purple-500/20 border border-purple-400/40 text-purple-200 font-semibold text-[11px]"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary font-semibold text-[11px]"
                     >
                         ✨ {inner}
                     </span>
@@ -307,14 +307,14 @@ function renderInlineMarkdown(
                 nodes.push(
                     <span
                         key={k}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-amber-500/15 border border-amber-400/35 text-amber-200 font-semibold text-[11px]"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mx-0.5 rounded-md bg-amber-500/12 border border-amber-500/30 text-amber-800 dark:text-amber-300 font-semibold text-[11px]"
                     >
                         ⚔️ {inner}
                     </span>
                 );
             } else {
                 nodes.push(
-                    <em key={k} className="italic text-slate-300">
+                    <em key={k} className="italic text-muted-foreground">
                         {renderGameTokens(inner, lookup, `${k}-i`)}
                     </em>
                 );
@@ -359,9 +359,9 @@ export function CoPilotMarkdown({
             blocks.push(
                 <div
                     key={`conn-${i}`}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-950/70 border border-emerald-500/35 text-emerald-300 text-[10px] font-medium mb-1"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-[10px] font-medium mb-1"
                 >
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                     <span>{inner}</span>
                 </div>
             );
@@ -375,7 +375,7 @@ export function CoPilotMarkdown({
             blocks.push(
                 <div
                     key={`note-${i}`}
-                    className="p-2.5 rounded-lg bg-amber-950/35 border border-amber-500/30 text-[11px] text-amber-200/90 leading-relaxed"
+                    className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed"
                 >
                     {renderInlineMarkdown(inner, lookup, `note-${i}`)}
                 </div>
@@ -386,7 +386,7 @@ export function CoPilotMarkdown({
 
         // Horizontal rule
         if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
-            blocks.push(<hr key={`hr-${i}`} className="border-slate-800 my-2" />);
+            blocks.push(<hr key={`hr-${i}`} className="border-border my-2" />);
             i++;
             continue;
         }
@@ -400,12 +400,12 @@ export function CoPilotMarkdown({
                 <div
                     key={`h-${i}`}
                     className={cn(
-                        "font-bold text-white tracking-tight pt-1",
+                        "font-display font-bold tracking-tight pt-1",
                         level === 1
-                            ? "text-sm border-b border-slate-800 pb-1"
+                            ? "text-sm text-foreground border-b border-border pb-1"
                             : level === 2
-                            ? "text-[13px] text-indigo-200"
-                            : "text-xs text-amber-200"
+                            ? "text-[13px] text-primary"
+                            : "text-xs text-foreground"
                     )}
                 >
                     {renderInlineMarkdown(text, lookup, `h-${i}`)}
@@ -425,10 +425,10 @@ export function CoPilotMarkdown({
                 i++;
             }
             blocks.push(
-                <div key={`tbl-${i}`} className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/70">
+                <div key={`tbl-${i}`} className="overflow-x-auto rounded-lg border border-border bg-background/60">
                     <table className="w-full text-[11px] text-left border-collapse">
                         <thead>
-                            <tr className="border-b border-slate-800 bg-slate-900/90 text-slate-300">
+                            <tr className="border-b border-border bg-muted/60 text-foreground">
                                 {headerCells.map((hc, cIdx) => (
                                     <th key={cIdx} className="px-2.5 py-1.5 font-bold">
                                         {renderInlineMarkdown(hc, lookup, `th-${i}-${cIdx}`)}
@@ -438,9 +438,9 @@ export function CoPilotMarkdown({
                         </thead>
                         <tbody>
                             {bodyRows.map((row, rIdx) => (
-                                <tr key={rIdx} className="border-b border-slate-800/60 last:border-0">
+                                <tr key={rIdx} className="border-b border-border/60 last:border-0">
                                     {row.map((cell, cIdx) => (
-                                        <td key={cIdx} className="px-2.5 py-1.5 text-slate-200">
+                                        <td key={cIdx} className="px-2.5 py-1.5 text-foreground">
                                             {renderInlineMarkdown(cell, lookup, `td-${i}-${rIdx}-${cIdx}`)}
                                         </td>
                                     ))}
@@ -463,7 +463,7 @@ export function CoPilotMarkdown({
             blocks.push(
                 <blockquote
                     key={`bq-${i}`}
-                    className="pl-3 border-l-2 border-indigo-500/60 text-slate-300 italic space-y-1 text-xs"
+                    className="pl-3 border-l-2 border-primary/50 text-muted-foreground italic space-y-1 text-xs"
                 >
                     {quoteLines.map((ql, qi) => (
                         <p key={qi}>{renderInlineMarkdown(ql, lookup, `bq-${i}-${qi}`)}</p>
@@ -483,8 +483,8 @@ export function CoPilotMarkdown({
             blocks.push(
                 <ul key={`ul-${i}`} className="space-y-1.5 pl-1">
                     {items.map((item, li) => (
-                        <li key={li} className="flex items-start gap-2 text-xs text-slate-200 leading-relaxed">
-                            <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0" />
+                        <li key={li} className="flex items-start gap-2 text-xs text-foreground leading-relaxed">
+                            <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-primary/70 shrink-0" />
                             <span className="flex-1 min-w-0">{renderInlineMarkdown(item, lookup, `ul-${i}-${li}`)}</span>
                         </li>
                     ))}
@@ -503,8 +503,8 @@ export function CoPilotMarkdown({
             blocks.push(
                 <ol key={`ol-${i}`} className="space-y-1.5 pl-1">
                     {items.map((item, li) => (
-                        <li key={li} className="flex items-start gap-2 text-xs text-slate-200 leading-relaxed">
-                            <span className="px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-mono font-bold text-[10px] shrink-0 mt-0.5">
+                        <li key={li} className="flex items-start gap-2 text-xs text-foreground leading-relaxed">
+                            <span className="px-1.5 py-0.2 rounded bg-primary/10 text-primary font-mono font-bold text-[10px] shrink-0 mt-0.5">
                                 {li + 1}
                             </span>
                             <span className="flex-1 min-w-0">{renderInlineMarkdown(item, lookup, `ol-${i}-${li}`)}</span>
@@ -517,7 +517,7 @@ export function CoPilotMarkdown({
 
         // Regular paragraph
         blocks.push(
-            <p key={`p-${i}`} className="text-xs text-slate-200 leading-relaxed">
+            <p key={`p-${i}`} className="text-xs text-foreground leading-relaxed">
                 {renderInlineMarkdown(trimmed, lookup, `p-${i}`)}
             </p>
         );

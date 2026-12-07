@@ -562,6 +562,7 @@ export function KmpCharacterProvider({
     );
 
     const openRollComposer = useCallback((request: RollRequestPayload) => {
+        setLastRollOutcome(null);
         setComposerRequest(request);
         setComposerOpen(true);
     }, []);

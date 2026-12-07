@@ -23,7 +23,7 @@ const DAMAGE_TYPES = [
 
 type DefenseKind = "resistance" | "immunity" | "vulnerability";
 
-function getAutomaticResistances(character: any, activeConditions: any[]): Array<{ type: string; source: string }> {
+export function getAutomaticResistances(character: any, activeConditions: any[]): Array<{ type: string; source: string }> {
     const out: Array<{ type: string; source: string }> = [];
     const raceId = String(character?.raceId || "").toLowerCase();
     const activeMods: any[] = character?.activeModifiers || [];
@@ -281,7 +281,7 @@ function getAutomaticResistances(character: any, activeConditions: any[]): Array
     });
 }
 
-function getAutomaticImmunities(character: any): Array<{ type: string; source: string }> {
+export function getAutomaticImmunities(character: any): Array<{ type: string; source: string }> {
     const out: Array<{ type: string; source: string }> = [];
     for (const am of character?.activeModifiers || []) {
         const m = am?.modifier;

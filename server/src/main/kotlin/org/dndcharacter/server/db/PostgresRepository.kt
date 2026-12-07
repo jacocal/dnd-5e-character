@@ -59,6 +59,19 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
             addDataSourceProperty("tcpKeepAlive", "true")
         }
         dataSource = HikariDataSource(config)
+        ensureSchemaColumns()
+    }
+
+    private fun ensureSchemaColumns() {
+        try {
+            dataSource.connection.use { conn ->
+                conn.createStatement().use { st ->
+                    st.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE")
+                }
+            }
+        } catch (e: Exception) {
+            println("[PostgresRepository] Schema check skipped/warning: ${e.message}")
+        }
     }
 
     override fun invalidateCatalogCache() {
@@ -637,11 +650,16 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
         }
     }
 
-    override fun getAllCharacters(includeQuestsAndEvents: Boolean): List<ResolvedCharacterSheet> {
+    override fun getAllCharacters(includeQuestsAndEvents: Boolean, includeArchived: Boolean): List<ResolvedCharacterSheet> {
         val catalog = getRulesCatalog()
         val baseChars = mutableListOf<Character>()
         dataSource.connection.use { conn ->
-            conn.prepareStatement("SELECT * FROM characters ORDER BY updated_at DESC").use { ps ->
+            val sql = if (includeArchived) {
+                "SELECT * FROM characters ORDER BY updated_at DESC"
+            } else {
+                "SELECT * FROM characters WHERE COALESCE(is_archived, FALSE) = FALSE ORDER BY updated_at DESC"
+            }
+            conn.prepareStatement(sql).use { ps ->
                 ps.executeQuery().use { rs ->
                     while (rs.next()) {
                         baseChars.add(readCharacterCoreRow(rs, catalog))
@@ -904,6 +922,7 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
             notes = rs.getString("notes"),
             imageUrl = rs.getString("image_url"),
             activeModifiers = activeMods,
+            isArchived = if (rs.hasColumn("is_archived")) rs.getBoolean("is_archived") else false,
             createdAt = rs.getTimestamp("created_at")?.toInstant()?.toString() ?: "",
             updatedAt = rs.getTimestamp("updated_at")?.toInstant()?.toString() ?: ""
         )
@@ -1171,6 +1190,7 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
             activeModifiers = activeMods,
             quests = quests,
             events = events.toTypedArray(),
+            isArchived = if (rs.hasColumn("is_archived")) rs.getBoolean("is_archived") else false,
             createdAt = rs.getTimestamp("created_at")?.toInstant()?.toString() ?: "",
             updatedAt = rs.getTimestamp("updated_at")?.toInstant()?.toString() ?: ""
         )
@@ -2258,6 +2278,53 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
         }
     }
 
+    override fun setCharacterArchived(id: Int, archived: Boolean): ResolvedCharacterSheet? {
+        dataSource.connection.use { conn ->
+            val updated = conn.prepareStatement(
+                "UPDATE characters SET is_archived = ?, updated_at = NOW() WHERE id = ?"
+            ).use { ps ->
+                ps.setBoolean(1, archived)
+                ps.setInt(2, id)
+                ps.executeUpdate()
+            }
+            if (updated == 0) return null
+
+            // When archiving, remove this character's hero & companion tokens from all battle maps
+            if (archived) {
+                val mapsToUpdate = mutableListOf<Pair<String, String>>()
+                conn.prepareStatement("SELECT id, tokens FROM battle_maps").use { ps ->
+                    ps.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            val mapId = rs.getString("id")
+                            val tokensRaw = rs.getString("tokens") ?: "[]"
+                            val parsed = try {
+                                json.decodeFromString<Array<BattleMapToken>>(tokensRaw)
+                            } catch (_: Exception) {
+                                emptyArray()
+                            }
+                            val filtered = parsed.filterNot { tk ->
+                                tk.characterId == id && (tk.tokenType == "player" || tk.tokenType == "companion")
+                            }
+                            if (filtered.size != parsed.size) {
+                                mapsToUpdate.add(mapId to json.encodeToString(filtered.toTypedArray()))
+                            }
+                        }
+                    }
+                }
+                for ((mapId, updatedTokensJson) in mapsToUpdate) {
+                    conn.prepareStatement("UPDATE battle_maps SET tokens = ?::jsonb, updated_at = NOW() WHERE id = ?").use { ps ->
+                        ps.setString(1, updatedTokensJson)
+                        ps.setString(2, mapId)
+                        ps.executeUpdate()
+                    }
+                }
+            }
+        }
+
+        val freshChar = getCharacter(id) ?: return null
+        return GameEngine.resolve(freshChar, getRulesCatalog())
+    }
+
     // ==================== Real-Time Shared Battle Map Persistence ====================
 
     override fun getBattleMapState(connectedClients: Int, latestPing: BattleMapPing?): BattleMapStatePayload {
@@ -2297,7 +2364,12 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
                                 emptyArray()
                             }
                             // Sync live character AC, Speed, Size, Wild Shape morph, Conditions, and Companion HP/state onto map tokens
-                            val liveTokens = parsedTokens.map { tk ->
+                            // Filter out any player/companion token belonging to an archived or deleted character
+                            val liveTokens = parsedTokens.filterNot { tk ->
+                                tk.characterId != null &&
+                                    (tk.tokenType == "player" || tk.tokenType == "companion") &&
+                                    !allSheets.containsKey(tk.characterId)
+                            }.map { tk ->
                                 val charSheet = tk.characterId?.let { allSheets[it] }
                                 if (charSheet != null && tk.tokenType == "player") {
                                     val c = charSheet.character
@@ -2571,8 +2643,13 @@ class PostgresRepository(databaseUrl: String) : EngineRepository {
                 saveBattleMapScene(scene)
             }
             "SYNC_PARTY_TOKENS" -> {
-                val allChars = getAllCharacters()
-                val currentTokens = scene.tokens.toMutableList()
+                val allChars = getAllCharacters(includeArchived = false)
+                val activeIds = allChars.map { it.character.id }.toSet()
+                val currentTokens = scene.tokens.filterNot { tk ->
+                    tk.characterId != null &&
+                        (tk.tokenType == "player" || tk.tokenType == "companion") &&
+                        tk.characterId !in activeIds
+                }.toMutableList()
                 val palette = listOf("#3b82f6", "#8b5cf6", "#10b981", "#f59e0b", "#06b6d4", "#ec4899")
                 allChars.forEachIndexed { idx, sheet ->
                     val c = sheet.character

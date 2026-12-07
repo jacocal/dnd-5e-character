@@ -107,6 +107,7 @@ data class Character(
     val events: Array<CharacterEvent>? = null,
     
     // Meta
+    val isArchived: Boolean = false,
     val createdAt: String = "",
     val updatedAt: String = ""
 ) {
